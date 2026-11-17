@@ -272,7 +272,7 @@ function updateLabel() {
       : active.length ? `${active.length} ${active.length === 1 ? 'task' : 'tasks'} in progress` : LABELS.idle;
   if (!(Date.now() < greetUntil && currentState === 'idle' && !approvals.length)) $('sub').textContent = text;
   $('heroTitle').textContent = text;
-  $('talkLabel').textContent = currentState === 'listening' ? 'Send' : 'Talk';
+  { const tl = $('talkLabel'); if (tl) tl.textContent = currentState === 'listening' ? 'Send' : 'Talk'; }
   if ($('pillBadge')) { $('pillBadge').hidden = !count; $('pillBadge').textContent = String(count); }
 }
 
@@ -342,7 +342,7 @@ function updateStatusCircle() {
     error: 'pip · needs a moment'
   };
   const desc = titles[currentState] || 'pip';
-  circle.title = `${desc} (click to talk)`;
+  circle.title = desc;
   circle.setAttribute('aria-label', desc);
 }
 
@@ -395,6 +395,7 @@ function selectTab(next, { selectAll = false } = {}) {
   tab = next;
   for (const b of document.querySelectorAll('.tab')) { const on = b.dataset.tab === next; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
   for (const v of document.querySelectorAll('.view')) v.hidden = v.dataset.view !== next;
+  notch.classList.toggle('quick-active', next === 'quick');
   if (next === 'quick') {
     quickLocked = true;
     quickOpenedAt = Date.now();
@@ -865,15 +866,12 @@ if (g.onNotchSuppressHover) {
     if (expanded && !quickLocked) expand(false);
   });
 }
-$('openChat').addEventListener('click', () => g.focusHome());
-$('quickAskBtn')?.addEventListener('click', () => selectTab('quick', { selectAll: true }));
 $('quickBackBtn')?.addEventListener('click', () => selectTab('home'));
-$('askClip').addEventListener('click', () => g.askClipboard());
+$('openChatHead')?.addEventListener('click', () => { expand(false); g.focusHome(); });
+$('askClipHead')?.addEventListener('click', () => { expand(false); g.askClipboard(); });
 $('openSettings').addEventListener('click', () => { expand(false); g.openSettings(); });
 $('quitApp').addEventListener('click', () => g.quitApp());
-$('headStatusCircle')?.addEventListener('click', () => g.startListening());
-$('voiceStatus').addEventListener('click', () => { if ($('voiceStatus').classList.contains('error')) g.openSettings(); });
-$('talk').addEventListener('click', () => g.startListening());
+$('voiceStatus')?.addEventListener('click', () => { if ($('voiceStatus')?.classList.contains('error')) g.openSettings(); });
 
 g.onState(applyState); g.getState().then(applyState).catch(() => {});
 if (g.onBodyState) g.onBodyState(applyBody);

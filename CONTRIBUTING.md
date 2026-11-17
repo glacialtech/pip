@@ -47,7 +47,7 @@ npm run build   # -> dist/Pip-win32-x64/Pip.exe (unpacked)
 
 ## Where things live
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full map. In short: main process in `src/main/`, UI in `src/renderer/`, the preload bridge in `src/preload/`, the Chrome extension in `browser-extension/`, and the Python voice helpers in `scripts/`.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full map. In short: main process in `src/main/`, UI in `src/renderer/`, the preload bridge in `src/preload/`, the Chrome extension in `browser-extension/`, and the Python voice helpers in `scripts/`.
 
 ## Pull requests
 

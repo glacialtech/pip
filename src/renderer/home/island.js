@@ -38,6 +38,7 @@
   function setHit(inside) { if (inside !== hit) { hit = inside; g.islandHit(inside); } }
   function hitTest(x, y) {
     if (!open || closing) return;
+    if (window.__pipTourActive) return setHit(true); // whole window stays interactive during the walkthrough
     if (document.getElementById('deleteDialog').open) return setHit(true);
     const r = isl.getBoundingClientRect();
     let inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -104,11 +105,13 @@
   g.onIslandBlurred(() => {
     if (open && !closing && !pinned && !document.getElementById('deleteDialog').open) islandClose();
   });
-  document.getElementById('pinBtn').onclick = () => {
-    pinned = !pinned;
+  function setPinned(on) {
+    pinned = Boolean(on);
     const b = document.getElementById('pinBtn'); b.setAttribute('aria-pressed', String(pinned));
     b.title = pinned ? 'Pinned open — click to let it fold away' : 'Keep open when I click away';
-  };
+  }
+  window.islandSetPinned = setPinned;
+  document.getElementById('pinBtn').onclick = () => setPinned(!pinned);
   document.getElementById('collapseBtn').onclick = () => islandClose();
 
   new MutationObserver(islandLayout).observe(document.getElementById('transcript'), { childList: true, subtree: true, characterData: true });

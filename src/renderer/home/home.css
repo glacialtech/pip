@@ -1,7 +1,24 @@
 /* Conversations island: the notch grown down. Pure black up top so it melts into the
    bezel; the page around it is transparent and click-through. */
 html, body { height: 100%; background: transparent; overflow: hidden; }
-body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,255,255,.07); }
+/* Island window runs on the Material 3 (blue) dark scheme — body carries data-m3="dark".
+   Local + legacy theme tokens are remapped to M3 roles so the whole island adopts
+   M3 tonal surfaces and the blue accent without touching layout. */
+body {
+  font-family: var(--m3-font);
+  --isl: var(--m3-surface);
+  --surface: var(--m3-surface-container-low);
+  --surface-2: var(--m3-surface-container-high);
+  --line: var(--m3-outline-variant);
+  --text: var(--m3-on-surface);
+  --text-2: var(--m3-on-surface-variant);
+  --text-3: color-mix(in srgb, var(--m3-on-surface-variant) 70%, transparent);
+  --accent: var(--m3-primary);
+  --panel: var(--m3-surface-container);
+  --panel-2: var(--m3-surface-container-high);
+  --good: var(--m3-success); --warn: var(--m3-tertiary); --bad: var(--m3-error);
+  --radius: var(--m3-shape-md); --radius-sm: var(--m3-shape-sm); --radius-pill: var(--m3-shape-full);
+}
 
 .island {
   position: absolute; top: 0; left: 50%; transform: translateX(-50%);
@@ -57,7 +74,7 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
 .icon-button svg { width: 16px; height: 16px; }
 .thread-more { position: absolute; right: 2px; top: 2px; opacity: 0; width: 28px; height: 28px; }
 .thread-row:hover .thread-more, .thread-row:focus-within .thread-more, .thread-more[aria-expanded=true] { opacity: 1; }
-.thread-menu { position: absolute; right: 4px; top: 30px; width: 128px; z-index: 15; background: #222225; border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.thread-menu { position: absolute; right: 4px; top: 30px; width: 128px; z-index: 15; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--m3-shape-sm); padding: 4px; box-shadow: var(--m3-elev-2); }
 .thread-menu button { display: block; width: 100%; padding: 7px 10px; background: transparent; color: var(--text); border: 0; border-radius: 6px; text-align: left; font-size: 12px; cursor: pointer; }
 .thread-menu button:hover, .thread-menu button:focus-visible { background: var(--panel-2); }
 .thread-menu button:last-child { color: var(--bad); }
@@ -86,7 +103,7 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
 .empty p { margin: 8px 0 18px; max-width: 360px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
 .suggestions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .suggestion { height: 34px; padding: 0 14px; color: var(--text); border: 0; border-radius: 17px; background: var(--surface-2); font-size: 12px; font-weight: 550; cursor: pointer; transition: background .15s; }
-.suggestion:hover { background: #222226; }
+.suggestion:hover { background: var(--m3-surface-container-highest); }
 .msg { flex: 0 0 auto; max-width: 100%; min-width: 0; line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; animation: msg-in .28s ease; }
 .msg.user { align-self: flex-end; max-width: min(82%, 520px); padding: 9px 15px; background: var(--surface-2); border-radius: 18px 18px 6px 18px; white-space: pre-wrap; }
 .msg.assistant { align-self: stretch; color: #e4e6ea; }
@@ -99,7 +116,7 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
 .msg-content ul, .msg-content ol { padding-left: 22px; margin: 10px 0 14px; }
 .msg-content li { margin: 4px 0; }
 .msg-content code { font: 12px/1.6 var(--mono); padding: 2px 5px; border-radius: 5px; color: #d4e9fc; background: rgba(255,255,255,.07); }
-.msg-content pre { overflow-x: auto; padding: 14px; background: #08080a; border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; }
+.msg-content pre { overflow-x: auto; padding: 14px; background: var(--m3-surface-container-lowest); border: 1px solid var(--line); border-radius: var(--m3-shape-sm); margin: 12px 0; }
 .msg-content pre code { white-space: pre; background: transparent; padding: 0; color: #d7dde6; }
 .code-language { display: block; margin: -2px 0 10px; color: var(--text-3); font: 10px var(--font); }
 .msg-content a { color: #a8d5fc; text-underline-offset: 3px; }
@@ -125,8 +142,8 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
   position: absolute; bottom: calc(100% - 6px);
   left: max(14px, calc((100% - 660px)/2)); right: max(14px, calc((100% - 660px)/2));
   max-height: 236px; overflow-y: auto; z-index: 65; padding: 5px;
-  background: #222225; border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.5);
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: var(--m3-shape-md); box-shadow: var(--m3-elev-3);
   display: flex; flex-direction: column; gap: 2px;
 }
 .slash-menu[hidden] { display: none !important; }
@@ -136,7 +153,7 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
   background: transparent; color: #f2f2f4; text-align: left;
   cursor: pointer; transition: background .12s;
 }
-.slash-item:hover, .slash-item.active { background: #323236; color: #fff; }
+.slash-item:hover, .slash-item.active { background: var(--m3-surface-container-highest); color: var(--text); }
 .slash-item-left { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .slash-cmd { font: 600 12px var(--mono); color: #f2f2f4; white-space: nowrap; }
 .slash-arg { font: 400 11px var(--mono); color: #77797f; white-space: nowrap; }
@@ -172,8 +189,8 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
   position: absolute; top: calc(100% + 6px); left: -7px;
   width: 224px; max-height: 256px; overflow-y: auto;
   z-index: 60; padding: 4px;
-  background: #222225; border: 1px solid var(--line);
-  border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: var(--m3-shape-sm); box-shadow: var(--m3-elev-2);
   display: flex; flex-direction: column; gap: 2px;
 }
 .mode-menu[hidden] { display: none !important; }
@@ -184,7 +201,7 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
   cursor: pointer; transition: background .12s;
 }
 .mode-opt:hover { background: rgba(255,255,255,.04); }
-.mode-opt.active { background: #323236; color: #fff; }
+.mode-opt.active { background: var(--m3-surface-container-highest); color: var(--text); }
 .mode-opt-main { flex: 1; min-width: 0; display: grid; }
 .mode-opt-title { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mode-opt-sub { font-size: 10.5px; color: #77797f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -209,9 +226,9 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
 .mic { background: transparent; color: var(--text-2); }
 .mic:hover { background: rgba(255,255,255,.07); color: var(--text); }
 .mic.active { background: #5ac8fa; color: #04131c; animation: pulse 1.5s ease-in-out infinite; }
-.send { color: #0a0b10; background: var(--text); }
-.send:hover { filter: brightness(.9); }
-.send:disabled { color: #6c6e74; background: rgba(255,255,255,.08); opacity: 1; }
+.send { color: var(--m3-on-primary); background: var(--m3-primary); }
+.send:hover { filter: brightness(1.08); }
+.send:disabled { color: color-mix(in srgb, var(--m3-on-surface) 38%, transparent); background: color-mix(in srgb, var(--m3-on-surface) 12%, transparent); opacity: 1; }
 .send.is-stop { color: var(--text); background: rgba(255,255,255,.15); }
 .composer-status { font-size: 11px; color: var(--text-2); padding: 0 6px 8px; }
 
@@ -228,12 +245,12 @@ body { --isl: #000; --surface: #0f0f11; --surface-2: #18181b; --line: rgba(255,2
 .mem-item .mdel svg { width: 13px; height: 13px; }
 .mem-empty { font-size: 12px; color: var(--text-3); padding: 4px 0; line-height: 1.6; }
 [data-state=error] { color: var(--bad); }
-.delete-dialog { width: min(400px, calc(100vw - 40px)); border: 1px solid var(--line); border-radius: 18px; background: #1b1b1e; color: var(--text); padding: 24px; box-shadow: 0 20px 80px rgba(0,0,0,.5); }
+.delete-dialog { width: min(400px, calc(100vw - 40px)); border: 1px solid var(--line); border-radius: var(--m3-shape-xl); background: var(--m3-surface-container-high); color: var(--text); padding: 24px; box-shadow: var(--m3-elev-4); }
 .delete-dialog::backdrop { background: transparent; }
 .delete-dialog h2 { font-size: 16px; font-weight: 650; margin: 0 0 10px; }
 .delete-dialog p { font-size: 13px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.toast { position: absolute; z-index: 100; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 48px); background: #232326; color: var(--text); border-radius: 12px; padding: 10px 16px; box-shadow: 0 8px 30px rgba(0,0,0,.4); font-size: 12px; line-height: 1.5; }
+.toast { position: absolute; z-index: 100; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 48px); background: var(--m3-inverse-surface); color: var(--m3-inverse-on-surface); border-radius: var(--m3-shape-sm); padding: 10px 16px; box-shadow: var(--m3-elev-3); font-size: 12px; line-height: 1.5; }
 .toast.error { color: #ffc9c6; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .4; } }

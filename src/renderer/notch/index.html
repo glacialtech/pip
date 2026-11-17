@@ -23,13 +23,18 @@
     <div id="panel" class="panel" inert>
       <header class="panel-head">
         <div class="head-left">
-          <button id="headStatusCircle" class="status-circle" type="button" data-state="idle" title="pip · ready (click to talk)" aria-label="pip status: ready">
+          <span id="headStatusCircle" class="status-circle" data-state="idle" role="img" aria-label="pip status">
             <span class="status-circle-dot" aria-hidden="true"></span>
-            <span class="status-circle-ring" aria-hidden="true"></span>
-          </button>
+          </span>
         </div>
         <div id="panelToast" class="panel-toast" hidden></div>
         <div class="head-tools">
+          <button id="openChatHead" class="icon-btn" title="conversations" aria-label="open conversations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+          </button>
+          <button id="askClipHead" class="icon-btn" title="ask clipboard" aria-label="ask about clipboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 13h6M9 17h4"/></svg>
+          </button>
           <button id="openSettings" class="icon-btn" title="settings" aria-label="open settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/><circle cx="11.5" cy="12" r="3"/></svg>
           </button>
@@ -43,38 +48,12 @@
         <!-- Home: who/what Pip is doing right now -->
         <div class="view" data-view="home">
           <div class="hero">
-            <div class="hero-art">
-              <span class="ring" aria-hidden="true"></span>
-              <img id="heroMascot" class="hero-mascot" alt="" />
-              <span id="stateChip" class="state-chip" aria-hidden="true"></span>
-            </div>
             <div class="hero-text">
               <div id="heroTitle" class="hero-title">Here with you</div>
               <div id="heroModel" class="hero-model">Local model</div>
               <div id="voiceStatus" class="hero-voice" role="status">Voice is getting ready</div>
             </div>
           </div>
-          <span class="vsep" aria-hidden="true"></span>
-          <div class="actions">
-            <button id="openChat" class="act">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
-              <span>Conversations</span>
-            </button>
-            <button id="quickAskBtn" class="act act-quick" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>
-              <span>Quick ask</span>
-            </button>
-            <button id="askClip" class="act">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 13h6M9 17h4"/></svg>
-              <span>Ask clipboard</span>
-            </button>
-          </div>
-          <span class="vsep" aria-hidden="true"></span>
-          <button id="talk" class="talk" aria-label="talk to pip">
-            <span class="talk-ring" aria-hidden="true"></span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/></svg>
-            <span id="talkLabel">Talk</span>
-          </button>
         </div>
 
         <!-- Quick ask: inline prompt + streaming reply without opening Conversations -->

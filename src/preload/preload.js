@@ -160,6 +160,9 @@ contextBridge.exposeInMainWorld('pip', {
   onNotchReset: (cb) => sub('notch:reset', cb),
   onNotchSuppressHover: (cb) => sub('notch:suppress-hover', cb),
 
+  onOnboarding: (cb) => sub('onboarding:start', cb),
+  finishOnboarding: () => ipcRenderer.send('onboarding:done'),
+
   onIslandOpen: (cb) => sub('island:open', cb),
   onIslandClose: (cb) => sub('island:close', cb),
   onIslandBlurred: (cb) => sub('island:blurred', cb),

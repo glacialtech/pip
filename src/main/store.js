@@ -43,6 +43,7 @@ const DEFAULTS = Object.freeze({
   manageOllama: true,
   manageWhisper: true,
   manageTts: true,
+  onboardingDone: false,
   theme: 'glacier',
   systemPrompt: PERSONA
 });

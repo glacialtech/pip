@@ -224,6 +224,23 @@ function ensureHome() {
   win.home.on('closed', () => { win.home = null; if (!quitting) app.quit(); });
   return win.home;
 }
+// First launch: show the home window full-screen and run the walkthrough before
+// anything else. The page builds its own mock of the notch, so no island opens.
+function startOnboarding() {
+  const home = ensureHome();
+  const run = () => {
+    home.webContents.setBackgroundThrottling(false);
+    // Open the real island (it unfolds from the notch), then run the walkthrough
+    // over it — the page reveals and rings the island's own controls.
+    islandOpen = true; islandOpenedAt = Date.now();
+    home.setIgnoreMouseEvents(false);
+    home.show(); home.moveTop(); home.focus();
+    sendTo('home', 'island:open', { from: 'pill' });
+    sendTo('home', 'onboarding:start');
+    refreshIslandPointer?.();
+  };
+  if (home._pipReady) run(); else home._pipOnReady.push(run);
+}
 // The notch grows into the conversations island: hide the pill, show the island
 // starting at the notch's size, and let the page animate it open.
 function focusHome() {
@@ -634,6 +651,13 @@ async function start() {
   });
   ipcMain.on('island:collapsing', (e) => { if (islandOpen && e.sender === win.home?.webContents) prepareNotchHandoff(); });
   ipcMain.on('island:collapsed', (e) => { if (e.sender === win.home?.webContents) islandDone(); });
+  // First-run walkthrough: the page tells us when the user finishes or skips it.
+  ipcMain.on('onboarding:done', (e) => {
+    if (win.home && e.sender !== win.home.webContents) return;
+    try { config.set({ onboardingDone: true }); } catch { /* renderer also persists it */ }
+    collapseIsland(); // fold the real island back into the notch
+    if (config.raw().greetOnLaunch) setTimeout(() => sendTo('notch', 'notch:greet', { text: greetLine() }), 900);
+  });
   ipcMain.handle('screen:precapture', () => { require('./llm').warmConnections(config.raw()); return captureAmbient('voice').then(() => true); }); // island mic button
 
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
@@ -720,7 +744,9 @@ async function start() {
   applyLoginItem();
   startCursorLoop();
 
-  if (config.raw().greetOnLaunch) setTimeout(() => sendTo('notch', 'notch:greet', { text: greetLine() }), 2500);
+  const firstRun = !config.raw().onboardingDone;
+  if (firstRun && !process.env.PIP_SMOKE) setTimeout(startOnboarding, 700);
+  if (config.raw().greetOnLaunch && !firstRun) setTimeout(() => sendTo('notch', 'notch:greet', { text: greetLine() }), 2500);
   setTimeout(() => { svc.notchEvents?.morningBrief().catch(() => {}); }, 3200);
   if (!process.env.PIP_SMOKE) setTimeout(() => { try { require('./updates').maybePrompt(); } catch { /* offline is fine */ } }, 8000);
 

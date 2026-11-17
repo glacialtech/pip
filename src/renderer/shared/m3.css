@@ -1,0 +1,193 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Material 3 Expressive — foundation layer for Pip.
+   Full dynamic color seeded from Pip's cool blue (#4c8dff), with light + dark
+   tonal schemes, amber tertiary (keeps "working/warn" warm),
+   the expressive shape scale (larger, rounder), the M3 type scale, spring-ish
+   motion tokens, tonal elevation, and state-layer + component helpers.
+
+   Scheme: light by default; dark via prefers-color-scheme or [data-m3="dark"].
+   Force a scheme with data-m3="light" | "dark" on any ancestor (or <html>).
+   ─────────────────────────────────────────────────────────────────────────── */
+:root {
+  /* Expressive shape scale */
+  --m3-shape-none: 0px; --m3-shape-xs: 8px; --m3-shape-sm: 12px; --m3-shape-md: 16px;
+  --m3-shape-lg: 20px; --m3-shape-xl: 28px; --m3-shape-xxl: 36px; --m3-shape-full: 999px;
+
+  /* Type — Roboto-flavored system stack (offline-safe) */
+  --m3-font: "Roboto Flex", "Roboto", -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --m3-font-brand: "Roboto Flex", "Roboto", -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --m3-mono: "Roboto Mono", "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  /* Motion — emphasized (expressive) + standard easings and durations */
+  --m3-ease-emph: cubic-bezier(.3, 0, 0, 1);
+  --m3-ease-emph-decel: cubic-bezier(.05, .7, .1, 1);
+  --m3-ease-emph-accel: cubic-bezier(.3, 0, .8, .15);
+  --m3-ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --m3-ease-spring: cubic-bezier(.2, 1.3, .4, 1); /* expressive overshoot */
+  --m3-dur-short: .2s; --m3-dur-med: .35s; --m3-dur-long: .5s;
+
+  /* State-layer opacities */
+  --m3-state-hover: .08; --m3-state-focus: .1; --m3-state-press: .1;
+}
+
+/* ── Light scheme (default) — blue seed ─────────────────────────────────── */
+:root,
+:root[data-m3="light"] {
+  --m3-primary: #2b5fd1; --m3-on-primary: #ffffff;
+  --m3-primary-container: #d9e2ff; --m3-on-primary-container: #001945;
+  --m3-secondary: #565e71; --m3-on-secondary: #ffffff;
+  --m3-secondary-container: #dae2f9; --m3-on-secondary-container: #131c2b;
+  --m3-tertiary: #785900; --m3-on-tertiary: #ffffff;
+  --m3-tertiary-container: #ffdf9a; --m3-on-tertiary-container: #251a00;
+  --m3-error: #ba1a1a; --m3-on-error: #ffffff;
+  --m3-error-container: #ffdad6; --m3-on-error-container: #410002;
+  --m3-success: #3b6939; --m3-success-container: #bcf0b4; --m3-on-success-container: #002105;
+
+  --m3-background: #f9f9ff; --m3-on-background: #191c20;
+  --m3-surface: #f9f9ff; --m3-on-surface: #191c20; --m3-on-surface-variant: #43474e;
+  --m3-surface-dim: #d8dae0; --m3-surface-bright: #f9f9ff;
+  --m3-surface-container-lowest: #ffffff;
+  --m3-surface-container-low: #f3f3fa;
+  --m3-surface-container: #edeef4;
+  --m3-surface-container-high: #e7e8ee;
+  --m3-surface-container-highest: #e2e2e9;
+  --m3-outline: #73777f; --m3-outline-variant: #c3c6cf;
+  --m3-inverse-surface: #2e3035; --m3-inverse-on-surface: #eff0f7; --m3-inverse-primary: #adc6ff;
+  --m3-scrim: #000000; --m3-shadow: #000000;
+  --m3-shadow-color: 10,20,40;
+}
+
+/* ── Dark scheme ────────────────────────────────────────────────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-m3="light"]) {
+    --m3-primary: #adc6ff; --m3-on-primary: #002e6b;
+    --m3-primary-container: #10448f; --m3-on-primary-container: #d9e2ff;
+    --m3-secondary: #bec6dc; --m3-on-secondary: #283141;
+    --m3-secondary-container: #3e4759; --m3-on-secondary-container: #dae2f9;
+    --m3-tertiary: #f3bf48; --m3-on-tertiary: #3f2e00;
+    --m3-tertiary-container: #5b4300; --m3-on-tertiary-container: #ffdf9a;
+    --m3-error: #ffb4ab; --m3-on-error: #690005;
+    --m3-error-container: #93000a; --m3-on-error-container: #ffdad6;
+    --m3-success: #a1d39a; --m3-success-container: #235021; --m3-on-success-container: #bcf0b4;
+
+    --m3-background: #111318; --m3-on-background: #e2e2e9;
+    --m3-surface: #111318; --m3-on-surface: #e2e2e9; --m3-on-surface-variant: #c3c6cf;
+    --m3-surface-dim: #111318; --m3-surface-bright: #37393e;
+    --m3-surface-container-lowest: #0c0e13;
+    --m3-surface-container-low: #191c20;
+    --m3-surface-container: #1d2024;
+    --m3-surface-container-high: #282a2f;
+    --m3-surface-container-highest: #33353a;
+    --m3-outline: #8d9199; --m3-outline-variant: #43474e;
+    --m3-inverse-surface: #e2e2e9; --m3-inverse-on-surface: #2e3035; --m3-inverse-primary: #2b5fd1;
+    --m3-scrim: #000000; --m3-shadow: #000000;
+    --m3-shadow-color: 0,0,0;
+  }
+}
+/* Explicit dark override (used by overlays like the walkthrough) */
+:root[data-m3="dark"], [data-m3="dark"] {
+  --m3-primary: #adc6ff; --m3-on-primary: #002e6b;
+  --m3-primary-container: #10448f; --m3-on-primary-container: #d9e2ff;
+  --m3-secondary: #bec6dc; --m3-on-secondary: #283141;
+  --m3-secondary-container: #3e4759; --m3-on-secondary-container: #dae2f9;
+  --m3-tertiary: #f3bf48; --m3-on-tertiary: #3f2e00;
+  --m3-tertiary-container: #5b4300; --m3-on-tertiary-container: #ffdf9a;
+  --m3-error: #ffb4ab; --m3-on-error: #690005;
+  --m3-error-container: #93000a; --m3-on-error-container: #ffdad6;
+  --m3-success: #a1d39a; --m3-success-container: #235021; --m3-on-success-container: #bcf0b4;
+  --m3-background: #111318; --m3-on-background: #e2e2e9;
+  --m3-surface: #111318; --m3-on-surface: #e2e2e9; --m3-on-surface-variant: #c3c6cf;
+  --m3-surface-dim: #111318; --m3-surface-bright: #37393e;
+  --m3-surface-container-lowest: #0c0e13;
+  --m3-surface-container-low: #191c20;
+  --m3-surface-container: #1d2024;
+  --m3-surface-container-high: #282a2f;
+  --m3-surface-container-highest: #33353a;
+  --m3-outline: #8d9199; --m3-outline-variant: #43474e;
+  --m3-inverse-surface: #e2e2e9; --m3-inverse-on-surface: #2e3035; --m3-inverse-primary: #2b5fd1;
+  --m3-scrim: #000000; --m3-shadow: #000000; --m3-shadow-color: 0,0,0;
+}
+
+/* Tonal elevation shadows */
+:root {
+  --m3-elev-1: 0 1px 2px rgba(var(--m3-shadow-color), .3), 0 1px 3px 1px rgba(var(--m3-shadow-color), .15);
+  --m3-elev-2: 0 1px 2px rgba(var(--m3-shadow-color), .3), 0 2px 6px 2px rgba(var(--m3-shadow-color), .15);
+  --m3-elev-3: 0 4px 8px 3px rgba(var(--m3-shadow-color), .15), 0 1px 3px rgba(var(--m3-shadow-color), .3);
+  --m3-elev-4: 0 6px 10px 4px rgba(var(--m3-shadow-color), .15), 0 2px 3px rgba(var(--m3-shadow-color), .3);
+}
+
+/* ── Type scale ─────────────────────────────────────────────────────────── */
+.m3-display-l { font: 400 57px/1.12 var(--m3-font-brand); letter-spacing: -.25px; }
+.m3-display-s { font: 400 36px/1.22 var(--m3-font-brand); }
+.m3-headline-l { font: 400 32px/1.25 var(--m3-font-brand); }
+.m3-headline-m { font: 500 28px/1.29 var(--m3-font-brand); }
+.m3-headline-s { font: 600 24px/1.33 var(--m3-font-brand); letter-spacing: -.01em; }
+.m3-title-l { font: 500 22px/1.27 var(--m3-font-brand); }
+.m3-title-m { font: 600 16px/1.5 var(--m3-font); letter-spacing: .01em; }
+.m3-title-s { font: 600 14px/1.43 var(--m3-font); letter-spacing: .01em; }
+.m3-body-l { font: 400 16px/1.5 var(--m3-font); }
+.m3-body-m { font: 400 14px/1.43 var(--m3-font); letter-spacing: .015em; }
+.m3-body-s { font: 400 12px/1.33 var(--m3-font); letter-spacing: .03em; }
+.m3-label-l { font: 600 14px/1.43 var(--m3-font); letter-spacing: .01em; }
+.m3-label-m { font: 600 12px/1.33 var(--m3-font); letter-spacing: .04em; }
+.m3-label-s { font: 600 11px/1.45 var(--m3-font); letter-spacing: .05em; }
+
+/* ── Buttons (expressive: full-pill, state layers, springy press) ───────── */
+.m3-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 40px; padding: 0 24px; border: none; border-radius: var(--m3-shape-full);
+  font: 600 14px/1 var(--m3-font); letter-spacing: .01em; cursor: pointer; isolation: isolate;
+  transition: box-shadow var(--m3-dur-short) var(--m3-ease-standard), transform .1s var(--m3-ease-spring);
+  color: var(--m3-on-primary); background: var(--m3-primary);
+}
+.m3-btn::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: currentColor; opacity: 0; transition: opacity var(--m3-dur-short) var(--m3-ease-standard); z-index: -1; }
+.m3-btn:hover::before { opacity: var(--m3-state-hover); }
+.m3-btn:active { transform: scale(.96); }
+.m3-btn:active::before { opacity: var(--m3-state-press); }
+.m3-btn:disabled { cursor: default; background: color-mix(in srgb, var(--m3-on-surface) 12%, transparent); color: color-mix(in srgb, var(--m3-on-surface) 38%, transparent); }
+.m3-btn:disabled::before { opacity: 0; }
+.m3-btn.tonal { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+.m3-btn.primary-container { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+.m3-btn.text { background: transparent; color: var(--m3-primary); padding: 0 12px; }
+.m3-btn.outlined { background: transparent; color: var(--m3-primary); border: 1px solid var(--m3-outline-variant); }
+.m3-btn.danger { background: var(--m3-error); color: var(--m3-on-error); }
+.m3-btn.elevated { background: var(--m3-surface-container-low); color: var(--m3-primary); box-shadow: var(--m3-elev-1); }
+.m3-btn.small { min-height: 32px; padding: 0 16px; font-size: 13px; }
+
+/* Icon button */
+.m3-icon-btn {
+  position: relative; width: 40px; height: 40px; display: grid; place-items: center; isolation: isolate;
+  border: none; border-radius: var(--m3-shape-full); background: transparent; color: var(--m3-on-surface-variant);
+  cursor: pointer; transition: transform .1s var(--m3-ease-spring);
+}
+.m3-icon-btn::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: currentColor; opacity: 0; transition: opacity var(--m3-dur-short); z-index: -1; }
+.m3-icon-btn:hover::before { opacity: var(--m3-state-hover); }
+.m3-icon-btn:active { transform: scale(.9); }
+.m3-icon-btn svg { width: 20px; height: 20px; }
+
+/* ── Cards / surfaces ───────────────────────────────────────────────────── */
+.m3-card { background: var(--m3-surface-container); color: var(--m3-on-surface); border-radius: var(--m3-shape-lg); }
+.m3-card.outlined { background: var(--m3-surface); border: 1px solid var(--m3-outline-variant); }
+.m3-card.elevated { background: var(--m3-surface-container-low); box-shadow: var(--m3-elev-1); }
+.m3-card.high { background: var(--m3-surface-container-high); }
+
+/* Chips / badges */
+.m3-badge { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border-radius: var(--m3-shape-xs); font: 600 12px var(--m3-font); background: var(--m3-surface-container-highest); color: var(--m3-on-surface-variant); white-space: nowrap; }
+.m3-badge.ok { background: var(--m3-success-container); color: var(--m3-on-success-container); }
+.m3-badge.warn { background: var(--m3-tertiary-container); color: var(--m3-on-tertiary-container); }
+.m3-badge.err { background: var(--m3-error-container); color: var(--m3-on-error-container); }
+
+/* Linear progress */
+.m3-progress { position: relative; height: 8px; border-radius: var(--m3-shape-full); background: var(--m3-secondary-container); overflow: hidden; }
+.m3-progress > span { position: absolute; inset: 0 auto 0 0; width: 0%; border-radius: inherit; background: var(--m3-primary); transition: width var(--m3-dur-med) var(--m3-ease-emph); }
+
+/* Keycap — for the hold-to-talk hint */
+.m3-key { display: inline-flex; align-items: center; justify-content: center; min-width: 54px; height: 52px; padding: 0 16px; border-radius: 14px; background: var(--m3-surface-container-highest); color: var(--m3-on-surface); border: 1px solid var(--m3-outline-variant); box-shadow: 0 3px 0 var(--m3-outline-variant); font: 700 16px var(--m3-font); transition: transform .12s var(--m3-ease-emph), box-shadow .12s var(--m3-ease-emph), background .15s, color .15s; }
+.m3-key.down { transform: translateY(3px); box-shadow: 0 0 0 var(--m3-outline-variant); background: var(--m3-primary); color: var(--m3-on-primary); border-color: transparent; }
+
+/* Focus ring */
+.m3-focusable:focus-visible { outline: 3px solid var(--m3-primary); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .m3-btn, .m3-icon-btn, .m3-progress > span, .m3-key { transition: none !important; }
+}
