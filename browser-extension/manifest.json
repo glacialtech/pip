@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Pip Browser Companion",
+  "version": "0.1.0",
+  "description": "Let your local Pip companion work in dedicated browser tabs.",
+  "minimum_chrome_version": "120",
+  "permissions": ["tabs", "tabGroups", "scripting", "storage", "alarms", "activeTab"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Pair Pip", "default_popup": "popup.html" }
+}

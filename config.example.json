@@ -1,0 +1,37 @@
+{
+  "_note": "Pip auto-creates the REAL config at %APPDATA%/pip/config.json on first launch. This file only documents the shape — do NOT put real API keys in any committed file. Enter keys in Settings -> Model; they are stored in userData, never in the repo. A slot for every supported provider is created automatically; only a few are shown here.",
+
+  "assistantName": "Pip",
+
+  "api": {
+    "provider": "local",
+    "fallback": "",
+    "local":     { "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen2.5vl:7b", "visionModel": "qwen2.5vl:7b" },
+    "openai":    { "apiKey": "", "baseUrl": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "visionModel": "gpt-4.1-mini", "controlModel": "gpt-4.1" },
+    "anthropic": { "apiKey": "", "model": "claude-sonnet-4", "visionModel": "claude-sonnet-4" }
+  },
+
+  "vision":    { "mode": "auto", "localModel": "qwen2.5vl:7b" },
+  "awareness": { "mode": "voice", "hideFromCapture": true },
+
+  "stt": { "mode": "api", "baseUrl": "http://127.0.0.1:8123", "apiKey": "", "model": "whisper-1", "transcribePath": "/v1/audio/transcriptions", "language": "en" },
+  "tts": { "mode": "api", "baseUrl": "http://127.0.0.1:8124", "apiKey": "", "model": "kokoro", "voice": "af_heart", "format": "wav", "speechPath": "/v1/audio/speech" },
+
+  "voice": { "enabled": true, "voiceName": "", "rate": 1.0, "pitch": 1.0, "inputDeviceId": "", "streamSentences": true },
+
+  "hotkey": "CommandOrControl+Shift+Space",
+  "dictationHotkey": "Control+Alt+Shift+D",
+  "askHotkey": "CommandOrControl+Shift+A",
+
+  "launchAtLogin": true,
+  "greetOnLaunch": true,
+  "overlay": { "enabled": true },
+  "companion": { "enabled": true },
+
+  "computerAccess": { "enabled": true, "allowDangerous": false },
+
+  "manageOllama": true,
+  "manageWhisper": true,
+  "manageTts": true,
+  "theme": "glacier"
+}

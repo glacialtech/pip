@@ -1,0 +1,27 @@
+{
+  "name": "pip",
+  "version": "0.1.0",
+  "description": "pip — a voice-first AI desktop companion (your own backend, your own data).",
+  "main": "src/main/main.js",
+  "author": "",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "bootstrapper": "electron src/bootstrapper/main.js",
+    "check": "node scripts/check.cjs",
+    "test": "node --test scripts/mascot-body.test.js scripts/audio-services.test.js scripts/task-backend.test.js scripts/browser-files.test.js scripts/browser-extension.test.js scripts/stt-route.test.js scripts/audio-catalog.test.js scripts/desktop-control.test.js scripts/presence-agents-browser.test.js scripts/voice-plus.test.js scripts/context-plus.test.js scripts/proactive-plus.test.js scripts/jobs-plus.test.js scripts/persona-health.test.js",
+    "build": "node scripts/build.cjs",
+    "release": "node scripts/release.cjs"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "^4.10.38",
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.4",
+    "electron": "^32.2.0"
+  },
+  "productName": "pip"
+}

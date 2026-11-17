@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';">
+  <title>pip · canvas</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="canvas.css">
+</head>
+<body>
+  <main class="canvas-window">
+    <header class="canvas-header">
+      <span class="canvas-kind">Canvas</span>
+      <div class="canvas-actions">
+        <button id="clear" title="Clear the canvas">Clear</button>
+        <button id="close" class="close" aria-label="Close canvas" title="Close (Escape)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </div>
+    </header>
+    <section class="canvas-content" aria-labelledby="sceneTitle">
+      <h1 id="sceneTitle">Let me show you</h1>
+      <p id="summary" hidden></p>
+      <div id="empty" role="status">Ask pip to sketch an idea, map a flow, or explain a piece of code.</div>
+      <div id="drawing" hidden>
+        <svg id="diagram" viewBox="0 0 800 480" role="img" aria-labelledby="diagramTitle diagramDescription" preserveAspectRatio="xMidYMid meet">
+          <title id="diagramTitle">Explanation diagram</title><desc id="diagramDescription"></desc>
+          <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9"/></marker></defs>
+          <g id="edges"></g><g id="nodes"></g><g id="marks"></g>
+        </svg>
+      </div>
+      <details id="textView" hidden><summary>Read as text</summary><div id="diagramText"></div></details>
+      <p id="error" role="alert" hidden></p>
+    </section>
+    <footer><span>Drag to move · resize from an edge</span><span>Esc to close</span></footer>
+  </main>
+  <script src="canvas.js"></script>
+</body>
+</html>

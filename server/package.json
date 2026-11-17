@@ -1,0 +1,22 @@
+{
+  "name": "pip-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pip Cloud backend: subscription AI proxy ($20/mo, operator's key) + OAuth/MCP connections gateway.",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "engines": { "node": ">=18.17" },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "smoke": "node test/smoke.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "dotenv": "^16.4.7",
+    "hono": "^4.6.14",
+    "jose": "^5.9.6",
+    "stripe": "^17.5.0"
+  }
+}

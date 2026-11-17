@@ -1,0 +1,4 @@
+faster-whisper>=1.0.3
+av>=14,<19
+flask>=3.0.0
+waitress>=3.0.2,<4

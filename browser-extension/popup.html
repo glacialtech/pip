@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pip browser</title><link rel="stylesheet" href="popup.css"></head>
+<body><h1>Pip browser</h1><p>Pair with your local companion. Copy the connection details from Pip Settings → Browser.</p>
+<form id="pair"><label for="endpoint">Local address</label><input id="endpoint" type="url" value="http://127.0.0.1:17374" required>
+<label for="token">Pairing code</label><input id="token" type="password" autocomplete="off" minlength="64" maxlength="64" required>
+<button type="submit">Connect to Pip</button><button id="disconnect" type="button">Disconnect</button></form>
+<p id="status" role="status">Not connected</p><p class="note">Tasks use their own tab groups. Pip does not move your pointer or bring task tabs to the front.</p>
+<script src="popup.js"></script></body></html>

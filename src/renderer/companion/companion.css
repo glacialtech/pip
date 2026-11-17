@@ -1,0 +1,266 @@
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 500;
+  src: url('../board/fonts/ShantellSans-SemiBold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 600;
+  src: url('../board/fonts/ShantellSans-SemiBold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 700;
+  src: url('../board/fonts/ShantellSans-Bold.ttf') format('truetype');
+}
+
+html, body { background: transparent; height: 100%; overflow: hidden; cursor: default; }
+body { pointer-events: none; } /* whole window is click-through */
+
+#draw { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+
+.buddy {
+  position: fixed; left: 0; top: 0; display: flex; flex-direction: row-reverse; align-items: center; gap: 9px;
+  transform: translate3d(-100px, -100px, 0); will-change: transform; contain: layout;
+  transition: opacity .35s ease; opacity: 1;
+}
+.buddy.hidden { opacity: 0; }
+.buddy.flip { flex-direction: row; }
+
+.mascot { width: 46px; height: 46px; flex: 0 0 auto; filter: drop-shadow(0 4px 10px rgba(0,0,0,.45)); }
+.mascot.speaking { animation: speak-breathe 700ms ease-in-out infinite alternate; transform-origin: center bottom; }
+@keyframes speak-breathe { from { transform: scaleY(.97) rotate(-1deg); } to { transform: scaleY(1.035) rotate(1deg); } }
+
+.bubble {
+  max-width: 280px;
+  font-size: 12.5px; line-height: 1.45; color: #fff;
+  background: rgba(20, 22, 32, .92);
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 13px; padding: 8px 11px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.08);
+  opacity: 0; transform: translateY(4px) scale(.98); transition: opacity .2s, transform .2s;
+  white-space: pre-wrap; word-break: break-word;
+}
+.bubble.show { opacity: 1; transform: none; }
+.bubble.empty { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .buddy, .bubble { transition: none; } }
+
+/* Adaptive living screen glow: shown while Pip or background agents drive the PC.
+   Spans the full monitor bounds with layered, breathing edge luminescence and a reactive
+   focus bloom that follows where the AI is acting on screen. */
+.control {
+  display: none;
+  position: fixed; inset: 0; width: 100vw; height: 100vh;
+  pointer-events: none; opacity: 0;
+  transition: opacity .45s cubic-bezier(.22, 1, .36, 1);
+  --ctrl-color: #4c8dff;
+  --ctrl-secondary: color-mix(in srgb, var(--ctrl-color, #4c8dff) 66%, #67e8f9);
+  --ctrl-warm: color-mix(in srgb, var(--ctrl-color, #4c8dff) 72%, #818cf8);
+  --focus-x: 50%;
+  --focus-y: 50%;
+}
+.control.on { display: block; opacity: 1; }
+
+/* Layer 1: Soft feathered perimeter light that inhales and exhales along all 4 edges */
+.control::before {
+  content: ""; position: absolute; inset: 0; border-radius: 0;
+  background:
+    linear-gradient(to bottom, color-mix(in srgb, var(--ctrl-color) 52%, transparent) 0%, color-mix(in srgb, var(--ctrl-secondary) 16%, transparent) 14px, transparent 42px),
+    linear-gradient(to top,    color-mix(in srgb, var(--ctrl-color) 52%, transparent) 0%, color-mix(in srgb, var(--ctrl-secondary) 16%, transparent) 14px, transparent 42px),
+    linear-gradient(to right,  color-mix(in srgb, var(--ctrl-color) 52%, transparent) 0%, color-mix(in srgb, var(--ctrl-secondary) 16%, transparent) 14px, transparent 42px),
+    linear-gradient(to left,   color-mix(in srgb, var(--ctrl-color) 52%, transparent) 0%, color-mix(in srgb, var(--ctrl-secondary) 16%, transparent) 14px, transparent 42px);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--ctrl-color) 64%, rgba(255,255,255,.25)),
+    inset 0 0 22px 2px color-mix(in srgb, var(--ctrl-color) 42%, transparent);
+  animation: alive-breathe 3.6s cubic-bezier(.45, .05, .55, .95) infinite alternate;
+  animation-play-state: paused;
+}
+
+/* Layer 2: Deep ambient inward bloom that shifts out of phase with the perimeter */
+.control::after {
+  content: ""; position: absolute; inset: 0; border-radius: 0;
+  box-shadow:
+    inset 0 0 58px 8px color-mix(in srgb, var(--ctrl-color) 30%, transparent),
+    inset 0 0 125px 22px color-mix(in srgb, var(--ctrl-secondary) 15%, transparent);
+  animation: alive-pulse 5.4s ease-in-out infinite alternate;
+  animation-play-state: paused;
+  transition: box-shadow .4s ease;
+}
+
+/* Layer 3: Organic drifting light pools along the corners & edges so the glow feels fluid and alive */
+.control-aura {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(46vw 32vh at 12% 6%,  color-mix(in srgb, var(--ctrl-secondary) 28%, transparent) 0%, transparent 72%),
+    radial-gradient(46vw 32vh at 88% 94%, color-mix(in srgb, var(--ctrl-warm) 28%, transparent) 0%, transparent 72%),
+    radial-gradient(38vw 36vh at 92% 10%, color-mix(in srgb, var(--ctrl-color) 24%, transparent) 0%, transparent 70%),
+    radial-gradient(38vw 36vh at 8% 90%,  color-mix(in srgb, var(--ctrl-color) 24%, transparent) 0%, transparent 70%);
+  animation: alive-drift 6.8s ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+
+/* Layer 4: Adaptive directional bloom that gravitates toward the active screen target (--focus-x, --focus-y) */
+.control-bloom {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(
+    520px 380px at var(--focus-x, 50%) var(--focus-y, 50%),
+    color-mix(in srgb, var(--ctrl-color) 22%, transparent) 0%,
+    color-mix(in srgb, var(--ctrl-secondary) 9%, transparent) 45%,
+    transparent 76%
+  );
+  opacity: .75;
+  transition: opacity .3s ease;
+}
+
+.control.on::before,
+.control.on::after,
+.control.on .control-aura {
+  animation-play-state: running;
+}
+
+/* Action surge: flares softly whenever Pip clicks, types, or inspects on screen */
+.control.on.surge::after {
+  box-shadow:
+    inset 0 0 76px 14px color-mix(in srgb, var(--ctrl-color) 46%, transparent),
+    inset 0 0 150px 30px color-mix(in srgb, var(--ctrl-secondary) 24%, transparent);
+}
+.control.on.surge .control-bloom {
+  opacity: 1;
+}
+
+.control-chip {
+  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 9px 16px; border-radius: 20px; background: rgba(12, 14, 20, .92); color: #f3f5f9; font: 500 12.5px var(--font); white-space: nowrap;
+  box-shadow: 0 10px 30px rgba(0,0,0,.55), 0 0 24px color-mix(in srgb, var(--ctrl-color) 28%, transparent), 0 0 0 1px color-mix(in srgb, var(--ctrl-color) 38%, rgba(255,255,255,.12));
+  transition: box-shadow .35s ease;
+}
+.control-chip b { font-weight: 650; }
+.control-label { color: #b4c0d4; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.control-label:not(:empty)::before { content: "· "; }
+.control-chip kbd { font: 600 10.5px var(--font); padding: 2px 6px; border-radius: 5px; background: #222226; color: #fff; margin-left: 6px; border: 1px solid rgba(255,255,255,.08); }
+.control-stop { color: #8b8d93; }
+.control-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ctrl-color, #4c8dff); box-shadow: 0 0 12px var(--ctrl-color, #4c8dff); animation: alive-dot 1.6s ease-in-out infinite alternate; animation-play-state: paused; }
+.control.on .control-dot { animation-play-state: running; }
+
+@keyframes alive-breathe {
+  0%   { opacity: .72; filter: blur(0px); }
+  50%  { opacity: .94; filter: blur(.5px); }
+  100% { opacity: 1;   filter: blur(1px); }
+}
+@keyframes alive-pulse {
+  0%   { opacity: .62; }
+  45%  { opacity: .88; }
+  100% { opacity: 1; }
+}
+@keyframes alive-drift {
+  0%   { opacity: .58; transform: scale(1); }
+  50%  { opacity: .86; transform: scale(1.015); }
+  100% { opacity: .95; transform: scale(1.025); }
+}
+@keyframes alive-dot {
+  from { transform: scale(.88); opacity: .65; }
+  to   { transform: scale(1.18); opacity: 1; }
+}
+
+/* Multi-agent on-screen crew: colored mascot agents moving and working across the PC screen */
+.agent-crew {
+  position: fixed; inset: 0; width: 100vw; height: 100vh;
+  pointer-events: none; overflow: hidden; z-index: 4;
+}
+.agent-crew:empty { display: none; }
+.crew-actor {
+  position: fixed; left: 0; top: 0;
+  display: flex; align-items: center; gap: 10px;
+  transform: translate3d(-200px, -200px, 0);
+  will-change: transform, opacity;
+  transition: opacity .26s ease;
+  opacity: 0;
+  background: transparent;
+}
+.crew-actor.visible { opacity: 1; }
+.crew-actor.flip { flex-direction: row-reverse; }
+.crew-mascot-wrap {
+  position: relative; width: 46px; height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, rgba(14, 17, 26, .88) 0%, rgba(10, 12, 18, .96) 100%);
+  border: 2px solid var(--agent-color, #4c8dff);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .55), 0 0 14px color-mix(in srgb, var(--agent-color, #4c8dff) 55%, transparent);
+  display: grid; place-items: center; flex: 0 0 auto;
+}
+.crew-mascot {
+  width: 34px; height: 34px; object-fit: contain; display: block;
+  background: transparent; border: 0; outline: 0;
+  animation: crew-work-bob 900ms ease-in-out infinite alternate;
+}
+.crew-actor.waiting .crew-mascot {
+  animation-duration: 1800ms;
+}
+.crew-pill {
+  display: flex; flex-direction: column; gap: 3px;
+  max-width: 250px; padding: 8px 13px;
+  border-radius: 16px;
+  background: rgba(18, 20, 26, .94);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, .10);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .6), 0 0 20px -4px color-mix(in srgb, var(--agent-color, #4c8dff) 26%, transparent), inset 0 1px 0 rgba(255,255,255,.1);
+  color: #f1f5f9;
+}
+.crew-pill-top {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 650; line-height: 1.2;
+}
+.crew-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--agent-color, #4c8dff);
+  box-shadow: 0 0 8px var(--agent-color, #4c8dff);
+}
+.crew-name {
+  color: #fff; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.crew-provider {
+  font-size: 9.5px; font-weight: 600; letter-spacing: .01em;
+  padding: 1.5px 7px; border-radius: 99px;
+  background: color-mix(in srgb, var(--agent-color, #4c8dff) 16%, rgba(255, 255, 255, .05));
+  color: var(--agent-color, #9cc6ff);
+  border: 1px solid color-mix(in srgb, var(--agent-color, #4c8dff) 26%, transparent);
+  white-space: nowrap;
+}
+.crew-say {
+  font-size: 11px; line-height: 1.3; color: #b8c4d9;
+  max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@keyframes crew-work-bob {
+  from { transform: translateY(-2px) rotate(-2deg) scale(.98); }
+  to { transform: translateY(2px) rotate(2deg) scale(1.03); }
+}
+@keyframes crew-ring-pulse {
+  0%, 100% { transform: scale(.94); opacity: .38; }
+  50% { transform: scale(1.08); opacity: .78; }
+}
+
+.pen-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  width: 30px;
+  height: 30px;
+  transform-origin: 2px 24px;
+  transform: translate(-100px, -100px) rotate(-15deg);
+  transition: opacity .15s ease;
+  z-index: 100;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+.pen-tip[hidden] {
+  display: none !important;
+}
+.pen-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self';" />
+  <title>pip · whiteboard</title>
+  <link rel="stylesheet" href="board.css" />
+</head>
+<body>
+  <div class="board-card">
+    <header class="board-header">
+      <div class="board-badge">
+        <span class="board-badge-dot"></span>
+        <span class="board-badge-text">whiteboard</span>
+      </div>
+      <div id="boardTitle" class="board-title">how pip explains</div>
+      <div class="board-tools">
+        <button id="clearBoard" class="board-tool-btn" type="button" title="Clear whiteboard">clear</button>
+        <button id="closeBoard" class="board-tool-btn board-close-btn" type="button" title="Close (Escape)" aria-label="Close whiteboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="board-surface">
+      <canvas id="board"></canvas>
+      <div id="penTip" class="pen-tip" hidden aria-hidden="true">
+        <svg class="pen-svg" viewBox="0 0 24 24" fill="none">
+          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" fill="#4382ec" stroke="#1d4ed8" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="m15 5 4 4" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="2" cy="22" r="1.6" fill="#1e293b"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+  <script src="board.js"></script>
+</body>
+</html>
