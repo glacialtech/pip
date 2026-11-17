@@ -1,8 +1,6 @@
 'use strict';
 const { app, dialog } = require('electron');
 const { spawn } = require('child_process');
-const path = require('path');
-const fs = require('fs');
 
 const REPO = 'rinfys/pip';
 const RAW = `https://raw.githubusercontent.com/${REPO}/main`;
@@ -32,12 +30,7 @@ async function latestVersion() {
 
 function runBootstrapper() {
   if (process.platform === 'win32') {
-    const bundled = process.resourcesPath ? path.join(process.resourcesPath, 'Pip-Bootstrapper.exe') : null;
-    if (bundled && fs.existsSync(bundled)) {
-      spawn(bundled, ['--update'], { detached: true, stdio: 'ignore' }).unref();
-    } else {
-      spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm ${RAW}/install.ps1 | iex`], { detached: true, stdio: 'ignore' }).unref();
-    }
+    spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm ${RAW}/install.ps1 | iex`], { detached: true, stdio: 'ignore' }).unref();
     return;
   }
   if (process.platform === 'linux') {

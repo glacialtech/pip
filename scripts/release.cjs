@@ -40,7 +40,11 @@ function nextVersion(current, kind) {
 function zipDir(srcDir, outZip) {
   fs.rmSync(outZip, { force: true });
   if (host === 'win32') {
-    run('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${srcDir}\\*' -DestinationPath '${outZip}' -Force`]);
+    // .NET ZipFile is more reliable than Compress-Archive on freshly-built trees
+    // (Compress-Archive's wildcard enumeration races AV scans and throws DirectoryNotFound).
+    // CreateFromDirectory writes entries relative to srcDir, so files land at the archive root.
+    const ps = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${srcDir.replace(/'/g, "''")}', '${outZip.replace(/'/g, "''")}')`;
+    run('powershell', ['-NoProfile', '-Command', ps]);
   } else {
     run('zip', ['-r', '-q', outZip, '.'], { cwd: srcDir });
   }
@@ -48,7 +52,9 @@ function zipDir(srcDir, outZip) {
 
 function tarDir(parent, dirName, outTar) {
   fs.rmSync(outTar, { force: true });
-  run('tar', ['-czf', outTar, '-C', parent, dirName]);
+  // Run from `parent` with a relative output name so a Windows drive letter (C:\...tar.gz)
+  // is never parsed by GNU tar as an scp-style "host:path".
+  run('tar', ['-czf', path.basename(outTar), dirName], { cwd: parent });
 }
 
 function main() {

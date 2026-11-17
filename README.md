@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="installer/mascot/neutral.png" width="120" alt="Pip">
+  <img src="assets/mascot/expr/neutral.png" width="120" alt="Pip">
 </p>
 
 <h1 align="center">Pip</h1>

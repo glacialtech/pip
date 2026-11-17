@@ -32,11 +32,6 @@ function stageRuntime(platform) {
 
 function windowsIcon() {
   const ico = path.join(BUILD, 'pip.ico');
-  const setup = r('installer', 'Pip-Bootstrapper.exe');
-  if (fs.existsSync(setup)) {
-    execFileSync(setup, ['--make-icon', ico], { stdio: 'inherit' });
-    if (fs.existsSync(ico)) return ico;
-  }
   const electron = require('electron');
   execFileSync(electron, [path.join(__dirname, 'make-icon.cjs'), r('assets', 'mascot', 'expr', 'neutral.svg'), ico], { stdio: 'inherit' });
   if (!fs.existsSync(ico)) throw new Error('icon was not created');
@@ -44,7 +39,7 @@ function windowsIcon() {
 }
 
 function linuxIcon() {
-  const candidates = [r('installer', 'mascot', 'neutral.png'), r('assets', 'mascot', 'expr', 'neutral.png')];
+  const candidates = [r('assets', 'mascot', 'expr', 'neutral.png')];
   return candidates.find((p) => fs.existsSync(p));
 }
 
@@ -74,8 +69,6 @@ async function buildFor(platform) {
   };
   if (windows) {
     opts.icon = windowsIcon();
-    const setup = r('installer', 'Pip-Bootstrapper.exe');
-    if (fs.existsSync(setup)) opts.extraResource.push(setup);
     opts.win32metadata = {
       ProductName: 'pip',
       FileDescription: 'pip desktop companion',
