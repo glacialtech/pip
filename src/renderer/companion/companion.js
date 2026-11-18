@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const g = window.pip, M = window.Mascot, Cards = window.PipCards, Earcons = window.PipEarcons;
 const buddy = $('buddy'), mascotEl = $('mascot'), bubble = $('bubble'), canvas = $('draw');
-const mascotView = window.PipBlob ? window.PipBlob.mountMascot(mascotEl, { size: 46 }) : null;
+const mascotView = window.PixelMascot ? window.PixelMascot.mount(mascotEl, { px: 46 }) : (window.PipBlob ? window.PipBlob.mountMascot(mascotEl, { size: 46 }) : null);
 const ctx = canvas.getContext('2d');
 const penTip = $('screenPenTip');
 const FONT_FAMILY = '"Shantell Sans", "Comic Neue", "Patrick Hand", "Comic Sans MS", cursive, sans-serif';
@@ -822,7 +822,7 @@ function ensureCrewActor(key, meta = {}, idx = 0) {
     const startY = 38;
     actor = {
       key, el, img, nameEl, provEl, sayEl,
-      view: window.PipBlob ? window.PipBlob.mountMascot(img, {}) : null,
+      view: window.PixelMascot ? window.PixelMascot.mount(img, { fitParent: true }) : (window.PipBlob ? window.PipBlob.mountMascot(img, {}) : null),
       x: startX, y: startY,
       tx: resolveCoord(meta.targetX ?? meta.x, innerWidth, zx),
       ty: resolveCoord(meta.targetY ?? meta.y, innerHeight, zy),
@@ -841,7 +841,7 @@ function ensureCrewActor(key, meta = {}, idx = 0) {
   let mascotName = meta.mascotName || '';
   if (M?.styleJobMascot) {
     const palette = M.styleJobMascot(actor.img, colorKey, stateStr);
-    if (actor.view) { actor.view.setColors(palette?.hex || '#4c8dff'); actor.view.apply(palette); }
+    if (actor.view) { if (actor.view.setColors) actor.view.setColors(palette?.hex || '#4c8dff'); actor.view.apply(window.PixelMascot ? window.PixelMascot.moodArt(stateStr) : palette); }
     actor.hex = meta.color || palette?.hex || '#4c8dff';
     actor.colorKey = palette?.key || colorKey;
     mascotName = mascotName || palette?.name || palette?.label || '';

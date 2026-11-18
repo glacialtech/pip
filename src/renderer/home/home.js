@@ -17,9 +17,10 @@ function announce(text, error = false) { const el = $('toast'); el.textContent =
 function composerStatus(text) { $('composerStatus').textContent = text || ''; $('composerStatus').hidden = !text; }
 function iconButton(icon, title, fn) { const b = document.createElement('button'); b.className = 'icon-button'; b.innerHTML = ICON[icon]; b.title = title; b.setAttribute('aria-label', title); b.onclick = fn; return b; }
 function setStateUI(state) { const body = M.forState(state); $('island').dataset.state = state; $('stateText').textContent = ({ idle: 'Here with you', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', working: 'Working' })[state] || body.label || state; }
-if (window.PipBlob) window.PipBlob.mountMascot($('brandMascot'), { size: 22, shadow: false }).apply(M.STATE.idle); else $('brandMascot').src = M.STATE.idle.src;
+const brandView = window.PixelMascot ? window.PixelMascot.mount($('brandMascot'), { px: 22 }) : (window.PipBlob ? window.PipBlob.mountMascot($('brandMascot'), { size: 22, shadow: false }) : null);
+if (brandView && brandView.apply) brandView.apply(M.STATE.idle); else $('brandMascot').src = M.STATE.idle.src;
 setStateUI('idle');
-g.onState((s) => setStateUI(s.state));
+g.onState((s) => { setStateUI(s.state); if (brandView && brandView.apply) brandView.apply(M.forState(s.state)); });
 
 // Safe Markdown: no model-generated HTML is ever inserted into the document.
 function inlineText(parent, text) {
@@ -506,7 +507,8 @@ const SV_META = {
   voice: ['Voice', 'How pip sounds when it replies.'],
   transcription: ['Microphone', 'How pip hears you. Click the mic once to record, again to send.'],
   presence: ['Notch & cursor', 'How pip shows up on your desktop.'],
-  behavior: ['Shortcuts', 'Hotkeys and the personality pip talks with.']
+  behavior: ['Shortcuts', 'Hotkeys and the personality pip talks with.'],
+  developer: ['Developer', 'Tools for testing pip — replay the tour, preview the mascot, simulate states.']
 };
 function openSettingsView() { if (!settings) return; svFill(); renderMemories(); svSelectCat('model'); $('settingsView').classList.remove('hidden'); $('openSettings').classList.add('on'); islandLayout(); document.querySelector('.sv-nav-btn.active')?.focus(); }
 function closeSettingsView() { $('settingsView').classList.add('hidden'); $('openSettings').classList.remove('on'); islandLayout(); $('input').focus(); }

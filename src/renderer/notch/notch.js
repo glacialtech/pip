@@ -160,9 +160,10 @@ function makeBlob(colorKey, mood = 'working') {
   const body = document.createElement('span'); body.className = 'job-blob-body';
   const img = document.createElement('img');
   img.className = 'job-mascot-img';
-  img.src = MOOD_ART[mood] || MOOD_ART.working;
   img.alt = '';
   img.draggable = false;
+  if (window.PixelMascot) window.PixelMascot.mount(img, { fitParent: true }).apply(window.PixelMascot.moodArt(mood));
+  else img.src = MOOD_ART[mood] || MOOD_ART.working;
   const eyes = document.createElement('span'); eyes.className = 'job-blob-eyes';
   eyes.append(document.createElement('i'), document.createElement('i'));
   body.append(img, eyes);
@@ -244,16 +245,14 @@ function createNotchTransportBtn(task) {
 const mascotViews = {};
 function setMascot(art) {
   if (!art) return;
-  for (const id of ['mascot', 'heroMascot']) {
-    const el = $(id);
-    if (!el) continue;
-    if (window.PipBlob) {
-      if (!mascotViews[id]) mascotViews[id] = window.PipBlob.mountMascot(el, { size: id === 'heroMascot' ? 66 : 26 });
-      mascotViews[id].apply(art);
-    } else if (el.getAttribute('src') !== art.src) {
-      el.src = art.src;
-    }
+  const el = $('mascot');
+  if (!el) return;
+  if (!mascotViews.mascot) {
+    mascotViews.mascot = window.PixelMascot ? window.PixelMascot.mount(el, { px: 26 })
+      : (window.PipBlob ? window.PipBlob.mountMascot(el, { size: 26 }) : null);
   }
+  if (mascotViews.mascot && mascotViews.mascot.apply) mascotViews.mascot.apply(art);
+  else if (el.getAttribute('src') !== art.src) el.src = art.src;
 }
 function activeAgents() { return agents.filter((a) => !['done', 'stopped', 'failed', 'error'].includes(a.state)); }
 function pendingApprovals() { return jobs.filter((t) => (t.details?.phase || t.status) === 'waiting_approval'); }
@@ -271,7 +270,7 @@ function updateLabel() {
       ? (LABELS[currentState] || 'On it')
       : active.length ? `${active.length} ${active.length === 1 ? 'task' : 'tasks'} in progress` : LABELS.idle;
   if (!(Date.now() < greetUntil && currentState === 'idle' && !approvals.length)) $('sub').textContent = text;
-  $('heroTitle').textContent = text;
+  { const ht = $('heroTitle'); if (ht) ht.textContent = text; }
   { const tl = $('talkLabel'); if (tl) tl.textContent = currentState === 'listening' ? 'Send' : 'Talk'; }
   if ($('pillBadge')) { $('pillBadge').hidden = !count; $('pillBadge').textContent = String(count); }
 }
@@ -323,6 +322,7 @@ function applyState(s) {
   if (!latestBody) setMascot(M.forState(currentState));
   updateLabel();
   updateStatusCircle();
+  if (pet) pet.setBusy(petBusy());
 }
 function applyBody(body) {
   latestBody = body;
@@ -354,9 +354,9 @@ function updateModel() {
   const slot = settings.api?.[id] || {};
   const p = providers.find((v) => v.id === id) || { name: id };
   const model = slot.model || p.model || '';
-  $('heroModel').textContent = isDyn
+  { const hm = $('heroModel'); if (hm) hm.textContent = isDyn
     ? 'Dynamic · Auto model'
-    : (id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model || 'Model'} · ${p.name}`);
+    : (id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model || 'Model'} · ${p.name}`); }
   if ($('headModeBtn')) $('headModeBtn').dataset.mode = isDyn ? 'dynamic' : 'single';
   if ($('headModeLabel')) {
     $('headModeLabel').textContent = isDyn
@@ -660,7 +660,8 @@ function renderAgents() {
 }
 
 function audioStatus(status) {
-  const voice = $('voiceStatus'), services = [status?.stt, status?.tts].filter(Boolean);
+  const voice = $('voiceStatus'); if (!voice) return;
+  const services = [status?.stt, status?.tts].filter(Boolean);
   const error = services.find((s) => s.state === 'error');
   const preparing = services.find((s) => ['installing', 'downloading', 'starting', 'loading'].includes(s.state));
   voice.classList.toggle('error', Boolean(error));
@@ -688,6 +689,24 @@ function setOrbOpen(on) {
   setInteractive(expanded || orbOpen);
 }
 
+// The pet lives in the panel "home": a fixed blue cloud blob (no shape morphing,
+// no state recolouring), driven by the pet engine — smooth roaming, petting,
+// feeding, level/XP. Separate from the state-driven pill mascot.
+let pet = null;
+function petBusy() { return currentState !== 'idle' || activeAgents().length > 0; }
+function ensurePet() {
+  if (pet || !window.PipPet) return;
+  const host = $('roamMascot'); if (!host) return;
+  pet = window.PipPet.mount({
+    home: $('roam'), pet: host, fx: $('petFx'), food: $('petFood'),
+    levelCv: $('petLevelCv'), xpFill: $('petXpFill'), hunger: $('petHunger'), happy: $('petHappy'),
+    feedBtn: $('petFeed'), petBtn: $('petPet'), feedCd: $('petFeedCd'), petCd: $('petPetCd'),
+    rowXp: $('rowXp'), rowHunger: $('rowHunger'), rowHappy: $('rowHappy'),
+    xpSegs: $('petXpSegs'), hungerSegs: $('petHungerSegs'), happySegs: $('petHappySegs')
+  });
+  pet.setBusy(petBusy());
+}
+
 function expand(on, preferredTab = null) {
   clearTimeout(openTimer); clearTimeout(closeTimer); openTimer = null; closeTimer = null;
   stopHold();
@@ -708,8 +727,10 @@ function expand(on, preferredTab = null) {
   if (on) {
     const nextTab = preferredTab || (tab === 'quick' ? 'home' : tab);
     selectTab(nextTab, { selectAll: preferredTab === 'quick' });
+    ensurePet(); if (pet) pet.setActive(true);
   } else {
     notch.classList.remove('quick-has-reply');
+    if (pet) pet.setActive(false);
   }
 }
 

@@ -96,6 +96,6 @@
     const refreshTasksIfOpen = () => { if (!$('tasksPageList').closest('.sv-panel').classList.contains('hidden')) tasks(); };
     g.onJobUpdated?.(refreshTasksIfOpen); g.onJobsSpawned?.(refreshTasksIfOpen); g.onBrowserStatus?.(browser); g.onRoutinesChanged?.(routines);
   }
-  async function category(cat) { $('settingsSave').hidden = ['tasks', 'browser', 'connections', 'routines'].includes(cat); if (cat === 'tasks') await tasks(); else if (cat === 'browser') await browser(); else if (cat === 'connections') await connections(); else if (cat === 'routines') await routines(); else if (cat === 'memory') { memoryScopes(); await memories(); } }
+  async function category(cat) { $('settingsSave').hidden = ['tasks', 'browser', 'connections', 'routines', 'developer'].includes(cat); if (cat === 'tasks') await tasks(); else if (cat === 'browser') await browser(); else if (cat === 'connections') await connections(); else if (cat === 'routines') await routines(); else if (cat === 'memory') { memoryScopes(); await memories(); } }
   window.FeatureSettings = { init, category, memories, memoryScopes, tasks };
 })();

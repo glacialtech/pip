@@ -67,6 +67,9 @@
           <button class="sv-nav-btn" data-cat="presence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v4a7 7 0 0 1-14 0z"/></svg><span>Notch &amp; cursor</span></button>
           <button class="sv-nav-btn" data-cat="behavior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg><span>Shortcuts</span></button>
 
+          <div class="sv-group">Advanced</div>
+          <button class="sv-nav-btn" data-cat="developer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 2.5 2.5L7 14"/><path d="M13 14h4"/></svg><span>Developer</span></button>
+
           <div class="sv-nav-foot">
             <button id="settingsBack" class="sv-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Back to chat</span></button>
             <span class="sv-version">pip 0.1</span>
@@ -277,6 +280,42 @@
               <div class="sv-label">Personality</div>
               <div class="card"><label class="fld first">System prompt<textarea id="persona" rows="7"></textarea></label></div>
             </section>
+
+            <!-- DEVELOPER -->
+            <section class="sv-panel hidden" data-cat="developer">
+              <div class="sv-label">Onboarding</div>
+              <div class="card">
+                <div class="set-row first"><span class="set-text"><b>First-run tour</b><small>Watch the welcome walkthrough again, right now.</small></span><button id="devReplayTour" class="btn small primary" type="button">Replay</button></div>
+                <div class="set-row"><span class="set-text"><b>Show on next launch</b><small>Clears the “seen” flag so the tour opens the next time pip starts.</small></span><button id="devResetTour" class="btn small" type="button">Reset</button></div>
+              </div>
+
+              <div class="sv-label">Mascot lab</div>
+              <div class="card">
+                <div class="dev-mascot"><img id="devMascot" class="dev-mascot-img" alt="" /><div><b id="devMascotName" class="dev-mascot-name">neutral</b><small class="dev-mascot-sub">Preview every pixel-cloud expression.</small></div></div>
+                <div id="devExpr" class="dev-row" aria-label="Mascot expressions"></div>
+              </div>
+
+              <div class="sv-label">Simulate state</div>
+              <div class="card">
+                <div id="devStates" class="dev-row first" aria-label="Assistant states"></div>
+                <p class="fld-note">Pushes pip into a state so you can watch the notch, island and cursor react. It may snap back as the app re-evaluates on its own.</p>
+              </div>
+
+              <div class="sv-label">Sounds &amp; voice</div>
+              <div class="card">
+                <div id="devSounds" class="dev-row first" aria-label="Earcons"></div>
+                <div class="set-row"><span class="set-text"><b>Speak a line</b><small>Runs your current voice engine end to end.</small></span><button id="devSpeak" class="btn small" type="button">Test voice</button></div>
+              </div>
+
+              <div class="sv-label">Diagnostics</div>
+              <div class="card">
+                <div id="devDiag" class="dev-diag"></div>
+                <div class="dev-row">
+                  <button id="devCopyDiag" class="btn small" type="button">Copy diagnostics</button>
+                  <button id="devReload" class="btn small" type="button">Reload UI</button>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
       </div>
@@ -287,6 +326,7 @@
   <dialog id="deleteDialog" class="delete-dialog"><form method="dialog"><h2>Delete conversation?</h2><p id="deleteDescription"></p><div class="dialog-actions"><button value="cancel" class="btn">Keep conversation</button><button id="confirmDelete" value="delete" class="btn danger">Delete</button></div></form></dialog>
   <script src="../shared/mascot.js"></script>
   <script src="../shared/pip-blob.js"></script>
+  <script src="../shared/pixel-pet.js"></script>
   <script src="../shared/cards.js"></script>
   <script src="voice.js"></script>
   <script src="home.js"></script>
@@ -295,6 +335,7 @@
   <script src="feature-settings.js"></script>
   <script src="features.js"></script>
   <script src="onboarding.js"></script>
+  <script src="dev-settings.js"></script>
   <script src="island.js"></script>
 </body>
 </html>

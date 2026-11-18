@@ -47,11 +47,45 @@
       <div class="views">
         <!-- Home: who/what Pip is doing right now -->
         <div class="view" data-view="home">
-          <div class="hero">
-            <div class="hero-text">
-              <div id="heroTitle" class="hero-title">Here with you</div>
-              <div id="heroModel" class="hero-model">Local model</div>
-              <div id="voiceStatus" class="hero-voice" role="status">Voice is getting ready</div>
+          <div id="roam" class="roam is-night">
+            <!-- Moonlit Meadow crossfading landscape backdrop -->
+            <div class="meadow-backdrop" aria-hidden="true">
+              <div class="meadow-layer day"></div>
+              <div class="meadow-layer night"></div>
+              <div class="meadow-shade"></div>
+            </div>
+            <div id="roamMascot" class="roam-mascot"></div>
+            <div id="petFood" class="pet-food" hidden aria-hidden="true"></div>
+            <div id="petFx" class="pet-fx" aria-hidden="true"></div>
+
+            <!-- Right side HUD: heading + 3 horizontal gauges + 2 care buttons -->
+            <div class="pet-hud">
+              <div class="pet-gauge-group">
+                <div class="pet-level-wrap">
+                  <canvas id="petLevelCv" class="pet-canvas lvl" aria-hidden="true"></canvas>
+                </div>
+                <div class="pet-gauges" role="group" aria-label="Pet status">
+                  <!-- Row 1: Energy / XP -->
+                  <div class="pet-gauge-row" id="rowXp" role="meter" aria-label="Energy" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" title="Energy / XP">
+                    <span class="gauge-icon xp-icon" aria-hidden="true"><canvas class="pet-canvas" width="5" height="7"></canvas></span>
+                    <div class="gauge-segments" id="petXpSegs" aria-hidden="true"></div>
+                  </div>
+                  <!-- Row 2: Hunger -->
+                  <div class="pet-gauge-row" id="rowHunger" role="meter" aria-label="Hunger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Hunger">
+                    <span class="gauge-icon hunger-icon" aria-hidden="true"><canvas class="pet-canvas" width="7" height="6"></canvas></span>
+                    <div class="gauge-segments" id="petHungerSegs" aria-hidden="true"></div>
+                  </div>
+                  <!-- Row 3: Happiness -->
+                  <div class="pet-gauge-row" id="rowHappy" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Happiness">
+                    <span class="gauge-icon happy-icon" aria-hidden="true"><canvas class="pet-canvas" width="7" height="6"></canvas></span>
+                    <div class="gauge-segments" id="petHappySegs" aria-hidden="true"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="pet-actions">
+                <button id="petFeed" class="pet-btn" type="button" title="Feed" aria-label="Feed the pet"><span id="petFeedCd" class="cd"></span></button>
+                <button id="petPet" class="pet-btn" type="button" title="Pet" aria-label="Pet the pet"><span id="petPetCd" class="cd"></span></button>
+              </div>
             </div>
           </div>
         </div>
@@ -84,8 +118,10 @@
   </aside>
   <script src="../shared/mascot.js"></script>
   <script src="../shared/pip-blob.js"></script>
+  <script src="../shared/pixel-pet.js"></script>
   <script src="../shared/cards.js"></script>
   <script src="../shared/earcons.js"></script>
+  <script src="pet.js"></script>
   <script src="notch.js"></script>
 </body>
 </html>

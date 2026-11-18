@@ -216,10 +216,10 @@
 
     const body = dom(doc, 'span', 'job-blob-body mascot-avatar');
     const img = dom(doc, 'img', 'job-mascot-img');
-    const artSrc = MOOD_MASCOT_ART[mood] || MOOD_MASCOT_ART.working;
-    img.src = artSrc;
-    img.setAttribute('src', artSrc);
     img.setAttribute('alt', `${info.label} Pip mascot`);
+    const PM = (root || window).PixelMascot;
+    if (PM) PM.mount(img, { fitParent: true }).apply(PM.moodArt(mood));
+    else { const artSrc = MOOD_MASCOT_ART[mood] || MOOD_MASCOT_ART.working; img.src = artSrc; img.setAttribute('src', artSrc); }
     body.append(img);
 
     const prop = dom(doc, 'span', 'job-blob-prop');

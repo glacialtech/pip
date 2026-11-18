@@ -22,19 +22,38 @@
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--m3-primary) 18%, transparent), 0 0 28px color-mix(in srgb, var(--m3-primary) 42%, transparent) !important;
   transition: outline-color var(--m3-dur-short) var(--m3-ease-standard), box-shadow var(--m3-dur-short) var(--m3-ease-standard); }
 
-/* Pip — glides to the real control being shown. */
+/* Pip — the pixel cloud, glides to the real control being shown. Tappable. */
 #pip-tour-pip {
   position: fixed; left: 0; top: 0; width: 76px; height: 76px; z-index: 2147483002;
-  display: grid; place-items: center; pointer-events: none;
+  display: grid; place-items: center; pointer-events: auto; cursor: pointer;
   filter: drop-shadow(0 12px 26px rgba(0,0,0,.55));
   opacity: 0; transition: left var(--m3-dur-long) var(--m3-ease-spring), top var(--m3-dur-long) var(--m3-ease-spring), opacity var(--m3-dur-short) ease;
 }
 #pip-tour-pip.in { opacity: 1; }
-#pip-tour-pip svg { width: 76px; height: 76px; overflow: visible; }
+#pip-tour-pip svg, #pip-tour-pip .pt-pip-img { width: 76px; height: 76px; overflow: visible; image-rendering: pixelated; }
+#pip-tour-pip .pt-pip-img { display: block; }
+#pip-tour-pip:active { transform: scale(.94); }
 #pip-tour-pip.hop { animation: pip-tour-hop .52s var(--m3-ease-spring); }
+#pip-tour-pip.wiggle { animation: pip-tour-wiggle .5s ease-in-out; }
+#pip-tour-pip.cheer { animation: pip-tour-cheer .7s var(--m3-ease-spring); }
+#pip-tour-pip.talking { animation: pip-tour-talk .42s ease-in-out infinite; }
 #pip-tour-pip.listening { animation: pip-tour-listen 1.1s ease-in-out infinite; }
 @keyframes pip-tour-hop { 0% { transform: translateY(0) scale(1); } 42% { transform: translateY(-9px) scale(1.06); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pip-tour-wiggle { 0%,100% { transform: rotate(0) scale(1.05); } 25% { transform: rotate(-11deg) scale(1.12); } 75% { transform: rotate(11deg) scale(1.12); } }
+@keyframes pip-tour-cheer { 0% { transform: translateY(0) scale(1); } 35% { transform: translateY(-16px) scale(1.14); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pip-tour-talk { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 @keyframes pip-tour-listen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+
+/* Pixel confetti thrown from Pip at the finish (and on tap). */
+.pt-conf {
+  position: fixed; width: 7px; height: 7px; z-index: 2147483003; pointer-events: none;
+  border-radius: 1px; will-change: transform, opacity;
+  animation: pt-conf-fly 1s var(--m3-ease-emph) forwards;
+}
+@keyframes pt-conf-fly {
+  0% { transform: translate(-50%, -50%) scale(1) rotate(0); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 90px)) scale(.5) rotate(var(--rot)); opacity: 0; }
+}
 
 /* Narration bubble — an M3 Expressive surface card. */
 #pip-tour-bubble {
@@ -45,6 +64,13 @@
   opacity: 0; transition: left var(--m3-dur-long) var(--m3-ease-spring), top var(--m3-dur-long) var(--m3-ease-spring), opacity var(--m3-dur-short) ease;
 }
 #pip-tour-bubble.in { opacity: 1; }
+
+/* Progress bar — fills as you move through the tour. */
+.pt-progress { position: absolute; left: 0; top: 0; right: 0; height: 4px; border-radius: var(--m3-shape-xl) var(--m3-shape-xl) 0 0; overflow: hidden; background: var(--m3-outline-variant); }
+.pt-progress span { display: block; height: 100%; width: 0; border-radius: 0 999px 999px 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--m3-primary) 70%, #8fb6ff), var(--m3-primary));
+  transition: width var(--m3-dur-long) var(--m3-ease-emph); }
+
 #pip-tour-bubble .pt-step { font: 600 11px var(--m3-font); letter-spacing: .06em; text-transform: uppercase; color: var(--m3-primary); margin: 0 0 8px; }
 #pip-tour-bubble h3 { font: 600 24px/1.25 var(--m3-font-brand); letter-spacing: -.01em; margin: 0 0 8px; color: var(--m3-on-surface); }
 #pip-tour-bubble p { font: 400 14px/1.5 var(--m3-font); letter-spacing: .015em; color: var(--m3-on-surface-variant); margin: 0; min-height: 44px; }
@@ -59,11 +85,13 @@
 .pt-foot { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
 .pt-dots { display: flex; gap: 6px; margin-right: auto; }
 .pt-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--m3-outline-variant); transition: background var(--m3-dur-short), width var(--m3-dur-short); }
+.pt-dot.seen { background: color-mix(in srgb, var(--m3-primary) 55%, transparent); }
 .pt-dot.on { background: var(--m3-primary); width: 20px; }
 .pt-skip { position: absolute; top: 18px; right: 18px; background: none; border: 0; color: var(--m3-on-surface-variant); font: 600 12px var(--m3-font); cursor: pointer; padding: 4px 8px; border-radius: var(--m3-shape-full); transition: background .15s, color .15s; }
 .pt-skip:hover { color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 8%, transparent); }
 
 @media (prefers-reduced-motion: reduce) {
-  #pip-tour-scrim, #pip-tour-pip, #pip-tour-bubble, .pip-tour-anim, .pip-tour-lit { transition: none !important; }
-  #pip-tour-pip.hop, #pip-tour-pip.listening { animation: none; }
+  #pip-tour-scrim, #pip-tour-pip, #pip-tour-bubble, .pip-tour-anim, .pip-tour-lit, .pt-progress span { transition: none !important; }
+  #pip-tour-pip.hop, #pip-tour-pip.listening, #pip-tour-pip.talking, #pip-tour-pip.wiggle, #pip-tour-pip.cheer, .pt-conf { animation: none; }
+  .pt-conf { display: none; }
 }

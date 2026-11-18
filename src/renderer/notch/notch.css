@@ -22,7 +22,7 @@ svg { flex: 0 0 auto; }
 }
 .notch.bump { animation: bump .5s cubic-bezier(.2,1.4,.3,1); }
 .notch.instant, .notch.instant * { transition: none !important; }
-.notch.expanded { width: 468px; height: 126px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.04); }
+.notch.expanded { width: 480px; height: 188px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.04); }
 .notch.expanded.quick-active { width: 660px; height: 196px; border-radius: 0 0 32px 32px; }
 
 /* Collapsed = a plain black bar with no content; its only job is to open the notch. */
@@ -198,6 +198,239 @@ svg { flex: 0 0 auto; }
 .views { flex: 1; min-height: 0; }
 .view { height: 100%; display: flex; align-items: center; gap: 18px; }
 .view[hidden] { display: none; }
+
+/* The pet's home: Moonlit Meadow landscape (day & night crossfade) with blue cloud pet,
+   compact horizontal segmented LED gauges, and centered care buttons. */
+.roam {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #000;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05);
+}
+
+/* Meadow crossfading background layers */
+.meadow-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  z-index: 1;
+}
+.meadow-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 1.2s ease-in-out;
+  will-change: opacity;
+}
+.meadow-layer.day {
+  background-image: url('meadow-day.png');
+}
+.meadow-layer.night {
+  background-image: url('meadow-night.png');
+}
+.roam.is-day .meadow-layer.day {
+  opacity: 1;
+}
+.roam.is-night .meadow-layer.night {
+  opacity: 1;
+}
+.roam.instant-theme .meadow-layer {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .meadow-layer {
+    transition: none !important;
+  }
+}
+
+/* Soft contrast gradient on the right side so gauges and buttons stay crisp */
+.meadow-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 175px;
+  background: linear-gradient(to right, transparent 0%, rgba(5, 7, 12, .25) 35%, rgba(5, 7, 12, .62) 100%);
+  pointer-events: none;
+  z-index: 2;
+  border-radius: inherit;
+}
+
+.pet-ground {
+  display: none;
+}
+.roam-mascot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 44px;
+  transform: translate3d(0,0,0);
+  will-change: transform;
+  transition: opacity .45s;
+  z-index: 4;
+}
+.roam-mascot.busy { opacity: 0; }
+.pet-food { position: absolute; z-index: 3; pointer-events: none; transition: opacity .28s, transform .28s; }
+.pet-food.eaten { opacity: 0; transform: scale(.4) translateY(4px); }
+.pet-canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+.roam-mascot .pet-canvas { width: 64px; height: 44px; }
+.pet-food .pet-canvas { width: 28px; height: 16px; }
+.pet-fx { position: absolute; inset: 0; pointer-events: none; z-index: 7; overflow: hidden; }
+.pet-pop { position: absolute; transform: translate(-50%, 0); font-size: 12px; font-weight: 700; color: var(--st); white-space: nowrap; animation: petPop .95s ease-out forwards; }
+.pet-pop.heart { color: #ff6b9d; font-size: 16px; }
+.pet-pop.xp { color: #5ad18b; }
+.pet-pop.level { color: #ffd34e; font-size: 11px; letter-spacing: .04em; }
+@keyframes petPop { 0% { opacity: 0; transform: translate(-50%, 6px) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -24px) scale(1); } }
+
+/* Right HUD: LV readout + 3 horizontal 8-segment LED meters + 2 centered care buttons */
+.pet-hud {
+  position: absolute;
+  right: 14px;
+  top: 9px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  z-index: 6;
+  pointer-events: none;
+}
+.pet-gauge-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.pet-level-wrap {
+  display: flex;
+  align-items: center;
+  padding-left: 1px;
+  margin-bottom: 2px;
+}
+.pet-canvas.lvl {
+  width: 32px;
+  height: 10px;
+  image-rendering: pixelated;
+}
+.pet-canvas.lvl.pop { animation: petLevelPop .55s ease; }
+@keyframes petLevelPop { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.3); } }
+
+.pet-gauges {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pet-gauge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 13px;
+  user-select: none;
+  cursor: default;
+}
+.gauge-icon {
+  width: 9px;
+  height: 10px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 9px;
+}
+.gauge-icon .pet-canvas {
+  image-rendering: pixelated;
+}
+.xp-icon .pet-canvas { width: 5px; height: 7px; }
+.hunger-icon .pet-canvas { width: 7px; height: 6px; }
+.happy-icon .pet-canvas { width: 7px; height: 6px; }
+
+.gauge-segments {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.g-seg {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: #1c222d;
+  box-shadow: inset 0 0 1px rgba(0,0,0,.7);
+  transition: background .18s steps(4), box-shadow .18s;
+}
+
+/* 8 square segments: periwinkle (XP), amber (Hunger), dusty rose (Happy), dark slate (empty) */
+#rowXp .g-seg.filled {
+  background: #6889d9;
+  box-shadow: 0 0 3px rgba(104, 137, 217, .5);
+}
+#rowHunger .g-seg.filled {
+  background: #f0ad4e;
+  box-shadow: 0 0 3px rgba(240, 173, 78, .45);
+}
+#rowHappy .g-seg.filled {
+  background: #e87a90;
+  box-shadow: 0 0 3px rgba(232, 122, 144, .5);
+}
+
+/* Care buttons: food bowl on left, heart on right, equal square hit areas directly beneath gauges */
+.pet-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  pointer-events: auto;
+}
+.pet-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 9px;
+  background: rgba(22, 24, 30, .82);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background .15s, transform .12s, border-color .15s, box-shadow .15s;
+}
+.pet-btn:hover {
+  background: rgba(32, 35, 44, .95);
+  border-color: rgba(255, 255, 255, .18);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .45);
+}
+.pet-btn:active {
+  transform: scale(.93);
+}
+.pet-btn:focus-visible {
+  outline: 2px solid #4c8dff;
+  outline-offset: 1px;
+}
+.pet-btn .pet-canvas {
+  image-rendering: pixelated;
+}
+#petFeed .pet-canvas { width: 18px; height: 11px; }
+#petPet .pet-canvas { width: 14px; height: 12px; }
+.pet-btn .cd {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: rgba(0, 0, 0, .65);
+  pointer-events: none;
+  z-index: 2;
+  transition: height .15s linear;
+}
 
 /* hero: mascot tile like album art + live status text */
 .hero { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; }

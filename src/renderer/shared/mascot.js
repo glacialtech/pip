@@ -20,23 +20,23 @@
 
   const STATE = {
     idle:      { src: expr('neutral'),  anim: false, label: 'Here', expression: 'neutral' },
-    listening: { src: anim('wide-eyes'),anim: true,  label: 'Listening' },
-    thinking:  { src: anim('thinking'), anim: true,  label: 'Thinking' },
+    listening: { src: anim('wide-eyes'),anim: true,  label: 'Listening', animation: 'wide-eyes' },
+    thinking:  { src: anim('thinking'), anim: true,  label: 'Thinking', animation: 'thinking' },
     speaking:  { src: expr('happy'),    anim: false, label: 'Talking', expression: 'happy' },
-    working:   { src: anim('thinking-extra'), anim: true, label: 'Working' },
-    alert:     { src: anim('alert'),    anim: true,  label: 'Heads up' },
-    needs:     { src: anim('exclamation'), anim: true, label: 'Needs you' },
-    notify:    { src: anim('notification'), anim: true, label: 'New' },
-    success:   { src: anim('notification'), anim: true, label: 'Done' },
-    error:     { src: anim('exclamation'), anim: true, label: 'Needs attention' },
-    sleep:     { src: anim('sleep'),    anim: true,  label: 'Resting' }
+    working:   { src: anim('thinking-extra'), anim: true, label: 'Working', animation: 'thinking-extra' },
+    alert:     { src: anim('alert'),    anim: true,  label: 'Heads up', animation: 'alert' },
+    needs:     { src: anim('exclamation'), anim: true, label: 'Needs you', animation: 'exclamation' },
+    notify:    { src: anim('notification'), anim: true, label: 'New', animation: 'notification' },
+    success:   { src: anim('notification'), anim: true, label: 'Done', animation: 'notification' },
+    error:     { src: anim('exclamation'), anim: true, label: 'Needs attention', animation: 'exclamation' },
+    sleep:     { src: anim('sleep'),    anim: true,  label: 'Resting', animation: 'sleep' }
   };
 
   const TALK_CYCLE = [expr('happy'), expr('curious'), expr('excited'), expr('neutral')];
 
   function forBody(body) {
     const fallback = STATE[body?.state] || STATE.idle;
-    if (ANIMATIONS.includes(body?.animation)) return { src: anim(body.animation), anim: true, label: fallback.label };
+    if (ANIMATIONS.includes(body?.animation)) return { src: anim(body.animation), anim: true, label: fallback.label, animation: body.animation };
     if (EXPRESSIONS.includes(body?.expression)) return { src: expr(body.expression), anim: false, label: fallback.label, expression: body.expression };
     return fallback;
   }
