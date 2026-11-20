@@ -660,4 +660,62 @@ cd src-tauri && cargo build --release           # Release binary: src-tauri/targ
 $env:PIP_SMOKE="1"; .\src-tauri\target\release\pip.exe   # Smoke boot check (exits 0 after home_ready)
 ```
 
+---
 
+## 15. Session 2026-11-20 — Tauri UI/interaction fixes, Jarvis-style safety gate, repo cleanup, pushed to `main`
+
+Continues §14. All work is in the Rust/Tauri backend (`src-tauri/`) plus small renderer behaviour
+fixes; the UI itself is unchanged. The whole rewrite was **squashed into one clean commit `554811a`**
+(on top of the pre-rewrite base `3bb2263e`) and **pushed to `origin/main`** (`github.com/rinfys/pip`).
+
+### 15.1 Fixes this session
+- **Unresponsive UI [verified: live window inspection]** — the full-screen click-through companion
+  overlay was being shown **at idle**, covering the whole desktop. `windows.rs::configure_window`
+  now only shows it when `companion.enabled && !dockWhenIdle` (matches Electron); otherwise it stays
+  hidden and is summoned on demand. At idle only the notch pill window is visible.
+- **Notch "invisible box" / dead-zone around the pill [verified: window is 132×40]** — the collapsed
+  notch window was 480×64 and fully interactive, so its empty transparent area ate clicks (couldn't
+  drag windows near it). First attempt used a Win32 window **region** (`SetWindowRgn`) which produced a
+  visible box (clips a transparent WebView2 window hard). Final approach: the **window resizes tightly
+  to its visible content**. The notch renderer (`notch.js`) measures the symmetric content extent
+  (pill + side dock + expanded panel) and reports it via a new `setNotchHitRegion` → `notch_hit_region`
+  command → `windows.rs::set_notch_region`, which resizes + re-centers the window. Because the pill is
+  centered in the window and the window is centered on screen, the pill never moves as the window
+  resizes. No box, no dead-zone. `notch_collapsed_bounds` is now 200×64 (just a starting size).
+- **Cancelled background task left a mascot/card [verified: reported fixed]** — two bugs in
+  `agent_runner.rs`: (1) the step loop wrote `"running"` details back **after** a cancel, and the UI
+  task list filters on `details.phase` (not `status`), so a stopped task still read `working`; (2) the
+  inner round loop emitted one more `agent:step` after the cancel landed. Fixes: guard the "running"
+  details write + the `agent:step` emit on `cancel`, and on the cancel path persist
+  `details.phase="stopped"`. `stop_job` now also updates `details.phase`, not just `status`.
+
+### 15.2 Jarvis-style safety gate (`policy.rs`, new)
+Researched `github.com/adewaskar/jarvis`: it drives the PC only via the Claude Agent SDK + MCP
+(Playwright browser, phone, shell) — **no native desktop control**, so Pip's UIA/OCR/SendInput is far
+stronger. The one thing worth adopting was its **default-deny tool gate**. New `policy.rs::decide(tool,
+args, cfg)` classifies every tool call **read-only / effectful / irreversible** and is wired into
+`tools.rs::execute_one`. Irreversible actions are **refused** unless the existing
+`computerAccess.allowDangerous` ("Let pip run anything") toggle is on: `power` off/restart,
+destructive `run` shell, clicking Send/Pay/Buy/Delete/Publish/Transfer-type labels, and `write` into
+system folders. Settings copy updated to describe the broader scope.
+
+### 15.3 Smarter computer-use
+- `tools.rs` `NATIVE_PROMPT` gained sections **6 (selecting buttons)** and **7 (pointing)**: use the
+  exact visible label, read `screen_text`/`ui_list` first when unsure, prefer `ui_click`/`ui_type` for
+  standard apps and `click_text`/OCR for web/games/IDEs, and **use the `point` tool (UIA/OCR-located)
+  rather than guessed coordinates** when showing where something is.
+- `desktop.rs::candidate_queries` now also tries menu-path first/last segments (`>`, `|`, `/`, `-`,
+  `:`), de-punctuated forms, and first-N-words, so `click_text`/`locate`/`point` hit the real control.
+
+### 15.4 Repo / git state
+- **Stopped tracking `src-tauri/target/`** (it was committed in earlier rewrite commits — hundreds of
+  MB — which made `git push` time out with HTTP 408). It stays gitignored; the pushed tree is 264
+  source files, no artifacts.
+- `main` == `554811a` locally and on `origin`. The local `rewrite-tauri-rust` branch was squashed to
+  the same commit; **`origin/rewrite-tauri-rust` still holds the old bloated history** (not force-pushed).
+- A handful of zero-byte junk files (`src-tauri/R`, `(ua.match(re)`, `{`, …) from old broken shell
+  redirection remain untracked/ignored in the tree — left alone (confirm before deleting).
+- **Build note:** repeated rebuilds intermittently hit `os error 1224` ("user-mapped section open") on
+  `pip_lib.d`/fingerprint files even after killing `pip.exe` + its WebView2 children; `cargo clean -p
+  pip` then `cargo build` reliably clears it (~45–75 s). Kill pip's own WebView2 kids by command-line
+  match on `glacial`, not all `msedgewebview2` (that would kill the user's other apps).
