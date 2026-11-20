@@ -284,6 +284,9 @@ function updateAudioStatus(status) {
   $('serviceStatusText').textContent = failed ? 'Audio needs attention' : preparing ? 'Preparing local audio…' : !enabled.length ? 'Audio turned off' : custom ? 'Custom audio configured' : enabled.some((s) => s.state === 'idle') ? 'Local audio starts when needed' : 'Local audio ready';
   $('serviceStatus').title = failed?.message || preparing?.message || (custom ? 'Using your configured audio endpoints. Their availability is checked when used.' : !enabled.length ? 'Voice and transcription are turned off.' : 'Whisper transcription and pip’s voice run locally.');
 }
+const isOllamaInstalled = () => settings?.ollamaInstalled !== false && settings?.ollamaIncluded !== false;
+const isProviderDisabled = (p) => (typeof p === 'string' ? p : p?.id) === 'local' && !isOllamaInstalled();
+
 function updateModeBadge() {
   const id = settings.api.provider || 'local', cfg = settings.api[id] || {}, p = providers.find((v) => v.id === id) || { name: id };
   const dyn = isDynamicRouting();
@@ -305,6 +308,13 @@ function updateModeBadge() {
     updateVoiceToggle();
     return;
   }
+  if (id === 'local' && !isOllamaInstalled()) {
+    setBadgeContent('Ollama (not installed)');
+    $('modeBadge').title = 'Ollama is not installed — pick another provider in Settings';
+    $('navModel').textContent = 'Choose model';
+    updateVoiceToggle();
+    return;
+  }
   const live = id === 'local' || Boolean(cfg.hasApiKey || (p.keyOptional && cfg.baseUrl));
   const model = cfg.model || p.model || '';
   setBadgeContent(!live ? `Demo · add a ${p.name} key` : id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model} · ${p.name}`);
@@ -318,6 +328,7 @@ function isDynamicRouting() {
 }
 function readyProviderList() {
   return providers.filter((p) => {
+    if (isProviderDisabled(p)) return false;
     const s = settings?.api?.[p.id] || {};
     return Boolean(s.hasApiKey) || (p.keyOptional && Boolean(s.baseUrl)) || (p.keyless && settings?.api?.provider === 'local');
   });
@@ -330,6 +341,7 @@ function closeModeMenu() {
 async function selectRoutingMode(mode, providerId) {
   closeModeMenu();
   if (!settings) return;
+  if (mode !== 'dynamic' && providerId && isProviderDisabled(providerId)) return;
   try {
     if (mode === 'dynamic') {
       settings = await g.setSettings({ api: { routingMode: 'dynamic' } });
@@ -380,10 +392,16 @@ function toggleModeMenu(e) {
 
   for (const p of ready) {
     const slot = settings.api?.[p.id] || {};
-    const isCurrent = !dyn && settings.api?.provider === p.id;
+    const disabled = isProviderDisabled(p);
+    const isCurrent = !dyn && !disabled && settings.api?.provider === p.id;
     const opt = document.createElement('button');
     opt.type = 'button';
-    opt.className = 'mode-opt' + (isCurrent ? ' active' : '');
+    opt.className = 'mode-opt' + (isCurrent ? ' active' : '') + (disabled ? ' is-disabled' : '');
+    if (disabled) {
+      opt.disabled = true;
+      opt.setAttribute('aria-disabled', 'true');
+      opt.title = 'Ollama (ollama not installed)';
+    }
     const main = document.createElement('span');
     main.className = 'mode-opt-main';
     const title = document.createElement('b');
@@ -391,18 +409,18 @@ function toggleModeMenu(e) {
     title.textContent = p.name;
     const sub = document.createElement('small');
     sub.className = 'mode-opt-sub';
-    sub.textContent = slot.model || p.model || p.tag;
+    sub.textContent = disabled ? '(ollama not installed)' : (slot.model || p.model || p.tag);
     main.append(title, sub);
     opt.appendChild(main);
     const pu = providerUsage?.providers?.[p.id];
-    if (pu && pu.requests > 0) {
+    if (!disabled && pu && pu.requests > 0) {
       const uBadge = document.createElement('span');
       uBadge.className = 'mode-opt-usage';
       uBadge.textContent = `${pu.requests} req · ${fmtTokens(pu.totalTokens)} tok`;
       opt.appendChild(uBadge);
     }
     opt.insertAdjacentHTML('beforeend', checkSvg);
-    opt.onclick = () => selectRoutingMode('single', p.id);
+    if (!disabled) opt.onclick = () => selectRoutingMode('single', p.id);
     menu.appendChild(opt);
   }
   const tot = providerUsage?.totals || { requests: 0, totalTokens: 0 };
@@ -524,33 +542,52 @@ function svToggleTtsFields() { $('tts_api_fields').classList.toggle('hidden', $(
 
 const provInfo = (id) => providers.find((v) => v.id === id) || { id, name: id, tag: '', hue: '#4c8dff', models: [], baseUrl: '', model: '' };
 const provSlot = (id) => ({ ...(settings?.api?.[id] || {}), ...(svDrafts[id] || {}) });
-const provReady = (p) => { const s = settings?.api?.[p.id] || {}; return p.account ? Boolean(s.hasApiKey) : p.keyless || Boolean(s.hasApiKey) || (p.keyOptional && Boolean(s.baseUrl)); };
+const provReady = (p) => {
+  if (isProviderDisabled(p)) return false;
+  const s = settings?.api?.[p.id] || {};
+  return p.account ? Boolean(s.hasApiKey) : p.keyless || Boolean(s.hasApiKey) || (p.keyOptional && Boolean(s.baseUrl));
+};
+const firstAvailableProviderId = () => {
+  const ready = providers.find((p) => !isProviderDisabled(p) && provReady(p));
+  if (ready) return ready.id;
+  const nonLocal = providers.find((p) => !isProviderDisabled(p));
+  return nonLocal ? nonLocal.id : 'pipcloud';
+};
 function svRenderProviders() {
   const grid = $('providerGrid'); grid.replaceChildren();
   for (const p of providers) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'prov-tile'; b.dataset.id = p.id;
+    const disabled = isProviderDisabled(p);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'prov-tile' + (disabled ? ' is-disabled' : ''); b.dataset.id = p.id;
     b.setAttribute('role', 'radio');
+    if (disabled) {
+      b.disabled = true;
+      b.setAttribute('aria-disabled', 'true');
+      b.setAttribute('aria-checked', 'false');
+      b.title = 'Ollama (ollama not installed)';
+    }
     const txt = document.createElement('span'); txt.className = 'txt';
     const name = document.createElement('b'); name.textContent = p.name;
     const u = providerUsage?.providers?.[p.id];
-    const tag = document.createElement('small'); tag.textContent = u && u.requests > 0 ? `${p.tag} · ${u.requests} req · ${fmtTokens(u.totalTokens)} tok` : p.tag;
+    const tag = document.createElement('small');
+    tag.textContent = disabled ? '(ollama not installed)' : (u && u.requests > 0 ? `${p.tag} · ${u.requests} req · ${fmtTokens(u.totalTokens)} tok` : p.tag);
     txt.append(name, tag);
-    const st = document.createElement('span'); st.className = 'state' + (provReady(p) ? ' ok' : '');
-    st.textContent = p.account ? (provReady(p) ? 'Signed in' : 'Sign in') : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
+    const st = document.createElement('span'); st.className = 'state' + (!disabled && provReady(p) ? ' ok' : '');
+    st.textContent = disabled ? '' : p.account ? (provReady(p) ? 'Signed in' : 'Sign in') : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
     b.append(txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
-    b.onclick = () => svSelectProvider(p.id);
+    if (!disabled) b.onclick = () => svSelectProvider(p.id);
     grid.append(b);
   }
 }
 function svStash() {
-  if (!providers.length) return;
+  if (!providers.length || isProviderDisabled(svProvider)) return;
   svDrafts[svProvider] = { model: $('pv_model').value.trim(), visionModel: $('pv_vision').value.trim(), controlModel: $('pv_control').value.trim(), baseUrl: $('pv_base').value.trim(), apiKey: $('pv_key').value };
 }
 function svSelectProvider(id, { stash = true } = {}) {
   if (stash) svStash();
+  if (isProviderDisabled(id)) id = firstAvailableProviderId();
   svProvider = id;
   const p = provInfo(id), s = provSlot(id), saved = settings.api[id] || {};
-  for (const t of document.querySelectorAll('.prov-tile')) t.setAttribute('aria-checked', String(t.dataset.id === id));
+  for (const t of document.querySelectorAll('.prov-tile')) t.setAttribute('aria-checked', String(t.dataset.id === id && !t.disabled));
   document.querySelector('.prov-card').style.setProperty('--h', p.hue);
   $('pvName').textContent = p.name; $('pvTag').textContent = p.tag;
   const badge = $('pvBadge');
@@ -564,6 +601,10 @@ function svSelectProvider(id, { stash = true } = {}) {
   $('pv_vision').placeholder = p.noVision ? `${p.name} can't see images` : p.visionModel || 'same as model';
   $('pv_base').value = s.baseUrl || p.baseUrl || ''; $('pv_base').placeholder = p.baseUrl || 'https://your-endpoint/v1';
   $('ollamaRow').hidden = id !== 'local';
+  const ollamaOk = isOllamaInstalled();
+  $('ollamaRow').classList.toggle('is-disabled', !ollamaOk);
+  $('manageOllama').disabled = !ollamaOk;
+  if (!ollamaOk) $('manageOllama').checked = false;
   $('pvHealth').textContent = 'Check whether this model answers, has credit, and can see your screen.'; $('pvHealth').dataset.state = '';
   // Pip Cloud uses an account login instead of a pasted key: hide the key/model fields.
   const acct = Boolean(p.account);
@@ -666,10 +707,25 @@ function svPopulateVoices() {
 }
 function svFill() {
   const s = settings;
-  svDrafts = {}; svRenderProviders(); svRenderUsage(); svSelectProvider(s.api.provider && s.api.provider !== 'dynamic' ? s.api.provider : 'local', { stash: false });
+  const ollamaOk = isOllamaInstalled();
+  svDrafts = {}; svRenderProviders(); svRenderUsage();
+  const rawProv = s.api.provider && s.api.provider !== 'dynamic' ? s.api.provider : 'local';
+  svSelectProvider(isProviderDisabled(rawProv) ? firstAvailableProviderId() : rawProv, { stash: false });
   if ($('api_dynamicMode')) $('api_dynamicMode').checked = s.api?.routingMode === 'dynamic' || s.api?.provider === 'dynamic';
-  $('manageOllama').checked = s.manageOllama !== false;
-  $('vision_mode').value = s.vision?.mode || 'auto'; $('api_fallback').value = s.api.fallback || ''; svRenderFallbacks();
+  $('manageOllama').checked = ollamaOk && Boolean(s.manageOllama);
+  $('manageOllama').disabled = !ollamaOk;
+  $('ollamaRow').classList.toggle('is-disabled', !ollamaOk);
+  const ollamaTitle = $('ollamaRow')?.querySelector('.set-text b');
+  if (ollamaTitle) ollamaTitle.textContent = ollamaOk ? 'Run Ollama only while pip is open' : 'Run Ollama only while pip is open (ollama not installed)';
+  const localVisionOpt = $('vision_mode')?.querySelector('option[value="local"]');
+  if (localVisionOpt) {
+    localVisionOpt.disabled = !ollamaOk;
+    localVisionOpt.textContent = ollamaOk ? 'Always local eyes (Qwen on this PC describes the screen)' : 'Always local eyes (ollama not installed)';
+  }
+  const vMode = s.vision?.mode || 'auto';
+  $('vision_mode').value = (!ollamaOk && vMode === 'local') ? 'model' : vMode;
+  $('api_fallback').value = (!ollamaOk && s.api.fallback === 'local') ? '' : (s.api.fallback || '');
+  svRenderFallbacks();
   $('computerAccess_enabled').checked = !!(s.computerAccess && s.computerAccess.enabled);
   $('computerAccess_allowDangerous').checked = !!(s.computerAccess && s.computerAccess.allowDangerous);
   if ($('agents_confirmDesktop')) $('agents_confirmDesktop').checked = s.agents?.confirmDesktop !== false;
@@ -693,17 +749,21 @@ function svFill() {
 }
 async function svSave() {
   svStash();
+  const ollamaOk = isOllamaInstalled();
+  const safeProvider = isProviderDisabled(svProvider) ? firstAvailableProviderId() : svProvider;
   const routingMode = $('api_dynamicMode') && $('api_dynamicMode').checked ? 'dynamic' : 'single';
-  const api = { provider: svProvider, routingMode, fallback: $('api_fallback').value };
+  const rawFallback = $('api_fallback').value;
+  const api = { provider: safeProvider, routingMode, fallback: (!ollamaOk && rawFallback === 'local') ? '' : rawFallback };
   for (const [id, d] of Object.entries(svDrafts)) {
     const p = provInfo(id);
     api[id] = { model: d.model || p.model, visionModel: d.visionModel, controlModel: d.controlModel, baseUrl: d.baseUrl || p.baseUrl };
     if (d.apiKey) api[id].apiKey = d.apiKey;
   }
+  const visionMode = (!ollamaOk && $('vision_mode').value === 'local') ? 'model' : $('vision_mode').value;
   const patch = {
     api,
-    manageOllama: $('manageOllama').checked,
-    vision: { mode: $('vision_mode').value },
+    manageOllama: ollamaOk && $('manageOllama').checked,
+    vision: { mode: visionMode },
     computerAccess: { enabled: $('computerAccess_enabled').checked, allowDangerous: $('computerAccess_allowDangerous').checked },
     agents: { confirmDesktop: $('agents_confirmDesktop') ? $('agents_confirmDesktop').checked : true },
     awareness: { mode: $('awareness_mode').value, hideFromCapture: !$('awareness_show').checked },

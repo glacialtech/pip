@@ -148,9 +148,17 @@
     let mood = 'ok', moodUntil = 0, blinkAt = now() + rnd(1500, 4000), blink = false, idleAt = now() + rnd(4000, 9000);
     let grabbed = false, dragMoved = false, gsx = 0, gsy = 0, dizzyUntil = 0;
 
-    function measure() { W = home.clientWidth || W; H = home.clientHeight || H; pw = host.offsetWidth || pw; ph = host.offsetHeight || ph; ground = Math.max(0, H - ph - 6); }
-    // Roam the whole meadow (the HUD on the right is a translucent overlay it can pass under)
-    function pick() { tx = rnd(10, Math.max(14, W - pw - 10)); ty = ground - rnd(0, Math.min(22, ground * 0.5)); }
+    function measure() {
+      const cw = home?.clientWidth || 0;
+      const ch = home?.clientHeight || 0;
+      W = cw >= 200 ? cw : 436;
+      H = ch >= 80 ? ch : 124;
+      pw = host.offsetWidth || 64;
+      ph = host.offsetHeight || 44;
+      ground = Math.max(18, H - ph - 6);
+    }
+    // Keep Pip roaming on the left side of the Moonlit Meadow so the center remains open and gauges stay clear.
+    function pick() { tx = rnd(14, Math.min(115, W * 0.28)); ty = ground - rnd(0, Math.min(22, ground * 0.5)); }
     function persist() { st.ts = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* private */ } }
     function drawLevel() { if (!lctx) return; lctx.clearRect(0, 0, 16, 5); text(lctx, 'LV' + st.level, '#8fb6ff'); }
 
@@ -253,8 +261,7 @@
       tilt *= 0.8;
 
       let gx = tx, gy = ty;
-      if (busy) { gx = 28; gy = H + 24; }
-      else if (phase === 'toFood' && food) { gx = food.x - pw / 2; gy = ground; if (Math.abs(x - gx) < 10) eat(); }
+      if (phase === 'toFood' && food) { gx = food.x - pw / 2; gy = ground; if (Math.abs(x - gx) < 10) eat(); }
       else if (t > pauseUntil && Math.abs(x - tx) < 6 && Math.abs(y - ty) < 6) { if (Math.random() < 0.45) pauseUntil = t + rnd(600, 1900); else pick(); }
       const dx = gx - x;
       if (dx > 0.4) face = 1; else if (dx < -0.4) face = -1;
@@ -286,7 +293,7 @@
       else doPet();
     }
 
-    measure(); x = tx = 28; y = ty = ground; hud(); drawLevel(); pick(); draw(CLOUD_A);
+    measure(); x = tx = 28; y = ty = ground; hud(); drawLevel(); pick(); draw(CLOUD_A); apply();
     host.style.cursor = 'grab';
     host.addEventListener('pointerdown', down);
     host.addEventListener('pointermove', move);
@@ -295,10 +302,14 @@
     if (feedBtn) feedBtn.addEventListener('click', (e) => { e.stopPropagation(); feed(); });
     if (petBtn) petBtn.addEventListener('click', (e) => { e.stopPropagation(); doPet(); });
     window.addEventListener('resize', measure);
+    const resizeObs = (typeof ResizeObserver === 'function' && home)
+      ? new ResizeObserver(() => { measure(); apply(); })
+      : null;
+    if (resizeObs) resizeObs.observe(home);
 
     return {
       setBusy(b) { busy = !!b; host.classList.toggle('busy', busy); if (busy && foodEl) { foodEl.hidden = true; food = null; phase = 'walk'; } },
-      setActive(a) { a = !!a; if (a === active) return; active = a; if (a) { applyTheme(getDayNight()); measure(); setTimeout(() => { if (active) measure(); }, 500); last = 0; raf = (window.requestAnimationFrame || requestAnimationFrame)(frame); } else { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); raf = 0; persist(); } },
+      setActive(a) { a = !!a; if (a === active) return; active = a; if (a) { applyTheme(getDayNight()); measure(); apply(); setTimeout(() => { if (active) { measure(); apply(); } }, 500); last = 0; raf = (window.requestAnimationFrame || requestAnimationFrame)(frame); } else { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); raf = 0; persist(); } },
       applyTheme(mode, instant) { applyTheme(mode, instant); },
       getStats() { return { ...st }; },
       destroy() {
@@ -307,6 +318,7 @@
         document.removeEventListener('visibilitychange', onVisibility);
         if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf);
         window.removeEventListener('resize', measure);
+        if (resizeObs) resizeObs.disconnect();
       }
     };
   }

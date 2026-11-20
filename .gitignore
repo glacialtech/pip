@@ -29,6 +29,7 @@ __pycache__/
 
 # Rust build artifacts
 rust/*/target/
+src-tauri/target/
 
 # OS
 .DS_Store

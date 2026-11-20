@@ -51,15 +51,16 @@
     try {
       const rawTasks = await g.listJobs();
       const tasks = rawTasks.filter((t) => (t.details?.phase || t.status) !== 'done');
+      const activeTasks = tasks.filter((t) => !['done', 'failed', 'stopped', 'interrupted', 'error'].includes(t.details?.phase || t.status));
       window.PipAssignUniqueColors?.(tasks);
       const refreshAll = async () => { await renderDrawerTasks(); await renderJobs(); };
       if (tasks.length) {
         const bar = el('div', 'tasks-bulk-bar');
-        const finished = tasks.filter((t) => ['done', 'failed', 'stopped'].includes(t.details?.phase || t.status));
+        const finished = tasks.filter((t) => ['done', 'failed', 'stopped', 'interrupted'].includes(t.details?.phase || t.status));
         if (finished.length && g.deleteJob) bar.append(button('Clear stopped', async () => { for (const t of finished) await g.deleteJob(t.id); await refreshAll(); }, 'btn small ctl-remove'));
         if (bar.children.length) drawer.append(bar);
       }
-      if (window.PipBlobStage) drawer.append(window.PipBlobStage(tasks, { g, openThread: H.selectThread, refresh: refreshAll }));
+      if (window.PipBlobStage && activeTasks.length) drawer.append(window.PipBlobStage(activeTasks, { g, openThread: H.selectThread, refresh: refreshAll }));
       if (!tasks.length) drawer.append(el('p', 'cap-muted', 'Plans, progress and completed files will appear here — or just ask in chat and pip will spin up a colored mascot job automatically.'));
       tasks.slice(0, 12).forEach((task, index) => drawer.append(window.PipTaskCard(task, { g, openThread: H.selectThread, refresh: refreshAll, announce: H.announce, index })));
     }
@@ -69,7 +70,7 @@
     const list = $('jobs'); if (!list || !g.listJobs) return; try {
       const tasks = await g.listJobs();
       window.PipAssignUniqueColors?.(tasks);
-      const visible = tasks.filter((t) => !['done', 'failed', 'stopped'].includes(t.details?.phase || t.status)).slice(0, 6);
+      const visible = tasks.filter((t) => !['done', 'failed', 'stopped', 'interrupted', 'error'].includes(t.details?.phase || t.status)).slice(0, 6);
       const tasksBtn = document.querySelector('[data-cap-page="tasks"]');
       if (tasksBtn) tasksBtn.textContent = visible.length ? `Tasks · ${visible.length}` : 'Tasks';
       $('jobsWrap').hidden = !visible.length; list.replaceChildren();

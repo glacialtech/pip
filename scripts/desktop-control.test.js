@@ -6,6 +6,7 @@ const path = require('node:path');
 const { CaptureProtection } = require('../src/main/capture-protection');
 const { navigateTarget } = require('../src/main/tools');
 const { openaiTools } = require('../src/main/tool-defs');
+const { resolveCanonicalApp, candidateQueries } = require('../src/main/desktop');
 
 test('capture protection leases never hide or focus windows and restore the preference', () => {
   let preferred = false;
@@ -78,4 +79,27 @@ test('native model tools advertise named in-app navigation', () => {
   const navigate = openaiTools().find((tool) => tool.function.name === 'navigate');
   assert.ok(navigate);
   assert.deepEqual(navigate.function.parameters.required, ['app', 'target']);
+});
+
+test('desktop resolver maps common web shortcuts, Windows tools, and stripped UI target queries', () => {
+  assert.equal(resolveCanonicalApp('youtube')?.target, 'https://www.youtube.com');
+  assert.equal(resolveCanonicalApp('snipping tool')?.target, 'snippingtool.exe');
+  assert.equal(resolveCanonicalApp('storage settings')?.target, 'ms-settings:storagesense');
+  const q = candidateQueries('click the Save button');
+  assert.equal(q.includes('Save button'), true);
+  assert.equal(q.includes('Save'), true);
+});
+
+test('whiteboard and companion renderers implement arc-length splines, overlap/border layout, and idle sleep', () => {
+  const boardJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'board', 'board.js'), 'utf8');
+  assert.match(boardJs, /function buildPathGeo/);
+  assert.match(boardJs, /quadraticCurveTo/);
+  assert.match(boardJs, /drawArrowLabel/);
+  assert.match(boardJs, /_boxLayout/);
+  assert.match(boardJs, /holdTimer = setTimeout/);
+
+  const companionJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'companion', 'companion.js'), 'utf8');
+  assert.match(companionJs, /function buildPathGeo/);
+  assert.match(companionJs, /quadraticCurveTo/);
+  assert.match(companionJs, /translate3d/);
 });

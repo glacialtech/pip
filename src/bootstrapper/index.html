@@ -16,7 +16,7 @@
         <span class="bar-version">pip 0.2</span>
       </div>
       <div class="bar-id">
-        <img id="barMascot" class="bar-mascot" src="../../assets/mascot/expr/neutral.svg" alt="" />
+        <img id="barMascot" class="bar-mascot" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" />
         <span class="bar-title">pip bootstrapper</span>
         <span id="statusDot" class="status-dot" aria-hidden="true"></span>
         <span id="stateText" class="bar-state">Checking PC…</span>
@@ -36,7 +36,7 @@
         <header class="sv-top">
           <div class="hero-left">
             <div class="hero-mascot-wrap">
-              <img id="heroMascot" class="hero-mascot" src="../../assets/mascot/expr/neutral.svg" alt="pip mascot" />
+              <img id="heroMascot" class="hero-mascot" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="pip mascot" />
             </div>
             <div>
               <h1 id="heroTitle" class="sv-cat-title">pip bootstrapper</h1>
@@ -51,6 +51,24 @@
         </header>
 
         <div class="sv-scroll">
+          <div class="sv-label">Choose your download</div>
+          <div id="ollamaChoices" class="install-choices" role="radiogroup" aria-label="Choose whether to include Ollama">
+            <button id="optNoOllama" class="choice-card" type="button" role="radio" aria-checked="true" data-ollama="false">
+              <div class="choice-head">
+                <b>pip without Ollama</b>
+                <span class="badge">Lighter</span>
+              </div>
+              <small>Smaller download for Pip Cloud or API keys. Ollama will be greyed out in Settings (ollama not installed).</small>
+            </button>
+            <button id="optWithOllama" class="choice-card" type="button" role="radio" aria-checked="false" data-ollama="true">
+              <div class="choice-head">
+                <b>pip + Ollama included</b>
+                <span id="optOllamaTag" class="badge ok">Local AI</span>
+              </div>
+              <small id="optOllamaDesc">Downloads and installs Ollama alongside pip so you can run free local models on your PC.</small>
+            </button>
+          </div>
+
           <div class="sv-label">Environment</div>
           <div class="card">
             <div class="set-row first">
@@ -111,7 +129,6 @@
               <button id="repairBtn" class="btn small" type="button">Repair</button>
               <button id="uninstallBtn" class="btn small danger-text" type="button">Uninstall</button>
             </div>
-            <span class="boot-foot-note">Runs 100% locally on your PC</span>
           </div>
         </div>
       </div>
@@ -130,6 +147,7 @@
       </div>
     </div>
   </div>
+  <script src="../renderer/shared/pixel-pet.js"></script>
   <script src="bootstrapper.js"></script>
 </body>
 </html>

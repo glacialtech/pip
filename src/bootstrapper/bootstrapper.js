@@ -2,24 +2,28 @@
 const $ = (id) => document.getElementById(id);
 const api = window.pipBootstrap;
 
-const MASCOT = {
-  idle: '../../assets/mascot/expr/neutral.svg',
-  checking: '../../assets/mascot/expr/curious.svg',
-  working: '../../assets/mascot/anim/thinking-extra.gif',
-  ready: '../../assets/mascot/expr/proud.svg',
-  happy: '../../assets/mascot/expr/happy.svg',
-  error: '../../assets/mascot/expr/sad.svg'
+const MASCOT_STATE = {
+  idle: { expression: 'neutral' },
+  checking: { expression: 'curious' },
+  working: { anim: true, label: 'working' },
+  ready: { expression: 'proud' },
+  happy: { expression: 'happy' },
+  error: { expression: 'sad' }
 };
+const barPet = window.PixelMascot?.mount($('barMascot'), { px: 24 });
+const heroPet = window.PixelMascot?.mount($('heroMascot'), { px: 38 });
 
 let busy = false;
 let currentStatus = null;
+let includeOllama = false;
+let choiceTouched = false;
 
 function setState(state, text, mascotKey) {
   $('island').dataset.state = state;
   $('stateText').textContent = text;
-  const src = MASCOT[mascotKey || state] || MASCOT.idle;
-  $('barMascot').src = src;
-  $('heroMascot').src = src;
+  const spec = MASCOT_STATE[mascotKey || state] || MASCOT_STATE.idle;
+  barPet?.apply(spec);
+  heroPet?.apply(spec);
 }
 
 function setBadge(el, text, kind = '') {
@@ -38,14 +42,68 @@ function appendLog(line) {
 
 function setButtonsDisabled(disabled) {
   busy = disabled;
-  for (const id of ['primaryBtn', 'refreshBtn', 'repairBtn', 'uninstallBtn', 'launchTopBtn']) {
+  for (const id of ['primaryBtn', 'refreshBtn', 'repairBtn', 'uninstallBtn', 'launchTopBtn', 'optNoOllama', 'optWithOllama']) {
     const el = $(id);
     if (el) el.disabled = disabled;
   }
 }
 
+function syncChoiceUI() {
+  $('optNoOllama')?.setAttribute('aria-checked', String(!includeOllama));
+  $('optWithOllama')?.setAttribute('aria-checked', String(includeOllama));
+
+  const st = currentStatus;
+  if (!st) return;
+
+  if (st.ollama?.ok) {
+    $('optOllamaDesc').textContent = `${st.ollama.version} is already on this PC — choosing this keeps Ollama enabled in Settings.`;
+    setBadge($('optOllamaTag'), 'Detected', 'ok');
+  } else {
+    $('optOllamaDesc').textContent = 'Downloads and installs Ollama alongside pip so you can run free local models on your PC.';
+    setBadge($('optOllamaTag'), 'Local AI', 'ok');
+  }
+
+  if (!includeOllama) {
+    $('ollamaDetail').textContent = 'Not included — Ollama will be greyed out in Settings (ollama not installed).';
+    setBadge($('ollamaBadge'), 'Not included', '');
+  } else if (st.ollama?.ok) {
+    $('ollamaDetail').textContent = `${st.ollama.version} · included (runs only when enabled in Settings)`;
+    setBadge($('ollamaBadge'), 'Included', 'ok');
+  } else {
+    $('ollamaDetail').textContent = 'Will be downloaded and installed alongside pip.';
+    setBadge($('ollamaBadge'), 'Will install', 'warn');
+  }
+
+  const v = st.version || {};
+  if (st.build?.ok) {
+    const upToDate = v.checked && !v.updateAvailable;
+    const savedInc = st.ollama?.included;
+    const choiceDiffers = savedInc === null ? choiceTouched : savedInc !== includeOllama;
+    $('primaryBtn').hidden = upToDate && !choiceDiffers;
+    if (upToDate && choiceDiffers) {
+      $('primaryBtn').textContent = includeOllama ? 'Add Ollama & Apply' : 'Switch to without Ollama';
+    } else {
+      $('primaryBtn').textContent = includeOllama ? 'Update pip + Ollama' : 'Update & Build';
+    }
+  } else {
+    $('primaryBtn').hidden = false;
+    $('primaryBtn').textContent = includeOllama ? 'Install pip + Ollama' : 'Install pip';
+  }
+}
+
+function selectOllamaChoice(withOllama) {
+  if (busy) return;
+  includeOllama = Boolean(withOllama);
+  choiceTouched = true;
+  syncChoiceUI();
+}
+
 function renderStatus(st) {
   currentStatus = st;
+  if (!choiceTouched && typeof st.ollama?.included === 'boolean') {
+    includeOllama = st.ollama.included;
+  }
+
   if (st.node?.ok) {
     $('nodeDetail').textContent = `${st.node.version} · ${st.node.modules ? 'node_modules installed' : 'packages will be installed'}`;
     setBadge($('nodeBadge'), st.node.modules ? 'Ready' : 'Needs npm install', st.node.modules ? 'ok' : 'warn');
@@ -62,14 +120,6 @@ function renderStatus(st) {
     setBadge($('pythonBadge'), 'Optional', 'warn');
   }
 
-  if (st.ollama?.ok) {
-    $('ollamaDetail').textContent = `${st.ollama.version} · runs only when local model is selected`;
-    setBadge($('ollamaBadge'), 'Ready', 'ok');
-  } else {
-    $('ollamaDetail').textContent = 'Optional — cloud AI keys work without Ollama.';
-    setBadge($('ollamaBadge'), 'Optional', '');
-  }
-
   if (st.rust?.ok) {
     $('rustDetail').textContent = `${st.rust.binary} · low-latency Win32 desktop & hotkey bridge`;
     setBadge($('rustBadge'), 'Ready', 'ok');
@@ -81,10 +131,7 @@ function renderStatus(st) {
   const v = st.version || {};
   if (st.build?.ok) {
     $('launchTopBtn').hidden = false;
-    $('primaryBtn').textContent = 'Update & Build';
     const upToDate = v.checked && !v.updateAvailable;
-    // Running the current version → no "Update & Build" button at all.
-    $('primaryBtn').hidden = upToDate;
     if (v.updateAvailable) {
       $('buildDetail').textContent = `Installed v${v.current} · update to v${v.latest} available`;
       setBadge($('buildBadge'), 'Update ready', 'warn');
@@ -100,13 +147,13 @@ function renderStatus(st) {
       setState('ready', 'pip is installed', 'ready');
     }
   } else {
-    $('buildDetail').textContent = 'Not packaged yet — click Install pip to build pip.exe and create shortcuts.';
+    $('buildDetail').textContent = 'Not packaged yet — choose your download option above, then click Install pip.';
     setBadge($('buildBadge'), 'Not built', 'warn');
-    $('primaryBtn').hidden = false;
-    $('primaryBtn').textContent = 'Install pip';
     $('launchTopBtn').hidden = true;
-    setState('idle', 'Ready to install', 'idle');
+    setState('idle', 'Choose option to install', 'idle');
   }
+
+  syncChoiceUI();
 }
 
 async function checkEnvironment() {
@@ -145,6 +192,7 @@ async function runBootstrapAction(action, opts = {}) {
       $('topStatus').textContent = action === 'uninstall' ? 'Uninstalled' : 'Ready';
       $('topStatus').style.color = '#7ccf93';
       setState('ready', action === 'uninstall' ? 'Uninstalled' : 'All set', 'happy');
+      choiceTouched = false;
       if (res.status) renderStatus(res.status);
     } else {
       setBadge($('pctBadge'), 'Failed', 'err');
@@ -178,8 +226,10 @@ api.onProgress((ev) => {
 $('minBtn').onclick = () => api.minimize();
 $('closeBtn').onclick = () => api.close();
 $('refreshBtn').onclick = () => checkEnvironment();
-$('primaryBtn').onclick = () => runBootstrapAction('install');
-$('repairBtn').onclick = () => runBootstrapAction('repair');
+$('optNoOllama').onclick = () => selectOllamaChoice(false);
+$('optWithOllama').onclick = () => selectOllamaChoice(true);
+$('primaryBtn').onclick = () => runBootstrapAction('install', { includeOllama });
+$('repairBtn').onclick = () => runBootstrapAction('repair', { includeOllama });
 $('launchTopBtn').onclick = async () => {
   $('launchTopBtn').disabled = true;
   $('launchTopBtn').textContent = 'Opening…';

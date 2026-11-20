@@ -7,14 +7,31 @@ const ctx = canvas.getContext('2d');
 const penTip = $('screenPenTip');
 const FONT_FAMILY = '"Shantell Sans", "Comic Neue", "Patrick Hand", "Comic Sans MS", cursive, sans-serif';
 
-function updateScreenPenTip(x, y, active) {
+const screenPen = { x: 0, y: 0, angle: -15, active: false };
+function updateScreenPenTip(x, y, active, dt = 16) {
   if (!penTip) return;
   if (!active) {
     penTip.hidden = true;
+    screenPen.active = false;
     return;
   }
   penTip.hidden = false;
-  penTip.style.transform = `translate(${Math.round(x - 3)}px, ${Math.round(y - 27)}px) rotate(-15deg)`;
+  if (!screenPen.active) {
+    screenPen.x = x;
+    screenPen.y = y;
+    screenPen.angle = -15;
+    screenPen.active = true;
+  } else {
+    const clampedDt = Math.min(64, Math.max(4, dt));
+    const k = 1 - Math.exp(-clampedDt * 0.032);
+    const prevX = screenPen.x;
+    screenPen.x += (x - screenPen.x) * k;
+    screenPen.y += (y - screenPen.y) * k;
+    const vx = (screenPen.x - prevX) * (16 / clampedDt);
+    const targetAng = Math.max(-28, Math.min(-4, -15 + vx * 0.35));
+    screenPen.angle += (targetAng - screenPen.angle) * k;
+  }
+  penTip.style.transform = `translate3d(${(screenPen.x - 3).toFixed(2)}px, ${(screenPen.y - 27).toFixed(2)}px, 0) rotate(${screenPen.angle.toFixed(2)}deg)`;
 }
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -74,15 +91,55 @@ function applySettings(s) {
   const squad = M?.getSquad ? M.getSquad(squadId) : null;
   if (squad && mascotEl) {
     mascotEl.style.filter = squad.filter !== 'none' ? `${squad.filter} drop-shadow(0 4px 10px rgba(0,0,0,.45))` : 'drop-shadow(0 4px 10px rgba(0,0,0,.45))';
-    if (mascotView) mascotView.setColors(squad.filter === 'none' ? '#4c8dff' : (squad.accent || '#4c8dff'));
+    if (mascotView) mascotView.setColors?.(squad.filter === 'none' ? '#4c8dff' : (squad.accent || '#4c8dff'));
   }
-  if (compCfg.dockWhenIdle === false && mascot.mode === 'docked') undock(false);
-  else if (compCfg.dockWhenIdle !== false && prevDock === false) scheduleDock();
+  syncCursorPresence();
 }
 
-const IDLE_DOCK_MS = 10000;
-const mascot = { mode: 'cursor', x: innerWidth * 0.5, y: 24, tx: innerWidth * 0.5, ty: 24, cursor: { x: -200, y: -200 }, bornTarget: 0, bob: Math.random() * 6, dockedNotified: false };
+const IDLE_DOCK_MS = 180;
+const mascot = { mode: 'docked', x: innerWidth * 0.5, y: -8, tx: innerWidth * 0.5, ty: -8, cursor: { x: -200, y: -200 }, bornTarget: 0, bob: Math.random() * 6, dockedNotified: true };
 let state = 'idle', bodyState = null, assetSrc = '', dockTimer = null;
+let activeAgentList = [], activeJobList = [];
+
+function countActiveTasks() {
+  const TERMINAL = new Set(['done', 'failed', 'stopped', 'interrupted', 'error']);
+  const liveAgents = activeAgentList.filter((a) => a && !TERMINAL.has(a.state));
+  const liveJobs = activeJobList.filter((t) => {
+    const phase = t?.details?.phase || t?.status || '';
+    return phase && !TERMINAL.has(phase) && phase !== 'paused';
+  });
+  return liveAgents.length + liveJobs.length;
+}
+
+function shouldShowByCursor() {
+  return state !== 'idle'
+    || Boolean(bodyState?.state && bodyState.state !== 'idle')
+    || bubble.classList.contains('show')
+    || Boolean($('control')?.classList.contains('on'))
+    || shapes.length > 0
+    || crewActors.size > 0
+    || countActiveTasks() > 0;
+}
+
+function syncCursorPresence() {
+  if (shouldShowByCursor()) {
+    if (mascot.mode === 'docked' || mascot.mode === 'hidden') undock(false);
+    else if (mascot.mode !== 'point') setMode('cursor');
+  } else {
+    scheduleDock(IDLE_DOCK_MS);
+  }
+}
+
+function refreshActiveTasks() {
+  Promise.all([
+    g?.listAgents?.().catch(() => []) ?? [],
+    g?.listJobs?.().catch(() => []) ?? []
+  ]).then(([ag, jb]) => {
+    activeAgentList = Array.isArray(ag) ? ag : [];
+    activeJobList = Array.isArray(jb) ? jb : [];
+    syncCursorPresence();
+  }).catch(() => {});
+}
 
 function showAsset(art) {
   if (mascotView) mascotView.apply(art);
@@ -93,8 +150,7 @@ function showAsset(art) {
 try { if (mascotView) mascotView.apply(M.forState('idle')); else mascotEl.src = M.forState('idle').src; } catch {}
 
 function canDock() {
-  return compCfg.dockWhenIdle !== false && state === 'idle' && (!bodyState || bodyState.state === 'idle')
-    && !bubble.classList.contains('show') && !$('control').classList.contains('on') && !shapes.length && !crewActors.size;
+  return !shouldShowByCursor();
 }
 function scheduleDock(delay = IDLE_DOCK_MS) {
   clearTimeout(dockTimer); dockTimer = null;
@@ -103,33 +159,20 @@ function scheduleDock(delay = IDLE_DOCK_MS) {
 }
 function undock(playCue = false) {
   clearTimeout(dockTimer); dockTimer = null;
-  if (mascot.mode === 'docked') {
-    mascot.x = Math.round(innerWidth / 2 - bw / 2);
-    mascot.y = 6;
+  if (!shouldShowByCursor()) return;
+  if (mascot.mode === 'docked' || mascot.mode === 'hidden') {
+    mascot.x = mascot.cursor.x > 0 ? mascot.cursor.x + 16 : Math.round(innerWidth / 2 - bw / 2);
+    mascot.y = mascot.cursor.y > 0 ? mascot.cursor.y + 6 : 6;
     if (mascot.dockedNotified) { mascot.dockedNotified = false; g?.notifyDocked?.(false); }
     if (playCue) Earcons?.play('undock');
   }
   setMode('cursor');
-  scheduleDock(15000);
 }
 
 const shake = { lastX: null, anchorX: null, dir: 0, flips: [] };
 function observeCursorShake(x) {
-  if (mascot.mode !== 'docked' || compCfg.shakeToDetach === false) { shake.lastX = x; shake.anchorX = x; return; }
-  if (shake.lastX === null) { shake.lastX = x; shake.anchorX = x; return; }
-  const dx = x - shake.anchorX;
-  if (Math.abs(dx) >= 24) {
-    const d = dx > 0 ? 1 : -1;
-    const t = now();
-    if (shake.dir && d !== shake.dir) {
-      shake.flips = shake.flips.filter((ts) => t - ts < 460);
-      shake.flips.push(t);
-      if (shake.flips.length >= 4) { shake.flips = []; shake.dir = 0; shake.anchorX = x; undock(true); return; }
-    }
-    shake.dir = d;
-    shake.anchorX = x;
-  }
   shake.lastX = x;
+  shake.anchorX = x;
 }
 
 let surgeTimer = null;
@@ -180,10 +223,18 @@ if (g) {
       clearAllCrewActors();
       scheduleDock();
     }
-    if (on) pulseControlGlow(mascot.cursor.x > 0 ? mascot.cursor.x : 0.5, mascot.cursor.y > 0 ? mascot.cursor.y : 0.5, color);
+    if (on) {
+      pulseControlGlow(mascot.cursor.x > 0 ? mascot.cursor.x : 0.5, mascot.cursor.y > 0 ? mascot.cursor.y : 0.5, color);
+      syncCursorPresence();
+    }
     if (label != null) $('controlLabel').textContent = on ? String(label) : '';
   });
   g.onAgentStep?.(handleAgentStep);
+  g.onAgentsChanged?.((list) => { activeAgentList = Array.isArray(list) ? list : []; syncCursorPresence(); });
+  g.onJobsSpawned?.(refreshActiveTasks);
+  g.onJobUpdated?.(refreshActiveTasks);
+  g.onJobDone?.(refreshActiveTasks);
+  refreshActiveTasks();
 }
 
 function applyState(s) {
@@ -192,15 +243,12 @@ function applyState(s) {
   if (state === 'listening' && prev !== 'listening') Earcons?.play('listen');
   if (!bodyState) showAsset(M.forState(state));
   mascotEl.classList.toggle('speaking', state === 'speaking' && !M.forBody(bodyState).anim);
-  if (state !== 'idle') { if (mascot.mode === 'docked') undock(false); else if (!shapes.length) setMode('cursor'); }
-  else if (!shapes.length) scheduleDock();
+  syncCursorPresence();
 }
 function applyBody(body) {
   bodyState = body || null;
   showAsset(M.forBody(bodyState));
-  if (body?.state && body.state !== 'idle' && !shapes.length) {
-    if (mascot.mode === 'docked') undock(false); else setMode('cursor');
-  } else scheduleDock();
+  syncCursorPresence();
 }
 function setMode(mode, target) {
   if (mode !== 'docked' && mascot.mode === 'docked') {
@@ -252,7 +300,7 @@ function bubbleDone(text) {
 }
 function hideBubble() {
   bubble.classList.remove('show');
-  setTimeout(() => { bubble.classList.add('empty'); bubble.textContent = ''; if (state === 'idle' && !shapes.length) scheduleDock(); }, 240);
+  setTimeout(() => { bubble.classList.add('empty'); bubble.textContent = ''; syncCursorPresence(); }, 240);
 }
 
 const shapes = [];
@@ -343,7 +391,6 @@ function handCirclePts(cx, cy, rx, ry = rx) {
 function runDraw(cmds) {
   if (!Array.isArray(cmds) || !cmds.length) return;
   clearTimeout(dockTimer);
-  if (mascot.mode === 'docked') undock(false);
   Earcons?.play('sketch');
   const t0 = now();
   let delay = 0;
@@ -356,6 +403,7 @@ function runDraw(cmds) {
     shapes.push(s);
   });
   drawSeq += cmds.length;
+  syncCursorPresence();
   wake();
   const last = shapes[shapes.length - 1];
   if (!last) return;
@@ -375,7 +423,7 @@ function scheduleMascotTour(cmds, t0) {
       if (compCfg.sounds !== false && Earcons) Earcons.play('sketch');
     }, Math.max(0, at - now()));
   });
-  setTimeout(() => { setMode('cursor'); scheduleDock(); }, delay + 6500);
+  setTimeout(() => { syncCursorPresence(); }, delay + 6500);
 }
 
 function focalOf(c) {
@@ -400,7 +448,7 @@ function buildShape(c, idx) {
     if (!c.from || !c.to) return null;
     const a = P(c.from), b = P(c.to);
     return {
-      type: 'arrow', head: op === 'arrow', a, b, palette,
+      type: 'arrow', head: op === 'arrow', a, b, pts: handLinePts(a[0], a[1], b[0], b[1], 16), palette,
       label: c.label || c.text || '',
       lineWidth: op === 'arrow' ? 3.4 : 2.8
     };
@@ -480,6 +528,20 @@ function buildShape(c, idx) {
   return null;
 }
 
+function buildPathGeo(pts) {
+  if (pts._geo) return pts._geo;
+  const n = pts ? pts.length : 0;
+  const cum = new Float64Array(Math.max(1, n));
+  let totalLen = 0;
+  for (let i = 1; i < n; i++) {
+    totalLen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    cum[i] = totalLen;
+  }
+  const geo = { cum, totalLen };
+  pts._geo = geo;
+  return geo;
+}
+
 function strokePath(pts, upto, width, color, alpha) {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
@@ -490,21 +552,41 @@ function strokePath(pts, upto, width, color, alpha) {
   const count = pts.length;
   if (count < 2) return pts[0] || [0, 0];
 
-  const totalSegments = count - 1;
-  const currentF = Math.max(0, Math.min(1, upto)) * totalSegments;
-  const k = Math.min(count - 1, Math.floor(currentF));
-  const subT = currentF - k;
+  const { cum, totalLen } = buildPathGeo(pts);
+  const clampP = Math.max(0, Math.min(1, upto));
+  const targetDist = clampP * totalLen;
+
+  let k = 0;
+  if (totalLen > 1e-6) {
+    while (k < count - 2 && cum[k + 1] < targetDist) k++;
+  } else {
+    k = Math.min(count - 2, Math.floor(clampP * (count - 1)));
+  }
+
+  const segStart = cum[k];
+  const segLen = cum[k + 1] - segStart;
+  const subT = segLen > 1e-6 ? Math.max(0, Math.min(1, (targetDist - segStart) / segLen)) : (clampP >= 1 ? 1 : 0);
+  const tipX = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * subT;
+  const tipY = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * subT;
+
+  const active = [];
+  for (let i = 0; i <= k; i++) active.push(pts[i]);
+  if (Math.hypot(tipX - active[active.length - 1][0], tipY - active[active.length - 1][1]) > 0.25 || active.length < 2) {
+    active.push([tipX, tipY]);
+  }
 
   ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i <= k; i++) {
-    ctx.lineTo(pts[i][0], pts[i][1]);
-  }
-  let tipX = pts[k][0], tipY = pts[k][1];
-  if (k < totalSegments) {
-    tipX = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * subT;
-    tipY = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * subT;
-    ctx.lineTo(tipX, tipY);
+  ctx.moveTo(active[0][0], active[0][1]);
+  if (active.length === 2) {
+    ctx.lineTo(active[1][0], active[1][1]);
+  } else {
+    for (let i = 1; i < active.length - 1; i++) {
+      const mx = (active[i][0] + active[i + 1][0]) * 0.5;
+      const my = (active[i][1] + active[i + 1][1]) * 0.5;
+      ctx.quadraticCurveTo(active[i][0], active[i][1], mx, my);
+    }
+    const lastPt = active[active.length - 1];
+    ctx.lineTo(lastPt[0], lastPt[1]);
   }
   ctx.stroke();
   return [tipX, tipY];
@@ -543,10 +625,10 @@ function drawPillLabel(x, y, text, alpha, palette = PALETTES.blue, fontSize = 14
   ctx.restore();
 }
 
-function drawStraightArrow(a, b, hasHead, drawP, alpha, palette, label = '') {
+function drawStraightArrow(a, b, hasHead, drawP, alpha, palette, label = '', cachedPts = null) {
   const dx = b[0] - a[0], dy = b[1] - a[1];
   const ang = Math.atan2(dy, dx);
-  const pts = handLinePts(a[0], a[1], b[0], b[1], 16);
+  const pts = cachedPts || handLinePts(a[0], a[1], b[0], b[1], 16);
 
   ctx.shadowColor = palette.glow || 'rgba(59, 130, 246, 0.4)';
   ctx.shadowBlur = 8;
@@ -591,17 +673,24 @@ function draw() {
     canvasDirty = false;
     scheduleDock();
   }
-  
-  let activeTip = null;
 
   for (let i = shapes.length - 1; i >= 0; i--) {
+    const s = shapes[i];
+    if (t > s.holdUntil && 1 - (t - s.holdUntil) / s.fadeDur <= 0) {
+      shapes.splice(i, 1);
+    }
+  }
+
+  let activeTip = null;
+
+  for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
     try {
       const drawP = ease((t - s.start) / s.drawDur);
       let alpha = 1;
       if (t < s.start) continue;
       if (t > s.holdUntil) alpha = 1 - (t - s.holdUntil) / s.fadeDur;
-      if (alpha <= 0) { shapes.splice(i, 1); continue; }
+      if (alpha <= 0) continue;
       const appear = Math.min(1, (t - s.start) / 140);
       const a = alpha * appear;
 
@@ -643,7 +732,7 @@ function draw() {
       }
 
       if (s.type === 'arrow') {
-        const tip = drawStraightArrow(s.a, s.b, s.head, drawP, a, s.palette, s.label);
+        const tip = drawStraightArrow(s.a, s.b, s.head, drawP, a, s.palette, s.label, s.pts);
         if (drawP < 0.99) activeTip = tip;
         continue;
       }
@@ -705,9 +794,9 @@ function draw() {
   }
 
   if (activeTip) {
-    updateScreenPenTip(activeTip[0], activeTip[1], true);
+    updateScreenPenTip(activeTip[0], activeTip[1], true, dt);
   } else {
-    updateScreenPenTip(0, 0, false);
+    updateScreenPenTip(0, 0, false, dt);
   }
 
   ctx.shadowBlur = 0; ctx.globalAlpha = 1;
@@ -779,6 +868,7 @@ function removeCrewActor(key) {
   crewActors.delete(key);
   actor.el.classList.remove('visible');
   setTimeout(() => { try { actor.el.remove(); } catch {} }, 260);
+  syncCursorPresence();
 }
 
 function clearAllCrewActors() {
@@ -935,8 +1025,7 @@ function moveCrew(t, dt) {
   return anyActive;
 }
 
-scheduleDock();
-wake();
+syncCursorPresence();
 
 window.__demo = {
   draw: runDraw, setMode, dock: () => setMode('docked'), undock: () => undock(false),

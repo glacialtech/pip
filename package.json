@@ -10,7 +10,7 @@
     "start": "electron .",
     "bootstrapper": "electron src/bootstrapper/main.js",
     "check": "node scripts/check.cjs",
-    "test": "node --test scripts/mascot-body.test.js scripts/audio-services.test.js scripts/task-backend.test.js scripts/browser-files.test.js scripts/browser-extension.test.js scripts/stt-route.test.js scripts/audio-catalog.test.js scripts/desktop-control.test.js scripts/presence-agents-browser.test.js scripts/voice-plus.test.js scripts/context-plus.test.js scripts/proactive-plus.test.js scripts/jobs-plus.test.js scripts/persona-health.test.js scripts/meadow-pet.test.js",
+    "test": "node --test scripts/mascot-body.test.js scripts/audio-services.test.js scripts/task-backend.test.js scripts/browser-files.test.js scripts/browser-extension.test.js scripts/stt-route.test.js scripts/audio-catalog.test.js scripts/desktop-control.test.js scripts/presence-agents-browser.test.js scripts/voice-plus.test.js scripts/context-plus.test.js scripts/proactive-plus.test.js scripts/jobs-plus.test.js scripts/persona-health.test.js scripts/meadow-pet.test.js scripts/ollama-choice.test.js",
     "build": "node scripts/build.cjs",
     "release": "node scripts/release.cjs"
   },

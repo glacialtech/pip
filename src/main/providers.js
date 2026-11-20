@@ -101,12 +101,14 @@ function isProviderCoolingDown(id) {
 
 function configuredProviders(cfg = {}) {
   const api = cfg?.api || {};
-  const primaryId = (api.provider && api.provider !== 'dynamic') ? api.provider : 'local';
+  const ollamaOk = cfg?.ollamaIncluded !== false && cfg?.ollamaInstalled !== false;
+  const primaryId = (api.provider && api.provider !== 'dynamic') ? api.provider : (ollamaOk ? 'local' : 'pipcloud');
   const result = [];
   const seen = new Set();
 
   const addIfReady = (id, forcePrimary = false) => {
     if (!id || id === 'dynamic' || seen.has(id)) return;
+    if (id === 'local' && !ollamaOk) return;
     const p = byId(id);
     if (!p) return;
     const slot = api[id] || {};
@@ -132,7 +134,7 @@ function configuredProviders(cfg = {}) {
   for (const p of PROVIDERS) {
     if (p.id !== primaryId || api.provider === 'dynamic') addIfReady(p.id, false);
   }
-  if (!result.length) addIfReady('local', true);
+  if (!result.length) addIfReady(ollamaOk ? 'local' : 'pipcloud', true);
   return result;
 }
 

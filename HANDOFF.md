@@ -4,7 +4,7 @@ Written 2026-10-27 at the end of a long Claude Code session; **updated later the
 layer (agents, voice, local eyes, browser bridge, files, routines, MCP) was added and wired — see **§9** first.
 Replaces the 2026-10-26 recovery note.
 
-> **Updated 2026-11-18 (latest — see §13 first):** Moonlit Meadow desktop pet widget redesign (day/night dual landscape layers, 8-segment horizontal LED gauges, centered care buttons, left-side roaming, and automatic 06:00/18:00 solar schedule), hand-drawn whiteboard overhaul, real-screen drawing coordinate normalization, voice-first notch header badge, and lowercase `pip` branding. Earlier sections (§1–§12) are preserved below; **read §13 first.**
+> **Updated 2026-11-20 (latest — see §14 first):** Rust + Tauri v2 backend port (`src-tauri/`) with full computer-use, native tool calling, UIA/OCR (`pip-native.exe`), screen capture, whiteboard/screen drawing, and autonomous background agent parity; opt-in Ollama choice in bootstrapper & Settings (`manageOllama` + `(ollama not installed)` greyed state); notch background-task dock positioning & cursor mascot idle-gating fixes; whiteboard arc-length quadratic spline smoothing, layout clipping/nudging & 0%-CPU static-hold sleep; and improved agent accuracy/deduplication. Earlier sections (§1–§13) are preserved below; **read §14 first.**
 
 
 
@@ -591,4 +591,73 @@ Context: continuing from §12. All **78/78 unit tests** (`npm test`) and **81/81
 - **Syntax and Build**:
   - **81/81 files syntax checked** (`npm run check`).
   - Packaged executable `dist/pip-win32-x64/pip.exe` built and smoke-tested (`PIP_SMOKE=1`).
+
+---
+
+## 14. Session 2026-11-19 / 2026-11-20 — Rust/Tauri v2 Port, Full Agent & Computer-Use Parity, Optional Ollama, Whiteboard Smoothing & Intelligence Upgrades
+
+Context: continuing from §13. All **87/87 unit tests** (`npm test`) and **85/85 JS syntax checks** (`npm run check`) pass **[verified]**, both `src-tauri/target/debug/pip.exe` (`cargo build`) and `src-tauri/target/release/pip.exe` (`cargo build --release`) compile cleanly **[verified]**, and the Tauri release binary passes `PIP_SMOKE=1` startup verification **[verified]**.
+
+### 14.1 Rust + Tauri v2 Backend Port & Startup Timing (`src-tauri/`)
+- **Native Rust Backend Modules (`src-tauri/src/`)**:
+  - Core shell & windowing: `main.rs`, `lib.rs` (notch-first synchronous startup with off-critical-path spawning of `home`, `companion`, and `board`), `windows.rs` (Win32 `ShowWindow(SW_SHOWNOACTIVATE)`, `move_top`, `set_content_protected`, `draw_desktop`, `draw_board`, `set_control_border`), `runtime.rs` (cursor polling + `notch:cursor`, global hotkeys, system tray), `state.rs`.
+  - Config, storage & providers: `store.rs`, `db.rs` (SQLite persistence for threads, messages, tasks/jobs, memories, projects, routines), `providers.rs` (provider catalog & dynamic routing), `attachments.rs`, `routines.rs`, `browser_bridge.rs`, `presence.rs`.
+  - Audio & LLM runtime: `llm.rs` (OpenAI-compatible & Anthropic streaming + native tool calling SSE), `audio.rs` (local Whisper STT & Kokoro TTS sidecars), `tts.rs`, `voice_input.rs`, `ollama.rs` (strictly opt-in lifecycle).
+  - Agent & PC control engine: `ipc.rs`, `chat.rs`, `tools.rs`, `desktop.rs`, `body.rs`, `agent_runner.rs`.
+  - Renderer compatibility bridge: `src-tauri/shim/pip-shim.js` exposes the full `window.pip` Tauri invoke/event surface to existing renderer pages in `src/renderer/`.
+- **Release Startup Benchmark (`PIP_SMOKE=1`, `src-tauri/target/release/pip.exe`) [verified]**:
+  - `stage1_config_db_ms=4`
+  - `stage2_windows_setup_ms=364`
+  - `stage3_first_ipc_ms=565`
+  - `stage4_home_ready_ms=757` (`[pip] smoke ok: config + db + windows started`)
+
+### 14.2 Optional Ollama Choice in Bootstrapper & Settings (`src/bootstrapper/`, `install.ps1`, `install.sh`, `src-tauri/src/ollama.rs`, `src/main/ollama.js`, `src/renderer/home/`)
+- **Pre-Download Install Choice**:
+  - Bootstrapper (`src/bootstrapper/index.html`, `bootstrapper.js`, `main.js`) and installer scripts (`install.ps1`, `install.sh`) ask before downloading whether to include local Ollama or omit it (for smaller installs using Pip Cloud or external API keys).
+  - Bootstrapper UI uses the pixel cloud mascot and removes the misleading `"runs 100% locally on your pc"` copy.
+- **Strict Opt-In Settings Gating**:
+  - `ollama.rs` (`src-tauri/src/ollama.rs`) and Electron's `src/main/ollama.js` never spawn `ollama serve` unless `manageOllama` is explicitly `true` in Settings.
+  - When Ollama is not installed / excluded (`ollamaInstalled === false`), `src/renderer/home/home.js` disables Ollama options in model selectors, provider tiles, the `"Run Ollama only while pip is open"` switch, and local vision options, clearly labeling them `(ollama not installed)`.
+
+### 14.3 Full Computer-Use, Native Tool Calling, Vision & Autonomous Background Agents in Rust (`chat.rs`, `tools.rs`, `llm.rs`, `desktop.rs`, `body.rs`, `agent_runner.rs`)
+- **Native Function Calling & Fallback Loop**:
+  - `llm::stream_chat_tools` implements OpenAI `tools`/`tool_calls` SSE and Anthropic `tools`/`tool_use`/`tool_result` SSE (returning `NO_TOOLS:` cleanly for models without native tool calling).
+  - `chat::send` assembles full system prompts (`CAPABILITIES_PROMPT`, `NATIVE_PROMPT` with whiteboard grid guidance, `body::prompt_block`, saved memories, `desktop::screen_context_prompt`, `desktop::sysinfo_prompt_block`), captures ambient screenshots when asked about the screen, runs up to 20 rounds of `native_loop` with post-action visual verification, falls back to a 4-round ````pip-pc```` loop when needed, and dispatches fenced `pip-draw`, `pip-board`, `pip-point`, `pip-job`, and `pip-remember` blocks.
+- **Forgiving Shape Normalization & Broadened Intent Matching (`tools.rs`, `src/main/ipc.js`, `src/main/tool-defs.js`)**:
+  - Replaced rigid draw validation with `normalize_draw_shape` (Rust) / `normalizeDrawShape` (JS), supporting all whiteboard/screen shape ops (`arrow`, `line`, `box`, `rect`, `table`, `matrix`, `grid`, `callout`, `bubble`, `sticky`, `circle`, `node`, `ring`, `star`, `badge`, `check`, `tick`, `cross`, `x`, `highlight`, `text`), `[x, y]` or `{x, y}` coordinates, `0..1` / `0..100` / `0..1000` coordinate scaling, and default dimensions when `size` or `r` is omitted.
+  - Expanded `needs_tools`/`needsTools` and `wants_visual`/`wantsVisual` to detect popular apps/sites (`spotify`, `discord`, `vscode`, `steam`, `slack`, `notion`, `obsidian`, `chrome`, `edge`, `firefox`, `terminal`, `task manager`, `calculator`, `settings`, `wifi`, `bluetooth`), hardware/system queries (`ram`, `cpu`, `disk`, `processes`), and conceptual diagram prompts (`architecture`, `pipeline`, `workflow`, `mechanism`, `visualize`, `break down`, `compare`, `teach me`, `timeline`, `lifecycle`).
+- **Desktop Automation, UIA/OCR & Real PNG Screenshots (`desktop.rs`, `src/main/desktop.js`)**:
+  - `desktop.rs` talks to a persistent `scripts/pip-native.exe --daemon` child (`native_request`) with PowerShell fallbacks and captures downscaled real PNG data URLs (`png = "0.18"`).
+  - Expanded `resolve_known_site_or_canonical` (`SITE_SHORTCUTS` & `CANONICAL_APPS` in JS): maps direct web shortcuts (`youtube`, `canva`, `wikipedia`, `amazon`, `linkedin`, `instagram`, `tiktok`, `bing`, `duckduckgo`, `maps`, `drive`, `docs`, `outlook`, etc.), app web fallbacks when desktop apps aren't installed (`spotify`, `discord`, `slack`, `notion`, `figma`, `whatsapp`, `telegram`, `steam`), and Windows tools (`snipping tool`, `device manager`, `storage settings`, `privacy settings`, `night light`, `vscode`).
+  - Improved `candidate_queries` to strip leading verbs/articles (`click`, `press`, `tap`, `select`, `open`, `the`, `a`, `an`) as well as trailing control nouns, and added non-recursive mutual fallback between `ui_click` (UIA) and `click_text` (WinRT OCR).
+- **Tool-Loop Deduplication & Foreground Verification (`chat.rs`, `agent_runner.rs`)**:
+  - Tracks seen tool-call signatures per chat turn (`chat.rs`) and per background-agent step (`agent_runner.rs`), appending a non-repeat hint suggesting `click_text`, `ui_click`, `screen`, or `open` if the model repeats an identical non-screen/non-wait call.
+  - Attaches the active foreground window title and process name to post-action screenshot prompts in `chat.rs`.
+  - `agent_runner::start_job` plans 1–5 concrete steps via LLM, executes real tools per step, emits `agent:step`, `agents:changed`, `jobs:spawned`, `job:updated`, and `job:done` events with parsed JSON `details` objects matching `db::list_tasks` and home task cards, and summarizes verified deliverables.
+
+### 14.4 Notch Background-Task Dock Positioning & Presence Fixes (`src/renderer/notch/`, `src/renderer/companion/`, `src-tauri/src/`)
+- Positioned `.side-mascot-dock` in `src/renderer/notch/notch.css` cleanly adjacent to the notch without clipping: `left: calc(50% + 69px)` collapsed, `left: calc(50% + 250px)` expanded, and `left: calc(50% + 340px)` in `.quick-active` mode.
+- Widened Tauri notch window bounds in `src-tauri/src/windows.rs` (`notch_collapsed_bounds`: `480×64`, `notch_expanded_bounds`: `1280×340`) so the dock and hover flyouts never clip inside the window.
+- Gated background-task mascots (`workingMascotEntries` in `notch.js`) and cursor mascot appearance (`shouldShowByCursor` / `countActiveTasks` in `companion.js`) so idle runs never show stray mascots near the mouse when no task or conversation is active.
+
+### 14.5 Whiteboard & Screen Overlay Smoothing, Layout & CPU Optimization (`src/renderer/board/board.js`, `src/renderer/companion/companion.js`)
+- **Arc-Length Quadratic Spline Strokes & Smoothed Pen**:
+  - `buildPathGeo(pts)` + upgraded `strokePath` compute cumulative Euclidean segment distances and render smooth `quadraticCurveTo` midpoint splines so drawing speed stays uniform across straight edges and rounded corners.
+  - Sub-pixel smoothed `translate3d` pen tips (`updatePenTip` in `board.js`, `updateScreenPenTip` in `companion.js`) glide smoothly between points with velocity tilt.
+  - Both renderers prune expired shapes first and draw in forward chronological order so later arrows, labels, and callouts layer above earlier boxes.
+- **Smart Diagram Normalization & Legibility (`board.js`)**:
+  - Added 3-pass box overlap nudging (skipping container nesting >80%) and ray-cast arrow/line endpoint clipping onto box, callout, circle, and node borders (`CLIP_MARGIN = 0.008`).
+  - Added `drawArrowLabel` with perpendicular shaft offset and warm paper pill backdrop.
+- **CPU Optimization & UX (`board.js`)**:
+  - Cached box word-wrapping (`_boxLayout`) and single-line text fitting (`_textFit`) per canvas dimensions, rebuilt shape geometry on `resize()`, paused `requestAnimationFrame` via `holdTimer` during static display windows (0% idle animation CPU), and extended `holdUntil` on pointer hover (`pointerenter` / `pointermove`).
+
+### 14.6 How to Build, Run & Verify
+```bash
+npm run check                                   # Syntax-checked 85 JavaScript files (pass)
+npm test                                        # 87/87 Node tests pass (includes desktop-control & meadow-pet)
+cd src-tauri && cargo build                     # Debug binary: src-tauri/target/debug/pip.exe
+cd src-tauri && cargo build --release           # Release binary: src-tauri/target/release/pip.exe
+$env:PIP_SMOKE="1"; .\src-tauri\target\release\pip.exe   # Smoke boot check (exits 0 after home_ready)
+```
+
 

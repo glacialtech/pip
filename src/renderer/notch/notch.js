@@ -795,6 +795,54 @@ $('sideMascotDock')?.addEventListener('mouseenter', () => { clearTimeout(orbClos
 $('sideMascotDock')?.addEventListener('mouseleave', () => { orbCloseTimer = setTimeout(() => setOrbOpen(false), 200); });
 $('sideMascotBtn')?.addEventListener('click', () => setOrbOpen(!orbOpen));
 notch.addEventListener('animationend', (e) => { if (e.animationName === 'bump') notch.classList.remove('bump'); });
+
+// Report the notch's visible hit-region to the backend so the window is clipped to the
+// pill / dock / expanded panel — the empty transparent area around it stops catching the
+// mouse (so you can click and drag windows right next to the pill).
+let hitRaf = 0;
+function reportHitRegion() {
+  if (!g.setNotchHitRegion) return;
+  cancelAnimationFrame(hitRaf);
+  hitRaf = requestAnimationFrame(() => {
+    const rects = [];
+    const push = (elm) => {
+      if (!elm) return;
+      if (elm.hidden || elm.classList.contains('is-hidden')) return;
+      const cs = getComputedStyle(elm);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      const r = elm.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) rects.push(r);
+    };
+    push(notch);
+    push($('sideMascotDock'));
+    push($('sideMascotDropdown'));
+    push($('sideMascotJobCard'));
+    if (!rects.length) return; // never report empty (would resize to nothing)
+    // The window is centered on screen and the pill is centered in the window, so report a
+    // SYMMETRIC width (twice the furthest content edge from centre). That lets the backend
+    // shrink the window tightly to the pill without the pill moving — no dead-zone, no box.
+    const cx = window.innerWidth / 2;
+    let maxExt = 0, maxBottom = 0;
+    for (const r of rects) {
+      maxExt = Math.max(maxExt, cx - r.left, r.right - cx);
+      maxBottom = Math.max(maxBottom, r.bottom);
+    }
+    if (maxExt <= 0 || maxBottom <= 0) return;
+    g.setNotchHitRegion({ x: 0, y: 0, w: Math.ceil(maxExt * 2), h: Math.ceil(maxBottom) }).catch(() => {});
+  });
+}
+try {
+  const ro = new ResizeObserver(reportHitRegion);
+  ro.observe(notch);
+  const dockEl = $('sideMascotDock');
+  if (dockEl) {
+    ro.observe(dockEl);
+    new MutationObserver(reportHitRegion).observe(dockEl, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+  }
+  window.addEventListener('resize', reportHitRegion);
+  notch.addEventListener('transitionend', reportHitRegion);
+} catch { /* observers unavailable */ }
+requestAnimationFrame(reportHitRegion);
 window.addEventListener('blur', () => {
   if (!quickLocked) return;
   setTimeout(() => {
@@ -897,8 +945,8 @@ $('voiceStatus')?.addEventListener('click', () => { if ($('voiceStatus')?.classL
 g.onState(applyState); g.getState().then(applyState).catch(() => {});
 if (g.onBodyState) g.onBodyState(applyBody);
 if (g.getBodyState) g.getBodyState().then(applyBody).catch(() => {});
-g.onAgentsChanged((list) => { agents = list || []; renderAgents(); updateLabel(); });
-const loadJobs = () => g.listJobs?.().then((list) => { jobs = list || []; renderAgents(); updateLabel(); }).catch(() => {});
+g.onAgentsChanged((list) => { agents = list || []; renderAgents(); updateLabel(); if (pet) pet.setBusy(petBusy()); });
+const loadJobs = () => g.listJobs?.().then((list) => { jobs = list || []; renderAgents(); updateLabel(); if (pet) pet.setBusy(petBusy()); }).catch(() => {});
 let jobTimer = null;
 g.onJobUpdated?.(() => { clearTimeout(jobTimer); jobTimer = setTimeout(loadJobs, 150); });
 g.onJobApproval?.(() => { Earcons?.play('needsYou'); loadJobs(); });
@@ -911,10 +959,10 @@ g.onNotchDocked?.(({ docked }) => {
   wasDocked = Boolean(docked);
 });
 loadJobs();
-g.listAgents().then((list) => { agents = list || []; renderAgents(); updateLabel(); }).catch(() => renderAgents());
+g.listAgents().then((list) => { agents = list || []; renderAgents(); updateLabel(); if (pet) pet.setBusy(petBusy()); }).catch(() => renderAgents());
 g.onNotchGreet(({ text }) => { if (currentState !== 'idle') return; greetUntil = Date.now() + 5000; $('sub').textContent = text; bump(); setTimeout(updateLabel, 5100); });
 if (g.getAudioStatus) g.getAudioStatus().then(audioStatus).catch(() => {});
 if (g.onAudioStatus) g.onAudioStatus(audioStatus);
 Promise.all([g.listProviders().catch(() => []), g.getSettings()]).then(([p, s]) => { providers = p; settings = s; updateModel(); }).catch(() => {});
 g.onSettingsChanged((s) => { settings = s; updateModel(); });
-setMascot(M.forState('idle')); renderAgents(); updateLabel(); updateStatusCircle();
+setMascot(M.forState('idle')); renderAgents(); updateLabel(); updateStatusCircle(); ensurePet();

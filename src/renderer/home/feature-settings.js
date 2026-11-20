@@ -17,15 +17,16 @@
     try {
       const rawJobs = await g.listJobs(); list.replaceChildren();
       const jobs = rawJobs.filter((t) => (t.details?.phase || t.status) !== 'done');
+      const activeJobs = jobs.filter((t) => !['done', 'failed', 'stopped', 'interrupted', 'error'].includes(t.details?.phase || t.status));
       window.PipAssignUniqueColors?.(jobs);
       const openChat = (tid) => { H.selectThread(tid); document.getElementById('settingsBack')?.click(); };
       if (jobs.length) {
         const bar = el('div', 'tasks-bulk-bar');
-        const finished = jobs.filter((t) => ['done', 'failed', 'stopped'].includes(t.details?.phase || t.status));
+        const finished = jobs.filter((t) => ['done', 'failed', 'stopped', 'interrupted'].includes(t.details?.phase || t.status));
         if (finished.length && g.deleteJob) bar.append(button('Clear stopped', async () => { for (const t of finished) await g.deleteJob(t.id); await tasks(); }));
         if (bar.children.length) list.append(bar);
       }
-      if (window.PipBlobStage) list.append(window.PipBlobStage(jobs, { g, openThread: openChat, refresh: tasks }));
+      if (window.PipBlobStage && activeJobs.length) list.append(window.PipBlobStage(activeJobs, { g, openThread: openChat, refresh: tasks }));
       if (!jobs.length) list.append(el('p', 'cap-muted', 'Hand pip a task above — or just ask in chat and a colored mascot will pick it up automatically.'));
       jobs.forEach((task, index) => list.append(window.PipTaskCard(task, { g, openThread: openChat, refresh: tasks, announce: H.announce, index })));
     } catch (error) { empty(list, error.message); }

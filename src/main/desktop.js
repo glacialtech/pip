@@ -79,6 +79,35 @@ function ps(script, timeout = 15000) {
 
 // Canonical built-in Windows apps & Settings pages so "Settings" never matches "WSL Settings.lnk"
 // and "Notepad" launches notepad.exe deterministically.
+const SITE_SHORTCUTS = {
+  youtube: 'https://www.youtube.com',
+  google: 'https://www.google.com',
+  gmail: 'https://mail.google.com',
+  github: 'https://github.com',
+  reddit: 'https://www.reddit.com',
+  chatgpt: 'https://chatgpt.com',
+  claude: 'https://claude.ai',
+  twitch: 'https://www.twitch.tv',
+  netflix: 'https://www.netflix.com',
+  twitter: 'https://x.com',
+  x: 'https://x.com',
+  canva: 'https://www.canva.com',
+  wikipedia: 'https://www.wikipedia.org',
+  wiki: 'https://www.wikipedia.org',
+  amazon: 'https://www.amazon.com',
+  linkedin: 'https://www.linkedin.com',
+  instagram: 'https://www.instagram.com',
+  tiktok: 'https://www.tiktok.com',
+  bing: 'https://www.bing.com',
+  duckduckgo: 'https://duckduckgo.com',
+  'google maps': 'https://maps.google.com',
+  maps: 'https://maps.google.com',
+  'google drive': 'https://drive.google.com',
+  drive: 'https://drive.google.com',
+  'google docs': 'https://docs.google.com',
+  docs: 'https://docs.google.com',
+  outlook: 'https://outlook.live.com'
+};
 const CANONICAL_APPS = [
   [/^(?:windows\s+|system\s+|pc\s+)?settings(?:\s+app)?$/i, { target: 'ms-settings:', wait: 'Settings', label: 'Windows Settings' }],
   [/^(?:windows\s+)?(?:display|scale|scaling|screen\s+resolution)(?:\s+settings)?$/i, { target: 'ms-settings:display', wait: 'Settings', label: 'Display Settings' }],
@@ -88,9 +117,14 @@ const CANONICAL_APPS = [
   [/^windows\s+update(?:\s+settings)?$/i, { target: 'ms-settings:windowsupdate', wait: 'Settings', label: 'Windows Update' }],
   [/^(?:installed\s+apps|apps\s+settings|apps\s*&\s*features)$/i, { target: 'ms-settings:appsfeatures', wait: 'Settings', label: 'Installed Apps' }],
   [/^personalization(?:\s+settings)?$/i, { target: 'ms-settings:personalization', wait: 'Settings', label: 'Personalization' }],
+  [/^storage(?:\s+settings)?$/i, { target: 'ms-settings:storagesense', wait: 'Settings', label: 'Storage Settings' }],
+  [/^privacy(?:\s+settings)?$/i, { target: 'ms-settings:privacy', wait: 'Settings', label: 'Privacy Settings' }],
+  [/^night\s*light(?:\s+settings)?$/i, { target: 'ms-settings:nightlight', wait: 'Settings', label: 'Night Light Settings' }],
   [/^notepad(?:\.exe)?$/i, { target: 'notepad.exe', wait: 'Notepad', label: 'Notepad', freshExe: true }],
   [/^(?:calc|calculator)(?:\.exe)?$/i, { target: 'calc.exe', wait: 'Calculator', label: 'Calculator' }],
   [/^(?:paint|mspaint)(?:\.exe)?$/i, { target: 'mspaint.exe', wait: 'Paint', label: 'Paint' }],
+  [/^(?:snipping\s*tool|snip)(?:\.exe)?$/i, { target: 'snippingtool.exe', wait: 'Snipping Tool', label: 'Snipping Tool' }],
+  [/^(?:device\s*manager|devmgmt)(?:\.msc)?$/i, { target: 'devmgmt.msc', wait: 'Device Manager', label: 'Device Manager' }],
   [/^(?:task\s*manager|taskmgr)(?:\.exe)?$/i, { target: 'taskmgr.exe', wait: 'Task Manager', label: 'Task Manager' }],
   [/^control\s+panel$/i, { target: 'control.exe', wait: 'Control Panel', label: 'Control Panel' }],
   [/^(?:file\s+explorer|windows\s+explorer|explorer)(?:\.exe)?$/i, { target: 'explorer.exe', wait: 'Explorer', label: 'File Explorer', freshExe: true }],
@@ -101,19 +135,24 @@ const CANONICAL_APPS = [
 function resolveCanonicalApp(target) {
   const clean = String(target || '').trim().replace(/^["']|["']$/g, '');
   if (!clean) return null;
+  const site = SITE_SHORTCUTS[clean.toLowerCase()];
+  if (site) return { target: site, wait: '', label: clean, allowNoWindow: true };
   for (const [re, spec] of CANONICAL_APPS) if (re.test(clean)) return { ...spec };
   return null;
 }
 
-// Normalize descriptive UI target labels ("Search box" -> ["Search box", "Search"]).
+// Normalize descriptive UI target labels ("click the Search box" -> ["click the Search box", "Search box", "Search"]).
 function candidateQueries(query) {
   const raw = String(query || '').trim().replace(/^["']|["']$/g, '');
   if (!raw) return [];
   const out = [raw];
-  const stripped = raw.replace(/\s+\b(?:text\s*box|input\s*box|search\s*box|box|bar|button|field|input|icon|menu|tab|link|control|dropdown|area|section|widget)\b$/i, (m) => /search\s*box/i.test(m) ? ' Search' : '').trim();
-  const compact = stripped.replace(/\bsearch\s+search\b/i, 'Search').trim();
-  if (compact && !out.some((x) => x.toLowerCase() === compact.toLowerCase())) out.push(compact);
-  if (/^search\s+/i.test(raw) && !out.some((x) => x.toLowerCase() === 'search')) out.push('Search');
+  const push = (s) => { const t = String(s || '').trim(); if (t && !out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t); };
+  const noLead = raw.replace(/^(?:(?:click|press|tap|select|open)\s+)?(?:the|a|an)\s+|^(?:click|press|tap|select|open)\s+/i, '').trim();
+  push(noLead);
+  const stripTail = (s) => s.replace(/\s+\b(?:text\s*box|input\s*box|search\s*box|box|bar|button|field|input|icon|menu|tab|link|control|dropdown|area|section|widget)\b$/i, (m) => /search\s*box/i.test(m) ? ' Search' : '').replace(/\bsearch\s+search\b/i, 'Search').trim();
+  push(stripTail(raw));
+  push(stripTail(noLead));
+  if (/^search\s+/i.test(raw) || /^search\s+/i.test(noLead)) push('Search');
   return out;
 }
 
@@ -178,7 +217,7 @@ function openViaPowerShell(target) {
       ? `Start-Process "${canon.target}"`
       : `Start-Process "${canon.target}"`;
     return ps(`${WAIT_FRONT}
-${launchCmd}; WaitFront "launched ${q(canon.label)}" '${q(canon.wait)}'`, 22000);
+${launchCmd}; WaitFront "launched ${q(canon.label)}" '${q(canon.wait)}' ${canon.allowNoWindow ? '$true' : '$false'}`, 22000);
   }
   if (isUrl(t) || isPath(t)) {
     const p = t.replace(/^~(?=[\\/])/, '$env:USERPROFILE');
@@ -332,7 +371,15 @@ foreach($e in $all){ if($i -ge 80){break}; $c=$e.Current; if($c.IsOffscreen){con
 "Window: $($w.Current.Name) - $($lines.Count) elements" ; $lines`, 15000);
 }
 
-function uiClick(name, { type = '', text = null } = {}) {
+async function uiClick(name, { type = '', text = null } = {}) {
+  const out = await uiClickOnly(name, { type, text });
+  if (String(out).startsWith('error') && (text === null || text === undefined) && String(name || '').trim()) {
+    const fb = await clickTextOnly(name, { nth: 1, button: 'left', double: false });
+    if (!String(fb).startsWith('error')) return `${fb} (fallback via OCR)`;
+  }
+  return out;
+}
+function uiClickOnly(name, { type = '', text = null } = {}) {
   const nativeBridge = require('./native-bridge');
   if (nativeBridge.isAvailable()) {
     const payload = { name, type };
@@ -403,6 +450,19 @@ foreach($l in $lines){ if($f -and $l.Text -notlike "*$f*"){continue}; $c=Box $l.
 }
 
 async function clickText(text, opts = {}) {
+  const first = await clickTextOnly(text, opts);
+  const tail = String(text || '').split(/[\\/]/).filter(Boolean).pop();
+  if (first.startsWith('error') && tail && tail !== String(text).trim()) {
+    const retry = await clickTextOnly(tail, opts);
+    if (!retry.startsWith('error')) return retry + ` (matched the last part "${tail}" of the path)`;
+  }
+  if (first.startsWith('error') && (!opts.nth || opts.nth === 1) && (!opts.button || opts.button === 'left') && !opts.double && String(text || '').trim()) {
+    const fb = await uiClickOnly(text, {});
+    if (!String(fb).startsWith('error')) return `${fb} (fallback via UIA)`;
+  }
+  return first;
+}
+async function clickTextOnly(text, opts = {}) {
   const first = await clickTextOnce(text, opts);
   const tail = String(text || '').split(/[\\/]/).filter(Boolean).pop();
   if (!first.startsWith('error') || !tail || tail === String(text).trim()) return first;

@@ -1,0 +1,763 @@
+//! LLM + STT/TTS clients — port of src/main/llm.js to reqwest.
+//! streamChat (OpenAI-compatible + Anthropic SSE), a demo fallback when unconfigured,
+//! provider fallback, transcription and neural TTS.
+
+use crate::providers::{by_id, clear_provider_error, mark_provider_error, needs_key, normalize_model_id, record_provider_usage};
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+fn join_url(base: &str, path: &str) -> String {
+    if base.is_empty() {
+        return String::new();
+    }
+    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+}
+
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("text"))
+            .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
+            .collect::<Vec<_>>()
+            .join(" "),
+        other => other.as_str().unwrap_or("").to_string(),
+    }
+}
+
+/// Stream a chat turn. Calls `on_delta` with each text chunk; returns the full text.
+pub async fn stream_chat(
+    cfg: &Value,
+    messages: &[Value],
+    model: Option<&str>,
+    provider_override: Option<&str>,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<String, String> {
+    let api = cfg.get("api").cloned().unwrap_or(json!({}));
+    let provider = match provider_override {
+        Some(p) if by_id(p).is_some() => p.to_string(),
+        _ => {
+            let pr = api.get("provider").and_then(|v| v.as_str()).unwrap_or("local");
+            if pr != "dynamic" { pr.to_string() } else { "local".to_string() }
+        }
+    };
+    let slot = api.get(&provider).cloned().unwrap_or(json!({}));
+    let base_url = slot.get("baseUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| by_id(&provider).map(|p| p.base_url.to_string()).unwrap_or_default());
+    let api_key = slot.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let raw_model = model.map(|s| s.to_string())
+        .or_else(|| slot.get("model").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .or_else(|| by_id(&provider).map(|p| p.model.to_string()))
+        .unwrap_or_default();
+    let use_model = normalize_model_id(&provider, &raw_model);
+
+    if base_url.is_empty() || (needs_key(&provider) && api_key.is_empty()) {
+        return mock_stream(messages, cancel, on_delta).await;
+    }
+    if by_id(&provider).map(|p| p.kind) == Some("anthropic") {
+        return stream_anthropic(&slot, &base_url, &api_key, messages, &use_model, cancel, on_delta).await;
+    }
+    stream_openai(&slot, &provider, &base_url, &api_key, messages, &use_model, cancel, on_delta).await
+}
+
+async fn stream_openai(
+    slot: &Value,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    messages: &[Value],
+    model: &str,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<String, String> {
+    let chat_path = slot.get("chatPath").and_then(|v| v.as_str()).unwrap_or("/chat/completions");
+    let endpoint = join_url(base_url, chat_path);
+    let use_model = if model.is_empty() { "gpt-4o-mini" } else { model };
+    let client = reqwest::Client::new();
+    let body = json!({ "model": use_model, "stream": true, "messages": messages });
+
+    let mut req = client.post(&endpoint).json(&body);
+    if !api_key.is_empty() {
+        req = req.bearer_auth(api_key);
+    }
+    let res = match req.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            if provider == "local" {
+                return Err("Can't reach your local model. Is Ollama running? Install it from ollama.com, then run: ollama pull llama3.2".into());
+            }
+            mark_provider_error(provider, &err.to_string());
+            return Err(err.to_string());
+        }
+    };
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let detail: String = res.text().await.unwrap_or_default().chars().take(300).collect();
+        if provider == "local" && status == 404 {
+            return Err(format!("Ollama is up but the model \"{}\" isn't pulled. Run: ollama pull {}", use_model, use_model));
+        }
+        let name = by_id(provider).map(|p| p.name).unwrap_or(provider);
+        let credit_re = regex::Regex::new(r"(?i)quota|credit|billing|balance|suspended|insufficient").unwrap();
+        let err = if (status == 429 || status == 402 || status == 403) && credit_re.is_match(&detail) {
+            format!("Your {} account is out of credits. Add credits with the provider, or pick another model in Settings → Model.", name)
+        } else if status == 401 {
+            format!("{} rejected your API key. Paste it again in Settings → Model.", name)
+        } else {
+            format!("Your model API returned {}. {}", status, detail)
+        };
+        mark_provider_error(provider, &err);
+        return Err(err);
+    }
+    clear_provider_error(provider);
+    let full = read_sse(res, cancel, on_delta, |j| {
+        j.pointer("/choices/0/delta/content").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    })
+    .await?;
+    record_provider_usage(provider, use_model, estimate_chars(messages), full.len(), true);
+    Ok(full)
+}
+
+fn to_anthropic_content(content: &Value) -> Value {
+    match content {
+        Value::String(_) => content.clone(),
+        Value::Array(parts) => Value::Array(
+            parts
+                .iter()
+                .map(|part| match part.get("type").and_then(|v| v.as_str()) {
+                    Some("text") => json!({ "type": "text", "text": part.get("text").and_then(|v| v.as_str()).unwrap_or("") }),
+                    Some("image_url") => {
+                        let url = part.pointer("/image_url/url").and_then(|v| v.as_str()).unwrap_or("");
+                        if let Some(caps) = regex::Regex::new(r"(?s)^data:(.+?);base64,(.*)$").unwrap().captures(url) {
+                            json!({ "type": "image", "source": { "type": "base64", "media_type": caps[1].to_string(), "data": caps[2].to_string() } })
+                        } else {
+                            json!({ "type": "text", "text": "[image]" })
+                        }
+                    }
+                    _ => json!({ "type": "text", "text": "" }),
+                })
+                .collect(),
+        ),
+        other => json!(other.as_str().unwrap_or("")),
+    }
+}
+
+async fn stream_anthropic(
+    slot: &Value,
+    base_url: &str,
+    api_key: &str,
+    messages: &[Value],
+    model: &str,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<String, String> {
+    let system = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("system"))
+        .filter_map(|m| m.get("content").and_then(|v| v.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let convo: Vec<Value> = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(|v| v.as_str()) != Some("system"))
+        .map(|m| json!({ "role": m.get("role").and_then(|v| v.as_str()).unwrap_or("user"), "content": to_anthropic_content(m.get("content").unwrap_or(&Value::Null)) }))
+        .collect();
+    let use_model = if model.is_empty() { "claude-sonnet-5-5" } else { model };
+    let max_tokens = slot.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(1024);
+    let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
+    let mut body = json!({ "model": use_model, "max_tokens": max_tokens, "stream": true, "messages": convo });
+    if !system.is_empty() {
+        body["system"] = json!(system);
+    }
+    let base = if base_url.is_empty() { "https://api.anthropic.com" } else { base_url };
+    let client = reqwest::Client::new();
+    let res = client
+        .post(join_url(base, "/v1/messages"))
+        .header("x-api-key", api_key)
+        .header("anthropic-version", version)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
+            mark_provider_error("anthropic", &e.to_string());
+            e.to_string()
+        })?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let detail: String = res.text().await.unwrap_or_default().chars().take(300).collect();
+        let credit_re = regex::Regex::new(r"(?i)credit balance|billing|quota|insufficient|suspended").unwrap();
+        let err = if credit_re.is_match(&detail) {
+            "Your Claude account is out of credits. Add credits at console.anthropic.com, or pick another model in Settings → Model.".to_string()
+        } else if status == 401 {
+            "Claude rejected your API key. Paste it again in Settings → Model.".to_string()
+        } else {
+            format!("Claude API returned {}. {}", status, detail)
+        };
+        mark_provider_error("anthropic", &err);
+        return Err(err);
+    }
+    clear_provider_error("anthropic");
+    let full = read_sse(res, cancel, on_delta, |j| {
+        if j.get("type").and_then(|v| v.as_str()) == Some("content_block_delta")
+            && j.pointer("/delta/type").and_then(|v| v.as_str()) == Some("text_delta")
+        {
+            j.pointer("/delta/text").and_then(|v| v.as_str()).unwrap_or("").to_string()
+        } else {
+            String::new()
+        }
+    })
+    .await?;
+    record_provider_usage("anthropic", use_model, estimate_chars(messages), full.len(), true);
+    Ok(full)
+}
+
+/// Shared SSE reader. `pick` extracts the text chunk from one JSON data frame.
+async fn read_sse<F>(
+    res: reqwest::Response,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+    pick: F,
+) -> Result<String, String>
+where
+    F: Fn(&Value) -> String,
+{
+    let mut stream = res.bytes_stream();
+    let mut buffer = String::new();
+    let mut full = String::new();
+    while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        let mut parts: Vec<&str> = buffer.split('\n').collect();
+        let tail = parts.pop().unwrap_or("").to_string();
+        for line in parts {
+            let t = line.trim();
+            if !t.starts_with("data:") {
+                continue;
+            }
+            let payload = t[5..].trim();
+            if payload == "[DONE]" {
+                return Ok(full);
+            }
+            if let Ok(j) = serde_json::from_str::<Value>(payload) {
+                let piece = pick(&j);
+                if !piece.is_empty() {
+                    full.push_str(&piece);
+                    on_delta(&piece);
+                }
+            }
+        }
+        buffer = tail;
+    }
+    Ok(full)
+}
+
+async fn mock_stream(messages: &[Value], cancel: &AtomicBool, on_delta: &mut (dyn FnMut(&str) + Send)) -> Result<String, String> {
+    let last_user = messages.iter().rev().find(|m| m.get("role").and_then(|v| v.as_str()) == Some("user"));
+    let q = last_user.and_then(|m| m.get("content")).map(text_of).unwrap_or_default();
+    let q = q.trim();
+    let reply = format!(
+        "Hey. I'm running in demo mode right now, so this reply is canned. Open Settings → Model and add a key for your provider (or pick Ollama) and I'll actually think. {}",
+        if q.is_empty() { "Try saying or typing something.".to_string() } else { format!("You said: \"{}\".", &q.chars().take(160).collect::<String>()) }
+    );
+    let mut full = String::new();
+    for word in reply.split(' ') {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let chunk = if full.is_empty() { word.to_string() } else { format!(" {}", word) };
+        full.push_str(&chunk);
+        on_delta(&chunk);
+        tokio::time::sleep(Duration::from_millis(26)).await;
+    }
+    Ok(full)
+}
+
+fn estimate_chars(messages: &[Value]) -> usize {
+    messages.iter().map(|m| m.get("content").map(|c| text_of(c).len()).unwrap_or(0)).sum()
+}
+
+/// Message that warrants trying a fallback provider (ported from FALLBACK_WORTHY).
+pub fn fallback_worthy(msg: &str) -> bool {
+    regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|returned (5\d\d|429|401|402|403|404)|fetch failed|ECONN|timed out")
+        .unwrap()
+        .is_match(msg)
+}
+
+// ---------------------------------------------------------------------------
+// Native Tool Calling (OpenAI tool_calls & Anthropic tool_use SSE)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolTurn {
+    pub text: String,
+    pub calls: Vec<ToolCall>,
+}
+
+pub fn assistant_tool_message(text: &str, calls: &[ToolCall]) -> Value {
+    let tcs: Vec<Value> = calls
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "type": "function",
+                "function": {
+                    "name": c.name,
+                    "arguments": c.args.to_string()
+                }
+            })
+        })
+        .collect();
+    json!({
+        "role": "assistant",
+        "content": text,
+        "tool_calls": tcs
+    })
+}
+
+pub fn tool_result_message(call_id: &str, content: &str) -> Value {
+    let clipped: String = content.chars().take(16000).collect();
+    json!({
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": clipped
+    })
+}
+
+fn parse_tool_args(raw: &str) -> Value {
+    if raw.trim().is_empty() {
+        return json!({});
+    }
+    serde_json::from_str::<Value>(raw)
+        .unwrap_or_else(|_| json!({ "_raw": raw.chars().take(2000).collect::<String>() }))
+}
+
+fn is_tool_unsupported_status(status: u16, detail: &str) -> bool {
+    if status < 400 || status >= 500 {
+        return false;
+    }
+    let re_tool = regex::Regex::new(r"(?i)tool|function").unwrap();
+    let re_unsup = regex::Regex::new(r"(?i)support|not allowed|unknown|invalid|does not exist").unwrap();
+    re_tool.is_match(detail) && re_unsup.is_match(detail)
+}
+
+async fn read_sse_events<F>(res: reqwest::Response, cancel: &AtomicBool, mut on_json: F) -> Result<(), String>
+where
+    F: FnMut(&Value),
+{
+    let mut stream = res.bytes_stream();
+    let mut buffer = String::new();
+    while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        let mut parts: Vec<&str> = buffer.split('\n').collect();
+        let tail = parts.pop().unwrap_or("").to_string();
+        for line in parts {
+            let t = line.trim();
+            if !t.starts_with("data:") {
+                continue;
+            }
+            let payload = t[5..].trim();
+            if payload == "[DONE]" {
+                return Ok(());
+            }
+            if let Ok(j) = serde_json::from_str::<Value>(payload) {
+                on_json(&j);
+            }
+        }
+        buffer = tail;
+    }
+    Ok(())
+}
+
+fn to_claude_messages(messages: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let push_blocks = |out: &mut Vec<Value>, role: &str, mut blocks: Vec<Value>| {
+        if blocks.is_empty() {
+            return;
+        }
+        if let Some(last) = out.last_mut() {
+            if last.get("role").and_then(|v| v.as_str()) == Some(role) {
+                if let Some(arr) = last.get_mut("content").and_then(|v| v.as_array_mut()) {
+                    arr.append(&mut blocks);
+                    return;
+                }
+            }
+        }
+        out.push(json!({ "role": role, "content": blocks }));
+    };
+
+    let content_to_blocks = |val: &Value| -> Vec<Value> {
+        match to_anthropic_content(val) {
+            Value::String(s) => {
+                if s.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![json!({ "type": "text", "text": s })]
+                }
+            }
+            Value::Array(arr) => arr,
+            _ => Vec::new(),
+        }
+    };
+
+    for m in messages {
+        let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if role == "system" {
+            continue;
+        }
+        if role == "tool" {
+            let tid = m.get("tool_call_id").and_then(|v| v.as_str()).unwrap_or("");
+            let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            push_blocks(
+                &mut out,
+                "user",
+                vec![json!({ "type": "tool_result", "tool_use_id": tid, "content": content })],
+            );
+            continue;
+        }
+        if role == "assistant" {
+            if let Some(tcs) = m.get("tool_calls").and_then(|v| v.as_array()) {
+                if !tcs.is_empty() {
+                    let mut blks = content_to_blocks(m.get("content").unwrap_or(&Value::Null));
+                    for tc in tcs {
+                        let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("");
+                        let raw_args = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("{}");
+                        blks.push(json!({
+                            "type": "tool_use",
+                            "id": id,
+                            "name": name,
+                            "input": parse_tool_args(raw_args)
+                        }));
+                    }
+                    push_blocks(&mut out, "assistant", blks);
+                    continue;
+                }
+            }
+        }
+        let target_role = if role == "assistant" { "assistant" } else { "user" };
+        let blks = content_to_blocks(m.get("content").unwrap_or(&Value::Null));
+        push_blocks(&mut out, target_role, blks);
+    }
+    out
+}
+
+pub async fn stream_chat_tools(
+    cfg: &Value,
+    messages: &[Value],
+    model: Option<&str>,
+    provider_override: Option<&str>,
+    is_agent: bool,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+) -> Result<ToolTurn, String> {
+    let api = cfg.get("api").cloned().unwrap_or(json!({}));
+    let provider = match provider_override {
+        Some(p) if by_id(p).is_some() => p.to_string(),
+        _ => {
+            let pr = api.get("provider").and_then(|v| v.as_str()).unwrap_or("local");
+            if pr != "dynamic" { pr.to_string() } else { "local".to_string() }
+        }
+    };
+    let slot = api.get(&provider).cloned().unwrap_or(json!({}));
+    let base_url = slot
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| by_id(&provider).map(|p| p.base_url.to_string()).unwrap_or_default());
+    let api_key = slot.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if base_url.is_empty() || (needs_key(&provider) && api_key.is_empty()) {
+        return Err("NO_TOOLS: No model is configured for tools".into());
+    }
+    let raw_model = model
+        .map(|s| s.to_string())
+        .or_else(|| slot.get("model").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .or_else(|| by_id(&provider).map(|p| p.model.to_string()))
+        .unwrap_or_default();
+    let use_model = normalize_model_id(&provider, &raw_model);
+
+    if by_id(&provider).map(|p| p.kind) == Some("anthropic") {
+        let system = messages
+            .iter()
+            .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("system"))
+            .filter_map(|m| m.get("content").and_then(|v| v.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let tools = crate::tools::anthropic_tools(is_agent);
+        let max_tokens = slot.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(1024).max(2048);
+        let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
+        let mut body = json!({
+            "model": if use_model.is_empty() { "claude-sonnet-5-5" } else { &use_model },
+            "max_tokens": max_tokens,
+            "stream": true,
+            "tools": tools,
+            "messages": to_claude_messages(messages)
+        });
+        if !system.is_empty() {
+            body["system"] = json!(system);
+        }
+        let client = reqwest::Client::new();
+        let res = client
+            .post(join_url(&base_url, "/v1/messages"))
+            .header("x-api-key", &api_key)
+            .header("anthropic-version", version)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                mark_provider_error(&provider, &e.to_string());
+                e.to_string()
+            })?;
+        if !res.status().is_success() {
+            let status = res.status().as_u16();
+            let detail: String = res.text().await.unwrap_or_default().chars().take(400).collect();
+            if is_tool_unsupported_status(status, &detail) {
+                return Err(format!("NO_TOOLS: {} {} doesn't support tools", provider, use_model));
+            }
+            let err = format!("Claude API returned {}. {}", status, detail);
+            mark_provider_error(&provider, &err);
+            return Err(err);
+        }
+        clear_provider_error(&provider);
+        let mut text = String::new();
+        let mut blocks: std::collections::BTreeMap<i64, (String, String, String)> =
+            std::collections::BTreeMap::new();
+        read_sse_events(res, cancel, |ev| {
+            let et = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if et == "content_block_start"
+                && ev.pointer("/content_block/type").and_then(|v| v.as_str()) == Some("tool_use")
+            {
+                let idx = ev.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
+                let id = ev
+                    .pointer("/content_block/id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let name = ev
+                    .pointer("/content_block/name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                blocks.insert(idx, (id, name, String::new()));
+            } else if et == "content_block_delta" {
+                let dt = ev.pointer("/delta/type").and_then(|v| v.as_str()).unwrap_or("");
+                if dt == "text_delta" {
+                    if let Some(d) = ev.pointer("/delta/text").and_then(|v| v.as_str()) {
+                        text.push_str(d);
+                        on_delta(d);
+                    }
+                } else if dt == "input_json_delta" {
+                    let idx = ev.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if let Some(part) = ev.pointer("/delta/partial_json").and_then(|v| v.as_str()) {
+                        if let Some(slot) = blocks.get_mut(&idx) {
+                            slot.2.push_str(part);
+                        }
+                    }
+                }
+            }
+        })
+        .await?;
+        let calls: Vec<ToolCall> = blocks
+            .into_values()
+            .filter(|(_, name, _)| !name.is_empty())
+            .map(|(id, name, raw)| ToolCall {
+                id,
+                name,
+                args: parse_tool_args(&raw),
+            })
+            .collect();
+        record_provider_usage(&provider, &use_model, estimate_chars(messages), text.len(), true);
+        return Ok(ToolTurn { text, calls });
+    }
+
+    // OpenAI-compatible SSE tool calling
+    let chat_path = slot
+        .get("chatPath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("/chat/completions");
+    let endpoint = join_url(&base_url, chat_path);
+    let model_name = if use_model.is_empty() { "gpt-4o-mini" } else { &use_model };
+    let tools = crate::tools::openai_tools(is_agent);
+    let mut body = json!({
+        "model": model_name,
+        "stream": true,
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": "auto"
+    });
+    if provider == "openai" {
+        body["parallel_tool_calls"] = json!(true);
+    }
+
+    let client = reqwest::Client::new();
+    let mut req = client.post(&endpoint).json(&body);
+    if !api_key.is_empty() {
+        req = req.bearer_auth(&api_key);
+    }
+    let res = req.send().await.map_err(|e| {
+        mark_provider_error(&provider, &e.to_string());
+        if provider == "local" {
+            "Can't reach your local model. Is Ollama running?".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let detail: String = res.text().await.unwrap_or_default().chars().take(400).collect();
+        if is_tool_unsupported_status(status, &detail) {
+            return Err(format!("NO_TOOLS: {} {} doesn't support tools", provider, model_name));
+        }
+        let name = by_id(&provider).map(|p| p.name).unwrap_or(&provider);
+        let credit_re = regex::Regex::new(r"(?i)quota|credit|billing|balance|suspended|insufficient").unwrap();
+        let err = if (status == 429 || status == 402 || status == 403) && credit_re.is_match(&detail) {
+            format!("Your {} account is out of credits. Add credits with the provider, or pick another model in Settings → Model.", name)
+        } else if status == 401 {
+            format!("{} rejected your API key. Paste it again in Settings → Model.", name)
+        } else {
+            format!("Your model API returned {}. {}", status, detail)
+        };
+        mark_provider_error(&provider, &err);
+        return Err(err);
+    }
+    clear_provider_error(&provider);
+
+    let mut text = String::new();
+    let mut acc: std::collections::BTreeMap<i64, (String, String, String)> =
+        std::collections::BTreeMap::new();
+    read_sse_events(res, cancel, |j| {
+        if let Some(d) = j.pointer("/choices/0/delta/content").and_then(|v| v.as_str()) {
+            if !d.is_empty() {
+                text.push_str(d);
+                on_delta(d);
+            }
+        }
+        if let Some(tcs) = j.pointer("/choices/0/delta/tool_calls").and_then(|v| v.as_array()) {
+            for tc in tcs {
+                let idx = tc.get("index").and_then(|v| v.as_i64()).unwrap_or(acc.len() as i64);
+                let slot = acc
+                    .entry(idx)
+                    .or_insert_with(|| (String::new(), String::new(), String::new()));
+                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                    slot.0 = id.to_string();
+                }
+                if let Some(name) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
+                    slot.1.push_str(name);
+                }
+                if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                    slot.2.push_str(args);
+                }
+            }
+        }
+    })
+    .await?;
+
+    let now_ts = crate::db::now();
+    let calls: Vec<ToolCall> = acc
+        .into_iter()
+        .filter(|(_, (_, name, _))| !name.is_empty())
+        .map(|(idx, (id, name, raw))| ToolCall {
+            id: if id.is_empty() {
+                format!("call_{}_{}", now_ts, idx)
+            } else {
+                id
+            },
+            name,
+            args: parse_tool_args(&raw),
+        })
+        .collect();
+    record_provider_usage(&provider, model_name, estimate_chars(messages), text.len(), true);
+    Ok(ToolTurn { text, calls })
+}
+
+// --- STT / TTS (api mode) ---------------------------------------------------
+
+pub async fn transcribe(cfg: &Value, audio: &[u8], mime: &str, prompt: &str) -> Result<String, String> {
+    let stt = cfg.get("stt").cloned().unwrap_or(json!({}));
+    if stt.get("mode").and_then(|v| v.as_str()) != Some("api") {
+        return Err("STT \"api\" mode is not configured.".into());
+    }
+    let base = stt.get("baseUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("http://127.0.0.1:8123");
+    let path = stt.get("transcribePath").and_then(|v| v.as_str()).unwrap_or("/v1/audio/transcriptions");
+    if audio.len() < 100 {
+        return Err("No microphone audio was recorded. Hold the microphone button while speaking, then stop.".into());
+    }
+    let ext = if mime.contains("wav") { "wav" } else { "webm" };
+    let part = reqwest::multipart::Part::bytes(audio.to_vec())
+        .file_name(format!("audio.{}", ext))
+        .mime_str(if mime.is_empty() { "audio/webm" } else { mime })
+        .map_err(|e| e.to_string())?;
+    let mut form = reqwest::multipart::Form::new()
+        .part("file", part)
+        .text("model", stt.get("model").and_then(|v| v.as_str()).unwrap_or("whisper-1").to_string());
+    if let Some(lang) = stt.get("language").and_then(|v| v.as_str()) {
+        form = form.text("language", lang.chars().take(5).collect::<String>());
+    }
+    if !prompt.is_empty() {
+        form = form.text("prompt", prompt.chars().take(800).collect::<String>());
+    }
+    let client = reqwest::Client::new();
+    let mut req = client.post(join_url(base, path)).multipart(form).timeout(Duration::from_secs(120));
+    if let Some(key) = stt.get("apiKey").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let res = req.send().await.map_err(|_| "Cannot reach the transcriber. Check the voice status and STT URL in Settings.".to_string())?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        return Err(format!("Transcription failed ({}).", status));
+    }
+    let json: Value = res.json().await.unwrap_or(json!({}));
+    Ok(json.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string())
+}
+
+/// Returns (audio bytes, mime). Caller base64-encodes for the renderer.
+pub async fn speak(cfg: &Value, text: &str) -> Result<(Vec<u8>, String), String> {
+    let tts = cfg.get("tts").cloned().unwrap_or(json!({}));
+    if tts.get("mode").and_then(|v| v.as_str()) != Some("api") {
+        return Err("TTS \"api\" mode is not configured.".into());
+    }
+    let base = tts.get("baseUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("http://127.0.0.1:8124");
+    let path = tts.get("speechPath").and_then(|v| v.as_str()).unwrap_or("/v1/audio/speech");
+    let rate = cfg.pointer("/voice/rate").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.5, 2.0);
+    let body = json!({
+        "model": tts.get("model").and_then(|v| v.as_str()).unwrap_or("tts-1"),
+        "input": text.chars().take(4000).collect::<String>(),
+        "voice": tts.get("voice").and_then(|v| v.as_str()).unwrap_or("af_heart"),
+        "response_format": "wav",
+        "speed": rate,
+    });
+    let client = reqwest::Client::new();
+    let mut req = client.post(join_url(base, path)).json(&body).timeout(Duration::from_secs(120));
+    if let Some(key) = tts.get("apiKey").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let res = req.send().await.map_err(|_| "Cannot reach the natural voice. Check the voice status and TTS URL in Settings.".to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("TTS endpoint returned {}.", res.status().as_u16()));
+    }
+    let ct = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
+    let bytes = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+    if bytes.is_empty() {
+        return Err("The voice service returned no audio.".into());
+    }
+    let mime = if ct.starts_with("audio/") { ct } else { "audio/wav".to_string() };
+    Ok((bytes, mime))
+}

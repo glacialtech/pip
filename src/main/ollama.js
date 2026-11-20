@@ -1,5 +1,44 @@
 'use strict';
 const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function isOllamaBinaryInstalled() {
+  try {
+    if (process.platform === 'win32') {
+      const candidates = [
+        process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'ollama.exe'),
+        process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Ollama', 'ollama.exe')
+      ].filter(Boolean);
+      for (const c of candidates) {
+        if (fs.existsSync(c)) return true;
+      }
+      const pathEntries = String(process.env.PATH || '').split(';').filter(Boolean);
+      for (const dir of pathEntries) {
+        if (fs.existsSync(path.join(dir, 'ollama.exe')) || fs.existsSync(path.join(dir, 'ollama.cmd'))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const unixCandidates = ['/usr/local/bin/ollama', '/usr/bin/ollama', '/opt/homebrew/bin/ollama'];
+    for (const c of unixCandidates) {
+      if (fs.existsSync(c)) return true;
+    }
+    const pathEntries = String(process.env.PATH || '').split(':').filter(Boolean);
+    for (const dir of pathEntries) {
+      if (fs.existsSync(path.join(dir, 'ollama'))) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isOllamaAvailable(cfg) {
+  if (cfg && cfg.ollamaIncluded === false) return false;
+  return isOllamaBinaryInstalled();
+}
 
 function createOllamaManager(getCfg) {
   let startedOllama = null;
@@ -12,7 +51,7 @@ function createOllamaManager(getCfg) {
 
   async function ensureOllama() {
     const cfg = getCfg();
-    if (!cfg?.manageOllama || cfg.api?.provider !== 'local') return;
+    if (!isOllamaAvailable(cfg) || !cfg?.manageOllama || cfg.api?.provider !== 'local') return;
     const base = ollamaBase();
     try { const r = await fetch(base + '/api/tags', { signal: AbortSignal.timeout(1500) }); if (r.ok) return; } catch {}
     try {
@@ -21,14 +60,21 @@ function createOllamaManager(getCfg) {
       else opts.detached = true;
       startedOllama = spawn('ollama', ['serve'], opts);
       startedOllama.unref();
-      console.log('[pip] started Ollama (it stops when Pip quits)');
+      console.log('[pip] started Ollama (it stops when pip quits)');
     } catch (err) { console.error('[pip] could not start Ollama (is it installed / on PATH?):', err.message); }
   }
 
   async function ensureOllamaReady() {
+    const cfg = getCfg();
+    if (!isOllamaAvailable(cfg)) {
+      throw new Error('Ollama is not installed. Re-run the pip bootstrapper and choose "pip + Ollama included" to use local models.');
+    }
     const base = ollamaBase();
     const up = async () => { try { return (await fetch(base + '/api/tags', { signal: AbortSignal.timeout(1200) })).ok; } catch { return false; } };
     if (await up()) return;
+    if (!cfg?.manageOllama) {
+      throw new Error('Ollama is not running. Start Ollama manually or enable "Run Ollama only while pip is open" in Settings.');
+    }
     if (!startedOllama) {
       try {
         const opts = { stdio: 'ignore', windowsHide: true };
@@ -71,15 +117,16 @@ function createOllamaManager(getCfg) {
   }
 
   function syncOllama() {
-    const provider = getCfg()?.api?.provider || 'local';
-    if (provider === lastProvider) return;
+    const cfg = getCfg();
+    const provider = cfg?.api?.provider || 'local';
+    if (provider === lastProvider && cfg?.manageOllama && isOllamaAvailable(cfg)) return;
     const wasLocal = lastProvider === 'local';
     lastProvider = provider;
-    if (provider === 'local') ensureOllama();
-    else if (wasLocal) unloadLocalModels().catch(() => {}).finally(stopStartedOllama);
+    if (provider === 'local' && cfg?.manageOllama && isOllamaAvailable(cfg)) ensureOllama();
+    else if (wasLocal || !cfg?.manageOllama || !isOllamaAvailable(cfg)) unloadLocalModels().catch(() => {}).finally(stopStartedOllama);
   }
 
   return { ensureOllama, ensureOllamaReady, unloadLocalModels, stopStartedOllama, syncOllama };
 }
 
-module.exports = { createOllamaManager };
+module.exports = { createOllamaManager, isOllamaBinaryInstalled, isOllamaAvailable };

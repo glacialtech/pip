@@ -279,7 +279,6 @@ svg { flex: 0 0 auto; }
   transition: opacity .45s;
   z-index: 4;
 }
-.roam-mascot.busy { opacity: 0; }
 .pet-food { position: absolute; z-index: 3; pointer-events: none; transition: opacity .28s, transform .28s; }
 .pet-food.eaten { opacity: 0; transform: scale(.4) translateY(4px); }
 .pet-canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
@@ -599,7 +598,7 @@ button:focus-visible { outline: 2px solid var(--st); outline-offset: 2px; }
 .side-mascot-dock {
   position: absolute;
   top: 2px;
-  left: calc(50% + 123px);
+  left: calc(50% + 69px);
   width: 36px;
   z-index: 20;
   display: flex;
@@ -612,7 +611,10 @@ button:focus-visible { outline: 2px solid var(--st); outline-offset: 2px; }
   display: none !important;
 }
 .notch.expanded ~ .side-mascot-dock {
-  left: calc(50% + 335px);
+  left: calc(50% + 250px);
+}
+.notch.expanded.quick-active ~ .side-mascot-dock {
+  left: calc(50% + 340px);
 }
 .side-mascot-btn {
   position: relative;

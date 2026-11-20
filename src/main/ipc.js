@@ -10,9 +10,9 @@ const { chatTools, toExecCall, assistantMessage, toolMessage } = require('./llm-
 const { NATIVE_PROMPT, CAPABILITIES_PROMPT = '' } = require('./tool-defs');
 // A turn "needs tools" (PC control/build/background job) vs a plain talk turn — the gate for the
 // native tool loop. Includes research/compare/summarize/background triggers so auto-/job works naturally.
-const needsTools = (text) => /\b(file|folder|director(?:y|ies)|computer|browser|website|screen|click|type|execute|save|write|download|email|inbox|calendar|open|launch|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|mcp|look at|what'?s (?:on|this|happening)|explain (?:this|the screen|what'?s happening))\b|https?:\/\//i.test(String(text || ''));
+const needsTools = (text) => /\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculator|settings|notepad|explorer|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|click|type|execute|save|write|download|email|inbox|calendar|open|launch|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|mcp|look at|what'?s (?:on|this|happening)|explain (?:this|the screen|what'?s happening))\b|https?:\/\//i.test(String(text || ''));
 // Visual/pointing/walkthrough/explaining turns use native draw/point/guide/board tools.
-const wantsVisual = (text) => /\b(draw|diagram|whiteboard|sketch|chart|graph|table|matrix|flow\s?chart|point|spot|locate|where(?:'?s| is| are)|how (?:do|to|does|can)|explain|walk me through|guide me|step by step|show me|illustrate|highlight|map out)\b/i.test(String(text || ''));
+const wantsVisual = (text) => /\b(draw|diagram|whiteboard|sketch|chart|graph|table|matrix|flow\s?chart|architecture|pipeline|workflow|mechanism|visualize|break\s+down|compare|teach\s+me|what\s+happens\s+when|timeline|lifecycle|point|spot|locate|where(?:'?s| is| are)|how (?:do|to|does|can)|explain|walk me through|guide me|step by step|show me|illustrate|highlight|map out)\b/i.test(String(text || ''));
 // Tools that actually change the user's apps/files (vs read-only look/point/draw). Only a
 // real mutation triggers the end-of-loop verification screenshot.
 const MUTATORS = new Set(['open', 'click', 'type', 'key', 'ui_click', 'ui_type', 'click_text', 'scroll', 'run', 'power', 'write', 'browser']);
@@ -27,7 +27,7 @@ function parseDraw(text) {
   const clean = String(text || '').replace(/```pip-draw\s*([\s\S]*?)```/g, (_m, body) => {
     try {
       const arr = JSON.parse(body.trim());
-      if (Array.isArray(arr)) for (const c of arr) if (validDraw(c)) commands.push(c);
+      if (Array.isArray(arr)) for (const c of arr) { const n = normalizeDrawShape(c); if (n) commands.push(n); }
     } catch { /* ignore malformed */ }
     return '';
   }).replace(/\n{3,}/g, '\n\n').trim();
@@ -37,7 +37,7 @@ function parseDraw(text) {
 function parseBoard(text) {
   const commands = [];
   const clean = String(text || '').replace(/```pip-board\s*([\s\S]*?)```/g, (_m, body) => {
-    try { const arr = JSON.parse(body.trim()); if (Array.isArray(arr)) for (const c of arr) if (validDraw(c)) commands.push(c); }
+    try { const arr = JSON.parse(body.trim()); if (Array.isArray(arr)) for (const c of arr) { const n = normalizeDrawShape(c); if (n) commands.push(n); } }
     catch { /* ignore malformed */ }
     return '';
   }).replace(/\n{3,}/g, '\n\n').trim();
@@ -132,17 +132,63 @@ function pruneImages(convo, keep) {
     if (++seen > keep) m.content = m.content.map((p) => p.type === 'image_url' ? { type: 'text', text: '[earlier screenshot removed]' } : p);
   }
 }
-function pt(a) { return Array.isArray(a) && a.length === 2 && a.every((n) => typeof n === 'number' && n >= -0.2 && n <= 1.2); }
-function validDraw(c) {
-  if (!c || typeof c !== 'object') return false;
-  if (c.op === 'arrow' || c.op === 'line') return pt(c.from) && pt(c.to);
-  if (c.op === 'box') return pt(c.at) && pt(c.size);
-  if (c.op === 'circle') return pt(c.at) && typeof c.r === 'number';
-  if (c.op === 'highlight') return (pt(c.from) && pt(c.to)) || (pt(c.at) && pt(c.size));
-  if (c.op === 'ring') return pt(c.at) && (c.r === undefined || typeof c.r === 'number');
-  if (c.op === 'text') return pt(c.at) && typeof c.text === 'string';
-  return false;
+function parsePair(raw, isSize = false) {
+  if (!raw) return null;
+  let a, b;
+  if (Array.isArray(raw) && raw.length >= 2) { a = Number(raw[0]); b = Number(raw[1]); }
+  else if (typeof raw === 'object') {
+    a = Number(isSize ? (raw.w ?? raw.width ?? raw.x) : (raw.x ?? raw.left ?? raw.cx));
+    b = Number(isSize ? (raw.h ?? raw.height ?? raw.y) : (raw.y ?? raw.top ?? raw.cy));
+  } else return null;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  const scale = (n) => Math.abs(n) > 100 ? n / 1000 : Math.abs(n) > 1.2 ? n / 100 : n;
+  const sa = scale(a), sb = scale(b);
+  if (isSize) return (sa > 0 && sa <= 1.2 && sb > 0 && sb <= 1.2) ? [sa, sb] : null;
+  return (sa >= -0.25 && sa <= 1.25 && sb >= -0.25 && sb <= 1.25) ? [sa, sb] : null;
 }
+function normalizeDrawShape(c) {
+  if (!c || typeof c !== 'object' || typeof c.op !== 'string') return null;
+  const op = c.op.trim().toLowerCase();
+  const out = { ...c, op };
+  const normR = (v, def = 0.04) => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return def;
+    const s = n > 100 ? n / 1000 : n > 1 ? n / 100 : n;
+    return Math.max(0.01, Math.min(0.5, s));
+  };
+  if (op === 'arrow' || op === 'line') {
+    const from = parsePair(c.from, false), to = parsePair(c.to, false);
+    if (!from || !to) return null;
+    out.from = from; out.to = to; return out;
+  }
+  if (op === 'box' || op === 'rect' || op === 'callout' || op === 'bubble' || op === 'sticky') {
+    const at = parsePair(c.at, false); if (!at) return null;
+    out.at = at; out.size = parsePair(c.size, true) || [0.22, 0.12]; return out;
+  }
+  if (op === 'table' || op === 'matrix' || op === 'grid') {
+    out.at = parsePair(c.at, false) || [0.14, 0.18];
+    out.size = parsePair(c.size, true) || [0.72, 0.45];
+    return out;
+  }
+  if (['circle', 'node', 'ring', 'star', 'badge', 'check', 'tick', 'cross', 'x'].includes(op)) {
+    const at = parsePair(c.at, false); if (!at) return null;
+    out.at = at; out.r = normR(c.r, 0.04); return out;
+  }
+  if (op === 'highlight') {
+    const from = parsePair(c.from, false), to = parsePair(c.to, false);
+    if (from && to) { out.from = from; out.to = to; return out; }
+    const at = parsePair(c.at, false); if (!at) return null;
+    out.at = at; out.size = parsePair(c.size, true) || [0.24, 0.05]; return out;
+  }
+  if (op === 'text') {
+    const at = parsePair(c.at, false);
+    const txt = String(c.text ?? c.label ?? '').trim();
+    if (!at || !txt) return null;
+    out.at = at; out.text = txt; return out;
+  }
+  return null;
+}
+function validDraw(c) { return Boolean(normalizeDrawShape(c)); }
 
 function register(ctx) {
   const { config, db, agents, runner, getState, focusHome, openSettings, setNotchInteractive, sendTo, captureScreen } = ctx;
@@ -241,7 +287,10 @@ function register(ctx) {
     const cfg = config.raw(), p = byId(id) || { name: id }, slot = cfg.api?.[id] || {};
     const probe = { ...cfg, api: { ...cfg.api, provider: id } };
     const out = { id, name: p.name, model: slot.model || p.model || '', keySaved: Boolean(slot.apiKey), vision: ctx.eyes ? vision.describeRoute(probe) : '', ok: false, message: '' };
-    if (id === 'local') { try { await ctx.ensureOllamaReady?.(); } catch (err) { out.message = err.message; return out; } }
+    if (id === 'local') {
+      if (cfg.ollamaIncluded === false) { out.message = 'Ollama is not installed.'; return out; }
+      try { await ctx.ensureOllamaReady?.(); } catch (err) { out.message = err.message; return out; }
+    }
     else if (!p.keyless && !p.keyOptional && !slot.apiKey) { out.message = `Add your ${p.name} API key first.`; return out; }
     try {
       await streamChat({ cfg: { ...probe, api: { ...probe.api, fallback: '' } }, messages: [{ role: 'user', content: 'Reply with the single word OK.' }], signal: AbortSignal.timeout(25000) });
@@ -760,7 +809,7 @@ function register(ctx) {
             if (signal.aborted) throw new Error('Stopped.');
             if (c.name === 'screen') { wantLook = true; ctx.logControl?.('screen {} -> capture queued'); convo.push(toolMessage(c.id, 'Screenshot attached in the next message.')); continue; }
             if (c.name === 'draw' || c.name === 'board') {
-              const shapes = Array.isArray(c.args?.shapes) ? c.args.shapes.filter(validDraw).slice(0, 24) : [];
+              const shapes = Array.isArray(c.args?.shapes) ? c.args.shapes.map(normalizeDrawShape).filter(Boolean).slice(0, 24) : [];
               if (shapes.length) { (c.name === 'board' ? ctx.drawBoard : ctx.drawDesktop)?.(shapes); didVisual = true; pointFailed = false; }
               const where = c.name === 'board' ? 'on the whiteboard' : 'on the screen';
               ctx.logControl?.(`${c.name} (${shapes.length} shapes) -> ${shapes.length ? 'drawn' : 'invalid'}`);

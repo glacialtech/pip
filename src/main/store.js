@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { providerDefaults } = require('./providers');
+const { isOllamaAvailable } = require('./ollama');
 
 const PERSONA =
   "You are pip, a warm, sharp desktop companion — talk like a capable friend over chat, " +
@@ -40,7 +41,8 @@ const DEFAULTS = Object.freeze({
   squad_pack_id: 'classicClouds',
   agents: { confirmDesktop: true },
   computerAccess: { enabled: true, allowDangerous: false },
-  manageOllama: true,
+  manageOllama: false,
+  ollamaIncluded: null,
   manageWhisper: true,
   manageTts: true,
   onboardingDone: false,
@@ -133,7 +135,8 @@ class ConfigStore {
       ...d,
       api,
       stt: stripKey(d.stt),
-      tts: stripKey(d.tts)
+      tts: stripKey(d.tts),
+      ollamaInstalled: isOllamaAvailable(d)
     };
   }
   raw() { return this.data; }
@@ -149,6 +152,8 @@ class ConfigStore {
   }
   set(patch) {
     if (!patch || typeof patch !== 'object') throw new Error('settings patch must be an object');
+    patch = { ...patch };
+    delete patch.ollamaInstalled;
     if (patch.api && typeof patch.api === 'object') {
       for (const [k, v] of Object.entries(patch.api)) {
         if (v && typeof v === 'object') {
@@ -168,6 +173,9 @@ class ConfigStore {
       }
     }
     this.data = deepMerge(this.data, patch);
+    if (!isOllamaAvailable(this.data)) {
+      this.data.manageOllama = false;
+    }
     this.normalizeTranscription();
     this._save();
     return this.get();

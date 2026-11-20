@@ -217,7 +217,7 @@
     const body = dom(doc, 'span', 'job-blob-body mascot-avatar');
     const img = dom(doc, 'img', 'job-mascot-img');
     img.setAttribute('alt', `${info.label} Pip mascot`);
-    const PM = (root || window).PixelMascot;
+    const PM = (typeof window !== 'undefined' ? (root || window).PixelMascot : (root && root.PixelMascot));
     if (PM) PM.mount(img, { fitParent: true }).apply(PM.moodArt(mood));
     else { const artSrc = MOOD_MASCOT_ART[mood] || MOOD_MASCOT_ART.working; img.src = artSrc; img.setAttribute('src', artSrc); }
     body.append(img);

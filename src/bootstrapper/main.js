@@ -42,6 +42,8 @@ function execQuick(cmd, args, timeout = 5000) {
 
 function findPackagedExe() {
   const candidates = [
+    path.join(ROOT, 'src-tauri', 'target', 'release', 'pip.exe'),
+    path.join(ROOT, 'src-tauri', 'target', 'debug', 'pip.exe'),
     path.join(ROOT, 'dist', 'pip-win32-x64', 'pip.exe'),
     path.join(ROOT, 'dist', 'Pip-win32-x64', 'Pip.exe')
   ];
@@ -61,17 +63,169 @@ function findNativeBinary() {
   return null;
 }
 
+function pipConfigPath() {
+  const base = process.env.APPDATA || (app ? app.getPath('appData') : path.join(os.homedir(), '.config'));
+  return path.join(base, 'pip', 'config.json');
+}
+
+function readPipConfig() {
+  try {
+    const p = pipConfigPath();
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8')) || {};
+  } catch {}
+  return {};
+}
+
+function saveOllamaInstallChoice(includeOllama) {
+  const p = pipConfigPath();
+  const cfg = readPipConfig();
+  cfg.ollamaIncluded = Boolean(includeOllama);
+  if (!includeOllama) {
+    cfg.manageOllama = false;
+    cfg.api = cfg.api && typeof cfg.api === 'object' ? cfg.api : {};
+    if (!cfg.api.provider || cfg.api.provider === 'local') {
+      cfg.api.provider = 'pipcloud';
+    }
+    if (cfg.vision && cfg.vision.mode === 'local') {
+      cfg.vision.mode = 'model';
+    }
+  } else if (typeof cfg.manageOllama !== 'boolean') {
+    cfg.manageOllama = false;
+  }
+  try {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(cfg, null, 2), 'utf8');
+  } catch (err) {
+    sendProgress({ log: `Warning: could not update ${p}: ${err.message}` });
+  }
+}
+
+function findOllamaBinary() {
+  if (process.platform === 'win32') {
+    const candidates = [
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'ollama.exe'),
+      process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Ollama', 'ollama.exe')
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+  return 'ollama';
+}
+
+async function checkOllamaStatus() {
+  let res = await execQuick('ollama', ['--version']);
+  if (!res.ok && process.platform === 'win32') {
+    const bin = findOllamaBinary();
+    if (bin !== 'ollama' && fs.existsSync(bin)) {
+      res = await execQuick(bin, ['--version']);
+    }
+  }
+  return res;
+}
+
+async function downloadAndInstallOllama() {
+  const existing = await checkOllamaStatus();
+  if (existing.ok) {
+    const ver = existing.out.replace(/^ollama version is\s*/i, 'Ollama ') || 'Ollama';
+    sendProgress({
+      percent: 32,
+      title: 'Ollama already installed',
+      subtitle: `${ver} found on this PC.`,
+      log: `${ver} is already installed — skipping Ollama download.`
+    });
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    const url = 'https://ollama.com/download/OllamaSetup.exe';
+    const dest = path.join(os.tmpdir(), `OllamaSetup-${Date.now()}.exe`);
+    sendProgress({
+      percent: 12,
+      title: 'Downloading Ollama…',
+      subtitle: url,
+      log: `Downloading Ollama installer from ${url}`
+    });
+
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'pip-bootstrapper' },
+      redirect: 'follow'
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Could not download Ollama installer (HTTP ${res.status}).`);
+    }
+
+    const total = Number(res.headers.get('content-length') || 0);
+    let received = 0;
+    let lastReport = 0;
+    const ws = fs.createWriteStream(dest);
+    try {
+      for await (const chunk of res.body) {
+        ws.write(chunk);
+        received += chunk.length;
+        const now = Date.now();
+        if (now - lastReport > 350) {
+          lastReport = now;
+          const mb = (received / (1024 * 1024)).toFixed(1);
+          const pct = total > 0 ? 12 + Math.round((received / total) * 18) : 20;
+          const sub = total > 0
+            ? `${mb} MB / ${(total / (1024 * 1024)).toFixed(1)} MB`
+            : `${mb} MB downloaded…`;
+          sendProgress({ percent: pct, title: 'Downloading Ollama…', subtitle: sub });
+        }
+      }
+      await new Promise((resolve, reject) => {
+        ws.end(() => resolve());
+        ws.on('error', reject);
+      });
+    } catch (err) {
+      ws.destroy();
+      try { fs.unlinkSync(dest); } catch {}
+      throw err;
+    }
+
+    sendProgress({
+      percent: 31,
+      title: 'Installing Ollama…',
+      subtitle: 'Running OllamaSetup.exe silently (no restart required).',
+      log: `Running ${dest} /VERYSILENT /NORESTART`
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const child = spawn(dest, ['/VERYSILENT', '/NORESTART'], { windowsHide: true });
+        child.on('error', reject);
+        child.on('close', (code) => {
+          if (code === 0) resolve();
+          else reject(new Error(`Ollama installer exited with code ${code}`));
+        });
+      });
+    } finally {
+      try { fs.unlinkSync(dest); } catch {}
+    }
+    sendProgress({ percent: 38, log: 'Ollama installed successfully.' });
+  } else {
+    await runStreamingStep('sh', ['-c', 'curl -fsSL https://ollama.com/install.sh | sh'], {
+      title: 'Downloading & installing Ollama…',
+      subtitle: 'https://ollama.com/install.sh',
+      startPct: 12,
+      endPct: 38
+    });
+  }
+}
+
 async function getStatus() {
   const [nodeRes, pyRes, ollamaRes] = await Promise.all([
     execQuick('node', ['-v']),
     execQuick('python', ['--version']),
-    execQuick('ollama', ['--version'])
+    checkOllamaStatus()
   ]);
   const hasModules = fs.existsSync(path.join(ROOT, 'node_modules', 'electron'));
   const nativeBin = findNativeBinary();
   const exePath = findPackagedExe();
-  const desktopLnk = path.join(os.homedir(), 'Desktop', 'Pip.lnk');
-  const hasShortcut = fs.existsSync(desktopLnk);
+  const desktopLnk = path.join(os.homedir(), 'Desktop', 'pip.lnk');
+  const hasShortcut = fs.existsSync(desktopLnk) || fs.existsSync(path.join(os.homedir(), 'Desktop', 'Pip.lnk'));
+  const savedCfg = readPipConfig();
+  const ollamaIncluded = typeof savedCfg.ollamaIncluded === 'boolean' ? savedCfg.ollamaIncluded : null;
 
   // Compare the installed version (package.json) to the latest published release.
   const current = localVersion();
@@ -83,7 +237,11 @@ async function getStatus() {
   return {
     node: { ok: nodeRes.ok, version: nodeRes.out || 'Not found', modules: hasModules },
     python: { ok: pyRes.ok, version: pyRes.out || 'Not found' },
-    ollama: { ok: ollamaRes.ok, version: ollamaRes.out.replace(/^ollama version is\s*/i, 'Ollama ') || 'Not found' },
+    ollama: {
+      ok: ollamaRes.ok,
+      version: ollamaRes.out.replace(/^ollama version is\s*/i, 'Ollama ') || 'Not found',
+      included: ollamaIncluded
+    },
     rust: { ok: Boolean(nativeBin), binary: nativeBin || 'Not built' },
     build: { ok: Boolean(exePath), exePath: exePath ? path.relative(ROOT, exePath) : '', shortcut: hasShortcut },
     version: { current, latest, checked, updateAvailable, canGit: fs.existsSync(path.join(ROOT, '.git')) }
@@ -169,20 +327,36 @@ async function stopRunningInstances() {
   ], 5000);
 }
 
-async function runInstallOrRepair(isRepair = false) {
+async function runInstallOrRepair(isRepair = false, opts = {}) {
+  const includeOllama = Boolean(opts?.includeOllama);
   sendProgress({
-    percent: 8,
+    percent: 6,
     title: isRepair ? 'Stopping running pip instances…' : 'Preparing environment…',
-    subtitle: 'Checking dependencies and workspace files.',
-    log: isRepair ? 'Repair started.' : 'Installation started.'
+    subtitle: includeOllama
+      ? 'Installing pip with Ollama included.'
+      : 'Installing pip without Ollama (Ollama will be disabled in Settings).',
+    log: `${isRepair ? 'Repair' : 'Installation'} started (Ollama ${includeOllama ? 'included' : 'not included'}).`
   });
   await stopRunningInstances();
+
+  if (includeOllama) {
+    await downloadAndInstallOllama();
+    saveOllamaInstallChoice(true);
+  } else {
+    sendProgress({
+      percent: 14,
+      title: 'Skipping Ollama…',
+      subtitle: 'Ollama will be greyed out in Settings (ollama not installed).',
+      log: 'Skipping Ollama download — pip will be configured without Ollama.'
+    });
+    saveOllamaInstallChoice(false);
+  }
 
   // Pull the newest source before building so "Update & Build" installs the latest
   // release. Non-fatal: if the tree has local changes or there's no network, we log
   // it and build whatever source is on disk.
   if (fs.existsSync(path.join(ROOT, '.git'))) {
-    sendProgress({ percent: 11, title: 'Fetching the latest source…', subtitle: 'git pull --ff-only', log: '> git pull --ff-only' });
+    sendProgress({ percent: 40, title: 'Fetching the latest source…', subtitle: 'git pull --ff-only', log: '> git pull --ff-only' });
     const pull = await execQuick('git', ['pull', '--ff-only'], 60000);
     sendProgress({ log: pull.out || (pull.ok ? 'Already up to date.' : 'Skipped git pull (local changes or offline) — building current source.') });
   }
@@ -192,11 +366,11 @@ async function runInstallOrRepair(isRepair = false) {
     await runStreamingStep('npm', ['install'], {
       title: 'Installing npm dependencies…',
       subtitle: 'Ensuring Electron and SQLite packages are up to date.',
-      startPct: 14,
-      endPct: 45
+      startPct: 42,
+      endPct: 58
     });
   } else {
-    sendProgress({ percent: 40, log: 'node_modules already present — skipping npm install.' });
+    sendProgress({ percent: 56, log: 'node_modules already present — skipping npm install.' });
   }
 
   // Ensure pip-native.exe is available alongside pip-native.exe
@@ -213,14 +387,14 @@ async function runInstallOrRepair(isRepair = false) {
   await runStreamingStep('npm', ['run', 'build'], {
     title: 'Packaging pip desktop app…',
     subtitle: 'Bundling pip.exe, native Win32 bridge, and local voice helpers.',
-    startPct: 48,
-    endPct: 90
+    startPct: 60,
+    endPct: 92
   });
 
   const exePath = findPackagedExe();
   if (exePath) {
     sendProgress({
-      percent: 94,
+      percent: 95,
       title: 'Creating Desktop & Start Menu shortcuts…',
       subtitle: exePath,
       log: `Creating shortcuts for ${exePath}`
@@ -232,7 +406,9 @@ async function runInstallOrRepair(isRepair = false) {
   return {
     ok: true,
     title: isRepair ? 'pip repaired and rebuilt' : 'pip installed and ready',
-    subtitle: 'Click Open pip to launch your desktop companion.',
+    subtitle: includeOllama
+      ? 'Ollama is installed and available in Settings. Click Open pip to launch.'
+      : 'Installed without Ollama (greyed out in Settings). Click Open pip to launch.',
     status
   };
 }
@@ -282,7 +458,7 @@ async function runUninstall({ removeData = false } = {}) {
 function createWindow() {
   win = new BrowserWindow({
     width: 680,
-    height: 620,
+    height: 700,
     center: true,
     show: true,
     frame: false,
@@ -294,9 +470,7 @@ function createWindow() {
     title: 'pip bootstrapper',
     icon: fs.existsSync(path.join(ROOT, 'build', 'pip.ico'))
       ? path.join(ROOT, 'build', 'pip.ico')
-      : fs.existsSync(path.join(ROOT, 'build', 'pip.ico'))
-        ? path.join(ROOT, 'build', 'pip.ico')
-        : undefined,
+      : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -311,10 +485,10 @@ function createWindow() {
 
 function registerBootstrapperIpc() {
   ipcMain.handle('bootstrap:status', () => getStatus());
-  ipcMain.handle('bootstrap:run', async (_e, action, opts) => {
+  ipcMain.handle('bootstrap:run', async (_e, action, opts = {}) => {
     try {
-      if (action === 'install') return await runInstallOrRepair(false);
-      if (action === 'repair') return await runBootstrapRepair();
+      if (action === 'install') return await runInstallOrRepair(false, opts);
+      if (action === 'repair') return await runBootstrapRepair(opts);
       if (action === 'uninstall') return await runUninstall(opts);
       return { ok: false, error: `Unknown action: ${action}` };
     } catch (err) {
@@ -338,8 +512,8 @@ function registerBootstrapperIpc() {
   ipcMain.on('bootstrap:close', () => app.quit());
 }
 
-async function runBootstrapRepair() {
-  return runInstallOrRepair(true);
+async function runBootstrapRepair(opts = {}) {
+  return runInstallOrRepair(true, opts);
 }
 
 if (!global.__PIP_MAIN_LOADED) {

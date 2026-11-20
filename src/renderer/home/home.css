@@ -200,7 +200,8 @@ body {
   background: transparent; color: #f2f2f4; text-align: left;
   cursor: pointer; transition: background .12s;
 }
-.mode-opt:hover { background: rgba(255,255,255,.04); }
+.mode-opt:hover:not(:disabled) { background: rgba(255,255,255,.04); }
+.mode-opt.is-disabled, .mode-opt:disabled { opacity: .45; filter: grayscale(1); cursor: not-allowed; }
 .mode-opt.active { background: var(--m3-surface-container-highest); color: var(--text); }
 .mode-opt-main { flex: 1; min-width: 0; display: grid; }
 .mode-opt-title { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

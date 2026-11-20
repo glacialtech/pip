@@ -36,11 +36,31 @@ function resolvePalette(colorKey, defaultKey = 'blue') {
 function resize() {
   dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  W = Math.max(100, Math.round(rect.width));
-  H = Math.max(100, Math.round(rect.height));
+  const nextW = Math.max(100, Math.round(rect.width));
+  const nextH = Math.max(100, Math.round(rect.height));
+  const sizeChanged = nextW !== W || nextH !== H;
+  W = nextW;
+  H = nextH;
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (sizeChanged && shapes.length) {
+    for (let i = 0; i < shapes.length; i++) {
+      const old = shapes[i];
+      if (!old?._normCmd) continue;
+      const rebuilt = buildShape(old._normCmd, old._idx ?? i);
+      if (rebuilt) {
+        rebuilt.start = old.start;
+        rebuilt.drawDur = old.drawDur;
+        rebuilt.holdUntil = old.holdUntil;
+        rebuilt.fadeDur = old.fadeDur;
+        rebuilt.say = old.say;
+        rebuilt._normCmd = old._normCmd;
+        rebuilt._idx = old._idx;
+        shapes[i] = rebuilt;
+      }
+    }
+  }
   canvasDirty = true;
   wake();
 }
@@ -49,6 +69,17 @@ window.addEventListener('resize', resize);
 const now = () => performance.now();
 const P = (p) => [Number(p[0]) * W, Number(p[1]) * H];
 const ease = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+
+function buildPathGeo(pts) {
+  const n = pts ? pts.length : 0;
+  const cum = new Float64Array(Math.max(1, n));
+  let totalLen = 0;
+  for (let i = 1; i < n; i++) {
+    totalLen += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    cum[i] = totalLen;
+  }
+  return { cum, totalLen };
+}
 
 function handLinePts(x1, y1, x2, y2, segments = 12) {
   const pts = [];
@@ -132,23 +163,30 @@ function buildShape(c, idx) {
   if (!c || typeof c !== 'object') return null;
   const op = String(c.op || '').toLowerCase();
   const palette = resolvePalette(c.color, idx % 2 === 0 ? 'blue' : 'coral');
+  const finish = (obj) => {
+    if (!obj) return null;
+    if (Array.isArray(obj.pts)) obj.geo = buildPathGeo(obj.pts);
+    obj._normCmd = c;
+    obj._idx = idx;
+    return obj;
+  };
 
   if (op === 'arrow' || op === 'line') {
     if (!Array.isArray(c.from) || !Array.isArray(c.to)) return null;
     const a = P(c.from), b = P(c.to);
     const pts = handLinePts(a[0], a[1], b[0], b[1], 16);
-    return {
+    return finish({
       type: op, pts, a, b, palette,
       label: c.label || c.text || '',
       lineWidth: op === 'arrow' ? 2.6 : 2.2
-    };
+    });
   }
 
   if (op === 'box' || op === 'rect') {
     if (!Array.isArray(c.at) || !Array.isArray(c.size)) return null;
     const [x, y] = P(c.at), [w, h] = P(c.size);
     const boxMeta = handRectPts(x, y, w, h, 12);
-    return {
+    return finish({
       type: 'box',
       pts: boxMeta.pts,
       box: boxMeta,
@@ -156,7 +194,7 @@ function buildShape(c, idx) {
       label: c.label || c.text || '',
       fill: c.fill !== false,
       lineWidth: 2.4
-    };
+    });
   }
 
   if (op === 'circle' || op === 'node' || op === 'ring') {
@@ -164,14 +202,14 @@ function buildShape(c, idx) {
     const [cx, cy] = P(c.at);
     const rad = Math.abs(Number(c.r) || 0.045) * Math.min(W, H);
     const pts = handCirclePts(cx, cy, rad, rad);
-    return {
+    return finish({
       type: 'circle',
       pts, cx, cy, rad,
       palette: resolvePalette(c.color, 'purple'),
       label: c.label || c.text || '',
       fill: op !== 'ring',
       lineWidth: 2.4
-    };
+    });
   }
 
   if (op === 'highlight') {
@@ -185,12 +223,12 @@ function buildShape(c, idx) {
       return null;
     }
     const pts = handLinePts(a[0], a[1], b[0], b[1], 12);
-    return {
+    return finish({
       type: 'highlight',
       pts, a, b,
       color: c.color || 'rgba(245, 180, 50, 0.35)',
       lineWidth: 18
-    };
+    });
   }
 
   if (op === 'table' || op === 'matrix' || op === 'grid') {
@@ -225,7 +263,8 @@ function buildShape(c, idx) {
         }
       }
     }
-    return { type: 'table', lines, texts, palette, lineWidth: 2.2 };
+    const lineGeos = lines.map(buildPathGeo);
+    return finish({ type: 'table', lines, lineGeos, texts, palette, lineWidth: 2.2 });
   }
 
   if (op === 'star' || op === 'badge') {
@@ -233,13 +272,13 @@ function buildShape(c, idx) {
     const [cx, cy] = P(c.at);
     const rad = Math.abs(Number(c.r) || 0.05) * Math.min(W, H);
     const pts = handStarPts(cx, cy, rad, rad * 0.44, 5);
-    return {
+    return finish({
       type: 'star', pts, cx, cy, rad,
       palette: resolvePalette(c.color, 'yellow'),
       label: c.label || c.text || '',
       fill: c.fill !== false,
       lineWidth: 2.4
-    };
+    });
   }
 
   if (op === 'check' || op === 'tick' || op === 'cross' || op === 'x') {
@@ -250,11 +289,12 @@ function buildShape(c, idx) {
     const paths = isCheck
       ? [[...handLinePts(cx - sz, cy + sz * 0.1, cx - sz * 0.2, cy + sz * 0.75, 5), ...handLinePts(cx - sz * 0.2, cy + sz * 0.75, cx + sz, cy - sz * 0.7, 6)]]
       : [handLinePts(cx - sz, cy - sz, cx + sz, cy + sz, 6), handLinePts(cx + sz, cy - sz, cx - sz, cy + sz, 6)];
-    return {
-      type: 'strokes', paths,
+    const pathGeos = paths.map(buildPathGeo);
+    return finish({
+      type: 'strokes', paths, pathGeos,
       palette: resolvePalette(c.color, isCheck ? 'green' : 'coral'),
       lineWidth: 3.6
-    };
+    });
   }
 
   if (op === 'callout' || op === 'bubble' || op === 'sticky') {
@@ -264,24 +304,24 @@ function buildShape(c, idx) {
     const tailX = boxMeta.x0 + boxMeta.ww * 0.26;
     const tail = op === 'sticky' ? null
       : [[tailX, boxMeta.y0 + boxMeta.hh], [tailX - 7, boxMeta.y0 + boxMeta.hh + 17], [tailX + 15, boxMeta.y0 + boxMeta.hh]];
-    return {
+    return finish({
       type: 'callout', pts: boxMeta.pts, box: boxMeta, tail,
       palette: resolvePalette(c.color, op === 'sticky' ? 'yellow' : 'blue'),
       label: c.label || c.text || '',
       fill: c.fill !== false,
       lineWidth: 2.4
-    };
+    });
   }
 
   if (op === 'text') {
     const [x, y] = P(c.at || [0.1, 0.1]);
-    return {
+    return finish({
       type: 'text',
       x, y,
       text: String(c.text || '').slice(0, 100),
       size: Number(c.size) || 20,
       palette: resolvePalette(c.color, 'dark')
-    };
+    });
   }
 
   return null;
@@ -337,6 +377,106 @@ function normalizeDiagramCommands(rawCmds) {
       let r = Number(c.r);
       if (isNaN(r) || r <= 0) r = 0.045;
       c.r = r * coordScale;
+    }
+  }
+
+  // Nudge overlapping box-like shapes apart so labels never collide (skip containment >80%)
+  const BOX_OPS = new Set(['box', 'rect', 'callout', 'bubble', 'sticky']);
+  const boxItems = cmds.filter((c) => BOX_OPS.has(String(c.op || '').toLowerCase()) && c.at && c.size);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < boxItems.length; i++) {
+      for (let j = i + 1; j < boxItems.length; j++) {
+        const a = boxItems[i], b = boxItems[j];
+        const ax0 = Math.min(a.at[0], a.at[0] + a.size[0]), ay0 = Math.min(a.at[1], a.at[1] + a.size[1]);
+        const aw = Math.abs(a.size[0]), ah = Math.abs(a.size[1]);
+        const bx0 = Math.min(b.at[0], b.at[0] + b.size[0]), by0 = Math.min(b.at[1], b.at[1] + b.size[1]);
+        const bw = Math.abs(b.size[0]), bh = Math.abs(b.size[1]);
+
+        const pad = 0.025;
+        const ix = Math.min(ax0 + aw, bx0 + bw) - Math.max(ax0, bx0);
+        const iy = Math.min(ay0 + ah, by0 + bh) - Math.max(ay0, by0);
+        if (ix <= -pad || iy <= -pad) continue;
+
+        if (ix > 0 && iy > 0) {
+          const overlapArea = ix * iy;
+          const minArea = Math.max(1e-6, Math.min(aw * ah, bw * bh));
+          if (overlapArea / minArea > 0.8) continue;
+        }
+
+        const ox = Math.min(ax0 + aw + pad * 0.5, bx0 + bw + pad * 0.5) - Math.max(ax0 - pad * 0.5, bx0 - pad * 0.5);
+        const oy = Math.min(ay0 + ah + pad * 0.5, by0 + bh + pad * 0.5) - Math.max(ay0 - pad * 0.5, by0 - pad * 0.5);
+        if (ox <= 0 || oy <= 0) continue;
+
+        const acx = ax0 + aw * 0.5, acy = ay0 + ah * 0.5;
+        const bcx = bx0 + bw * 0.5, bcy = by0 + bh * 0.5;
+        if (ox <= oy) {
+          const dir = acx <= bcx ? -1 : 1;
+          a.at[0] += dir * ox * 0.5;
+          b.at[0] -= dir * ox * 0.5;
+        } else {
+          const dir = acy <= bcy ? -1 : 1;
+          a.at[1] += dir * oy * 0.5;
+          b.at[1] -= dir * oy * 0.5;
+        }
+      }
+    }
+  }
+
+  // Clip arrow/line endpoints that start or end inside a box or circle/node onto its border
+  const CLIP_MARGIN = 0.008;
+  const clipPointOnShape = (pt, otherPt) => {
+    const dx = otherPt[0] - pt[0], dy = otherPt[1] - pt[1];
+    if (Math.hypot(dx, dy) < 1e-5) return pt;
+
+    for (const sh of cmds) {
+      if (!sh || typeof sh !== 'object') continue;
+      const sop = String(sh.op || '').toLowerCase();
+
+      if (BOX_OPS.has(sop) && sh.at && sh.size) {
+        const x0 = Math.min(sh.at[0], sh.at[0] + sh.size[0]) - CLIP_MARGIN;
+        const y0 = Math.min(sh.at[1], sh.at[1] + sh.size[1]) - CLIP_MARGIN;
+        const x1 = x0 + Math.abs(sh.size[0]) + CLIP_MARGIN * 2;
+        const y1 = y0 + Math.abs(sh.size[1]) + CLIP_MARGIN * 2;
+        const ptInside = pt[0] >= x0 && pt[0] <= x1 && pt[1] >= y0 && pt[1] <= y1;
+        const otherInside = otherPt[0] >= x0 && otherPt[0] <= x1 && otherPt[1] >= y0 && otherPt[1] <= y1;
+        if (!ptInside || otherInside) continue;
+
+        let tMin = Infinity;
+        if (dx > 1e-6) tMin = Math.min(tMin, (x1 - pt[0]) / dx);
+        else if (dx < -1e-6) tMin = Math.min(tMin, (x0 - pt[0]) / dx);
+        if (dy > 1e-6) tMin = Math.min(tMin, (y1 - pt[1]) / dy);
+        else if (dy < -1e-6) tMin = Math.min(tMin, (y0 - pt[1]) / dy);
+        if (tMin > 0 && tMin < 0.95) {
+          return [pt[0] + dx * tMin, pt[1] + dy * tMin];
+        }
+      } else if ((sop === 'circle' || sop === 'node') && sh.at) {
+        const rad = (Math.abs(Number(sh.r) || 0.045)) + CLIP_MARGIN;
+        const dPt = Math.hypot(pt[0] - sh.at[0], pt[1] - sh.at[1]);
+        const dOther = Math.hypot(otherPt[0] - sh.at[0], otherPt[1] - sh.at[1]);
+        if (dPt >= rad || dOther <= rad) continue;
+        const ox = pt[0] - sh.at[0], oy = pt[1] - sh.at[1];
+        const a = dx * dx + dy * dy;
+        const b = 2 * (ox * dx + oy * dy);
+        const c = ox * ox + oy * oy - rad * rad;
+        const disc = b * b - 4 * a * c;
+        if (disc >= 0 && a > 1e-9) {
+          const tHit = (-b + Math.sqrt(disc)) / (2 * a);
+          if (tHit > 0 && tHit < 0.95) {
+            return [pt[0] + dx * tHit, pt[1] + dy * tHit];
+          }
+        }
+      }
+    }
+    return pt;
+  };
+
+  for (const c of cmds) {
+    const op = String(c.op || '').toLowerCase();
+    if ((op === 'arrow' || op === 'line') && c.from && c.to) {
+      const origFrom = [c.from[0], c.from[1]];
+      const origTo = [c.to[0], c.to[1]];
+      c.from = clipPointOnShape(origFrom, origTo);
+      c.to = clipPointOnShape(origTo, c.from);
     }
   }
 
@@ -405,12 +545,37 @@ function normalizeDiagramCommands(rawCmds) {
   return cmds;
 }
 
+let holdTimer = 0, lastFrameT = 0, isBoardHovered = false;
+function clearHoldTimer() {
+  if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+}
+function extendHoldForHover() {
+  if (!shapes.length) return;
+  const targetHold = now() + 3500;
+  let updated = false;
+  for (const s of shapes) {
+    if (s.holdUntil < targetHold) {
+      s.holdUntil = targetHold;
+      updated = true;
+    }
+  }
+  if (updated && !raf) {
+    clearHoldTimer();
+    holdTimer = setTimeout(() => { holdTimer = 0; wake(); }, 3520);
+  }
+}
+
+document.addEventListener('pointerenter', () => { isBoardHovered = true; extendHoldForHover(); });
+document.addEventListener('pointermove', () => { isBoardHovered = true; extendHoldForHover(); });
+document.addEventListener('pointerleave', () => { isBoardHovered = false; });
+
 function runDraw(rawCmds) {
   if (!Array.isArray(rawCmds) || !rawCmds.length) return;
   idleSent = false;
-  
+  clearHoldTimer();
+
   const cmds = normalizeDiagramCommands(rawCmds);
-  
+
   // Set title if provided
   const titleCmd = cmds.find((c) => c.title || c.say);
   if (titleCmd && boardTitle) {
@@ -426,14 +591,14 @@ function runDraw(rawCmds) {
     if (cmds[i].say) s.say = String(cmds[i].say).slice(0, 140);
     s.start = t0 + delay;
     s.drawDur = s.type === 'text' ? 320 : s.type === 'table' ? 850 : 460;
-    delay += s.drawDur * 0.75 + 80;
+    delay += s.drawDur * 0.72 + 70;
     shapes.push(s);
   }
   seq += cmds.length;
-  
+
   const last = shapes[shapes.length - 1];
   if (last) {
-    const holdUntil = last.start + last.drawDur + 6500;
+    const holdUntil = Math.max(last.start + last.drawDur + 6500, isBoardHovered ? now() + 6500 : 0);
     for (const s of shapes) {
       s.holdUntil = holdUntil;
       s.fadeDur = 700;
@@ -443,9 +608,12 @@ function runDraw(rawCmds) {
 }
 
 let raf = 0, canvasDirty = false;
-function wake() { if (!raf) raf = requestAnimationFrame(draw); }
+function wake() {
+  clearHoldTimer();
+  if (!raf) raf = requestAnimationFrame(draw);
+}
 
-function strokePath(pts, upto, width, color, alpha) {
+function strokePath(pts, upto, width, color, alpha, geo = null) {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
@@ -455,21 +623,42 @@ function strokePath(pts, upto, width, color, alpha) {
   const count = pts.length;
   if (count < 2) return pts[0] || [0, 0];
 
-  const totalSegments = count - 1;
-  const currentF = Math.max(0, Math.min(1, upto)) * totalSegments;
-  const k = Math.min(count - 1, Math.floor(currentF));
-  const subT = currentF - k;
+  const gInfo = geo || buildPathGeo(pts);
+  const { cum, totalLen } = gInfo;
+  const clampP = Math.max(0, Math.min(1, upto));
+  const targetDist = clampP * totalLen;
+
+  let k = 0;
+  if (totalLen > 1e-6) {
+    while (k < count - 2 && cum[k + 1] < targetDist) k++;
+  } else {
+    k = Math.min(count - 2, Math.floor(clampP * (count - 1)));
+  }
+
+  const segStart = cum[k];
+  const segLen = cum[k + 1] - segStart;
+  const subT = segLen > 1e-6 ? Math.max(0, Math.min(1, (targetDist - segStart) / segLen)) : (clampP >= 1 ? 1 : 0);
+  const tipX = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * subT;
+  const tipY = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * subT;
+
+  const active = [];
+  for (let i = 0; i <= k; i++) active.push(pts[i]);
+  if (Math.hypot(tipX - active[active.length - 1][0], tipY - active[active.length - 1][1]) > 0.25 || active.length < 2) {
+    active.push([tipX, tipY]);
+  }
 
   ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i <= k; i++) {
-    ctx.lineTo(pts[i][0], pts[i][1]);
-  }
-  let tipX = pts[k][0], tipY = pts[k][1];
-  if (k < totalSegments) {
-    tipX = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * subT;
-    tipY = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * subT;
-    ctx.lineTo(tipX, tipY);
+  ctx.moveTo(active[0][0], active[0][1]);
+  if (active.length === 2) {
+    ctx.lineTo(active[1][0], active[1][1]);
+  } else {
+    for (let i = 1; i < active.length - 1; i++) {
+      const mx = (active[i][0] + active[i + 1][0]) * 0.5;
+      const my = (active[i][1] + active[i + 1][1]) * 0.5;
+      ctx.quadraticCurveTo(active[i][0], active[i][1], mx, my);
+    }
+    const lastPt = active[active.length - 1];
+    ctx.lineTo(lastPt[0], lastPt[1]);
   }
   ctx.stroke();
   return [tipX, tipY];
@@ -496,88 +685,159 @@ function drawArrowhead(a, b, color, alpha, drawP) {
   return b;
 }
 
-function drawText(text, cx, cy, maxW, color, alpha, fontSize = 18, isTitle = false) {
+function drawText(text, cx, cy, maxW, color, alpha, fontSize = 18, isTitle = false, cacheTarget = null) {
   let str = String(text == null ? '' : text);
-  ctx.font = `${isTitle ? '700' : '600'} ${fontSize}px ${FONT_FAMILY}`;
-  let size = fontSize;
-  while (size > 10 && ctx.measureText(str).width > maxW) {
-    size -= 1;
-    ctx.font = `${isTitle ? '700' : '600'} ${size}px ${FONT_FAMILY}`;
+  const key = `${W}|${Math.round(maxW)}|${fontSize}|${isTitle ? 1 : 0}|${str}`;
+  let fit = cacheTarget && cacheTarget._textFit && cacheTarget._textFit.key === key ? cacheTarget._textFit : null;
+  if (!fit) {
+    let fittedStr = str;
+    ctx.font = `${isTitle ? '700' : '600'} ${fontSize}px ${FONT_FAMILY}`;
+    let size = fontSize;
+    while (size > 10 && ctx.measureText(fittedStr).width > maxW) {
+      size -= 1;
+      ctx.font = `${isTitle ? '700' : '600'} ${size}px ${FONT_FAMILY}`;
+    }
+    if (ctx.measureText(fittedStr).width > maxW) {
+      while (fittedStr.length > 1 && ctx.measureText(fittedStr + '…').width > maxW) fittedStr = fittedStr.slice(0, -1);
+      fittedStr += '…';
+    }
+    const width = ctx.measureText(fittedStr).width;
+    fit = { key, font: `${isTitle ? '700' : '600'} ${size}px ${FONT_FAMILY}`, str: fittedStr, width, size };
+    if (cacheTarget) cacheTarget._textFit = fit;
   }
-  // Still too wide at the smallest size: clip with an ellipsis so it never spills past maxW.
-  if (ctx.measureText(str).width > maxW) {
-    while (str.length > 1 && ctx.measureText(str + '…').width > maxW) str = str.slice(0, -1);
-    str += '…';
-  }
+  ctx.font = fit.font;
   ctx.globalAlpha = alpha;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
-  ctx.fillText(str, cx, cy);
+  ctx.fillText(fit.str, cx, cy);
+  return fit.width;
 }
 
-function drawBoxText(text, x0, y0, ww, hh, color, alpha, baseFontSize = 16) {
+function drawBoxText(text, x0, y0, ww, hh, color, alpha, baseFontSize = 16, cacheTarget = null) {
   if (!text) return;
   const padX = 14, padY = 8;
   const maxW = Math.max(24, ww - padX * 2);
   const maxH = Math.max(16, hh - padY * 2);
 
   const raw = String(text).trim();
-  let bestLines = [raw];
-  let chosenSize = 10;
+  const key = `${W}|${H}|${Math.round(ww)}|${Math.round(hh)}|${baseFontSize}|${raw}`;
+  let layout = cacheTarget && cacheTarget._boxLayout && cacheTarget._boxLayout.key === key ? cacheTarget._boxLayout : null;
 
-  for (let size = baseFontSize; size >= 10; size -= 1) {
-    ctx.font = `600 ${size}px ${FONT_FAMILY}`;
-    const words = raw.split(/\s+/);
-    const lines = [];
-    let curLine = '';
+  if (!layout) {
+    let bestLines = [raw];
+    let chosenSize = 10;
 
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      const testLine = curLine ? `${curLine} ${w}` : w;
-      if (ctx.measureText(testLine).width <= maxW) {
-        curLine = testLine;
-      } else {
-        if (curLine) lines.push(curLine);
-        curLine = w;
+    for (let size = baseFontSize; size >= 10; size -= 1) {
+      ctx.font = `600 ${size}px ${FONT_FAMILY}`;
+      const words = raw.split(/\s+/);
+      const lines = [];
+      let curLine = '';
+
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const testLine = curLine ? `${curLine} ${w}` : w;
+        if (ctx.measureText(testLine).width <= maxW) {
+          curLine = testLine;
+        } else {
+          if (curLine) lines.push(curLine);
+          curLine = w;
+        }
       }
-    }
-    if (curLine) lines.push(curLine);
+      if (curLine) lines.push(curLine);
 
-    const lineHeight = Math.round(size * 1.25);
-    const totalH = lines.length * lineHeight;
+      const lineHeight = Math.round(size * 1.25);
+      const totalH = lines.length * lineHeight;
 
-    const allFitW = lines.every((l) => ctx.measureText(l).width <= maxW + 2);
-    if (allFitW && totalH <= maxH) {
+      const allFitW = lines.every((l) => ctx.measureText(l).width <= maxW + 2);
+      if (allFitW && totalH <= maxH) {
+        bestLines = lines;
+        chosenSize = size;
+        break;
+      }
       bestLines = lines;
       chosenSize = size;
-      break;
     }
-    bestLines = lines;
-    chosenSize = size;
+
+    const font = `600 ${chosenSize}px ${FONT_FAMILY}`;
+    ctx.font = font;
+    bestLines = bestLines.map((l) => {
+      if (ctx.measureText(l).width <= maxW) return l;
+      let s = l;
+      while (s.length > 2 && ctx.measureText(s + '…').width > maxW) {
+        s = s.slice(0, -1);
+      }
+      return s + '…';
+    });
+
+    const lineHeight = Math.round(chosenSize * 1.26);
+    layout = { key, font, bestLines, lineHeight };
+    if (cacheTarget) cacheTarget._boxLayout = layout;
   }
 
-  ctx.font = `600 ${chosenSize}px ${FONT_FAMILY}`;
-  bestLines = bestLines.map((l) => {
-    if (ctx.measureText(l).width <= maxW) return l;
-    let s = l;
-    while (s.length > 2 && ctx.measureText(s + '…').width > maxW) {
-      s = s.slice(0, -1);
-    }
-    return s + '…';
-  });
-
-  const lineHeight = Math.round(chosenSize * 1.26);
-  const startY = y0 + hh / 2 - ((bestLines.length - 1) * lineHeight) / 2;
+  const startY = y0 + hh / 2 - ((layout.bestLines.length - 1) * layout.lineHeight) / 2;
 
   ctx.save();
+  ctx.font = layout.font;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (let i = 0; i < bestLines.length; i++) {
-    ctx.fillText(bestLines[i], x0 + ww / 2, startY + i * lineHeight);
+  for (let i = 0; i < layout.bestLines.length; i++) {
+    ctx.fillText(layout.bestLines[i], x0 + ww / 2, startY + i * layout.lineHeight);
   }
+  ctx.restore();
+}
+
+function drawArrowLabel(text, midX, midY, ang, palette, alpha, shape) {
+  if (!text) return;
+  // Offset label perpendicular to the shaft (preferring upward when horizontal)
+  let nx = -Math.sin(ang);
+  let ny = Math.cos(ang);
+  if (ny > 0) { nx = -nx; ny = -ny; }
+  const lx = midX + nx * 14;
+  const ly = midY + ny * 14;
+  const maxW = Math.max(80, W - 40);
+  const key = `${W}|${Math.round(maxW)}|14|${text}`;
+  let fit = shape && shape._arrowFit && shape._arrowFit.key === key ? shape._arrowFit : null;
+  if (!fit) {
+    let str = String(text).trim();
+    let size = 14;
+    ctx.font = `600 ${size}px ${FONT_FAMILY}`;
+    while (size > 10 && ctx.measureText(str).width > maxW) {
+      size -= 1;
+      ctx.font = `600 ${size}px ${FONT_FAMILY}`;
+    }
+    if (ctx.measureText(str).width > maxW) {
+      while (str.length > 1 && ctx.measureText(str + '…').width > maxW) str = str.slice(0, -1);
+      str += '…';
+    }
+    const font = `600 ${size}px ${FONT_FAMILY}`;
+    const tw = ctx.measureText(str).width;
+    fit = { key, font, str, tw, size };
+    if (shape) shape._arrowFit = fit;
+  }
+
+  const padX = 8, padY = 4;
+  const pw = fit.tw + padX * 2;
+  const ph = fit.size + padY * 2;
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.94;
+  ctx.fillStyle = 'rgba(252, 250, 245, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(lx - pw / 2, ly - ph / 2, pw, ph, 7);
+  ctx.fill();
+  ctx.globalAlpha = alpha * 0.28;
+  ctx.strokeStyle = palette.stroke;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.globalAlpha = alpha;
+  ctx.font = fit.font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = palette.text;
+  ctx.fillText(fit.str, lx, ly);
   ctx.restore();
 }
 
@@ -596,52 +856,95 @@ function drawCaption(text, alpha) {
   ctx.fillText(text, W / 2, H - 20);
 }
 
-function updatePenTip(x, y, active) {
-  if (!penTip) return;
+const penState = { x: 0, y: 0, angle: -15, active: false };
+let penSettled = true;
+function updatePenTip(targetX, targetY, active, dt = 16) {
+  if (!penTip) { penSettled = true; return; }
   if (!active) {
     penTip.hidden = true;
+    penState.active = false;
+    penSettled = true;
     return;
   }
   penTip.hidden = false;
-  penTip.style.transform = `translate(${Math.round(x - 2)}px, ${Math.round(y - 24)}px) rotate(-15deg)`;
+  if (!penState.active) {
+    penState.x = targetX;
+    penState.y = targetY;
+    penState.angle = -15;
+    penState.active = true;
+    penSettled = true;
+  } else {
+    const clampedDt = Math.min(64, Math.max(4, dt));
+    const k = 1 - Math.exp(-clampedDt * 0.032);
+    const prevX = penState.x;
+    penState.x += (targetX - penState.x) * k;
+    penState.y += (targetY - penState.y) * k;
+    const vx = (penState.x - prevX) * (16 / clampedDt);
+    const targetAng = Math.max(-28, Math.min(-4, -15 + vx * 0.35));
+    penState.angle += (targetAng - penState.angle) * k;
+    penSettled = Math.hypot(targetX - penState.x, targetY - penState.y) < 0.6 && Math.abs(targetAng - penState.angle) < 0.3;
+  }
+  penTip.style.transform = `translate3d(${(penState.x - 2).toFixed(2)}px, ${(penState.y - 24).toFixed(2)}px, 0) rotate(${penState.angle.toFixed(2)}deg)`;
 }
 
 function draw() {
   raf = 0;
+  clearHoldTimer();
   const t = now();
+  const dt = lastFrameT ? Math.min(64, Math.max(4, t - lastFrameT)) : 16;
+  lastFrameT = t;
+
   if (shapes.length || canvasDirty) {
     ctx.clearRect(0, 0, W, H);
     canvasDirty = shapes.length > 0;
   }
 
-  let activeTip = null;
-
+  // Pass 1: prune expired shapes first
   for (let i = shapes.length - 1; i >= 0; i--) {
     const s = shapes[i];
-    if (t < s.start) continue;
+    if (t > s.holdUntil) {
+      const alpha = 1 - (t - s.holdUntil) / s.fadeDur;
+      if (alpha <= 0) shapes.splice(i, 1);
+    }
+  }
+
+  let activeTip = null;
+  let hasAnimating = false;
+  let nextWakeAt = Infinity;
+
+  // Pass 2: render in forward chronological order so later shapes/arrows sit above earlier boxes
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i];
+    if (t < s.start) {
+      hasAnimating = true;
+      continue;
+    }
 
     let alpha = 1;
-    if (t > s.holdUntil) alpha = 1 - (t - s.holdUntil) / s.fadeDur;
-    if (alpha <= 0) { shapes.splice(i, 1); continue; }
+    if (t > s.holdUntil) {
+      alpha = 1 - (t - s.holdUntil) / s.fadeDur;
+      hasAnimating = true;
+    } else {
+      nextWakeAt = Math.min(nextWakeAt, s.holdUntil);
+    }
 
     const entryA = Math.min(1, (t - s.start) / 120);
     const effA = alpha * entryA;
     const drawP = ease((t - s.start) / s.drawDur);
     const isDrawing = t >= s.start && t < s.start + s.drawDur;
+    if (isDrawing || entryA < 1) hasAnimating = true;
 
     try {
       if (s.type === 'highlight') {
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.color, effA * 0.7);
-        if (isDrawing && !activeTip) activeTip = tip;
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.color, effA * 0.7, s.geo);
+        if (isDrawing) activeTip = tip;
         continue;
       }
 
       if (s.type === 'box') {
-        // Outline drawing
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA);
-        if (isDrawing && !activeTip) activeTip = tip;
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
+        if (isDrawing) activeTip = tip;
 
-        // Wash in pastel fill once outline is almost closed
         if (s.fill && drawP > 0.4) {
           const fillA = effA * Math.min(1, (drawP - 0.4) / 0.6);
           ctx.save();
@@ -654,18 +957,17 @@ function draw() {
           ctx.restore();
         }
 
-        // Draw label wrapped and centered in box
         if (s.label && drawP > 0.65) {
           const textA = effA * Math.min(1, (drawP - 0.65) / 0.35);
           const { x0, y0, ww, hh } = s.box;
-          drawBoxText(s.label, x0, y0, ww, hh, s.palette.text, textA, 16);
+          drawBoxText(s.label, x0, y0, ww, hh, s.palette.text, textA, 16, s);
         }
         continue;
       }
 
       if (s.type === 'circle') {
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA);
-        if (isDrawing && !activeTip) activeTip = tip;
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
+        if (isDrawing) activeTip = tip;
 
         if (s.fill && drawP > 0.4) {
           const fillA = effA * Math.min(1, (drawP - 0.4) / 0.6);
@@ -680,23 +982,23 @@ function draw() {
 
         if (s.label && drawP > 0.65) {
           const textA = effA * Math.min(1, (drawP - 0.65) / 0.35);
-          // Wrap and clamp the label inside the circle (square inscribed in it) so it never spills out.
-          drawBoxText(s.label, s.cx - s.rad * 0.72, s.cy - s.rad * 0.72, s.rad * 1.44, s.rad * 1.44, s.palette.text, textA, 15);
+          drawBoxText(s.label, s.cx - s.rad * 0.72, s.cy - s.rad * 0.72, s.rad * 1.44, s.rad * 1.44, s.palette.text, textA, 15, s);
         }
         continue;
       }
 
       if (s.type === 'arrow' || s.type === 'line') {
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA);
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
         if (s.type === 'arrow') {
           drawArrowhead(s.a, s.b, s.palette.stroke, effA, drawP);
         }
-        if (isDrawing && !activeTip) activeTip = tip;
+        if (isDrawing) activeTip = tip;
 
         if (s.label && drawP > 0.5) {
           const textA = effA * Math.min(1, (drawP - 0.5) / 0.5);
-          const midX = (s.a[0] + s.b[0]) / 2, midY = (s.a[1] + s.b[1]) / 2 - 14;
-          drawText(s.label, midX, midY, W - 40, s.palette.text, textA, 15);
+          const midX = (s.a[0] + s.b[0]) / 2, midY = (s.a[1] + s.b[1]) / 2;
+          const ang = Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
+          drawArrowLabel(s.label, midX, midY, ang, s.palette, textA, s);
         }
         continue;
       }
@@ -704,23 +1006,23 @@ function draw() {
       if (s.type === 'table') {
         const gridP = Math.min(1, drawP / 0.7);
         let tip = null;
-        for (const pts of s.lines) {
-          tip = strokePath(pts, gridP, s.lineWidth, s.palette.stroke, effA);
+        for (let li = 0; li < s.lines.length; li++) {
+          tip = strokePath(s.lines[li], gridP, s.lineWidth, s.palette.stroke, effA, s.lineGeos?.[li]);
         }
-        if (isDrawing && !activeTip && tip) activeTip = tip;
+        if (isDrawing && tip) activeTip = tip;
 
         if (drawP > 0.68) {
           const tf = effA * Math.min(1, (drawP - 0.68) / 0.32 * 1.5);
           for (const tx of s.texts) {
-            drawText(tx.text, tx.cx, tx.cy, tx.maxW, s.palette.text, tf, 16);
+            drawText(tx.text, tx.cx, tx.cy, tx.maxW, s.palette.text, tf, 16, false, tx);
           }
         }
         continue;
       }
 
       if (s.type === 'star') {
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA);
-        if (isDrawing && !activeTip) activeTip = tip;
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
+        if (isDrawing) activeTip = tip;
         if (s.fill && drawP > 0.5) {
           const fillA = effA * Math.min(1, (drawP - 0.5) / 0.5);
           ctx.save();
@@ -735,7 +1037,7 @@ function draw() {
         }
         if (s.label && drawP > 0.7) {
           const textA = effA * Math.min(1, (drawP - 0.7) / 0.3);
-          drawText(s.label, s.cx, s.cy + s.rad * 0.05, s.rad * 1.05, s.palette.text, textA, 13);
+          drawText(s.label, s.cx, s.cy + s.rad * 0.05, s.rad * 1.05, s.palette.text, textA, 13, false, s);
         }
         continue;
       }
@@ -746,15 +1048,15 @@ function draw() {
         for (let pi = 0; pi < s.paths.length; pi++) {
           const local = Math.max(0, Math.min(1, (drawP - pi * per) / per));
           if (local <= 0) continue;
-          tip = strokePath(s.paths[pi], local, s.lineWidth, s.palette.stroke, effA);
+          tip = strokePath(s.paths[pi], local, s.lineWidth, s.palette.stroke, effA, s.pathGeos?.[pi]);
         }
-        if (isDrawing && !activeTip && tip) activeTip = tip;
+        if (isDrawing && tip) activeTip = tip;
         continue;
       }
 
       if (s.type === 'callout') {
-        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA);
-        if (isDrawing && !activeTip) activeTip = tip;
+        const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
+        if (isDrawing) activeTip = tip;
         if (s.fill && drawP > 0.4) {
           const fillA = effA * Math.min(1, (drawP - 0.4) / 0.6);
           ctx.save();
@@ -784,15 +1086,15 @@ function draw() {
         if (s.label && drawP > 0.65) {
           const textA = effA * Math.min(1, (drawP - 0.65) / 0.35);
           const { x0, y0, ww, hh } = s.box;
-          drawBoxText(s.label, x0, y0, ww, hh, s.palette.text, textA, 15);
+          drawBoxText(s.label, x0, y0, ww, hh, s.palette.text, textA, 15, s);
         }
         continue;
       }
 
       if (s.type === 'text') {
         const textA = effA * Math.min(1, drawP * 1.5);
-        drawText(s.text, s.x, s.y, W - 40, s.palette.text, textA, s.size, s.size >= 22);
-        if (isDrawing && !activeTip) activeTip = [s.x + Math.min(ctx.measureText(s.text).width, W / 2), s.y];
+        const tw = drawText(s.text, s.x, s.y, W - 40, s.palette.text, textA, s.size, s.size >= 22, s);
+        if (isDrawing) activeTip = [s.x + Math.min(tw * 0.5, W * 0.4), s.y];
         continue;
       }
     } catch (_e) {}
@@ -800,9 +1102,9 @@ function draw() {
 
   // Active pen cursor tracking
   if (activeTip) {
-    updatePenTip(activeTip[0], activeTip[1], true);
+    updatePenTip(activeTip[0], activeTip[1], true, dt);
   } else {
-    updatePenTip(0, 0, false);
+    updatePenTip(0, 0, false, dt);
   }
 
   // Draw active explanation caption at the bottom
@@ -818,11 +1120,17 @@ function draw() {
   ctx.globalAlpha = 1;
 
   if (shapes.length) {
-    raf = requestAnimationFrame(draw);
+    if (hasAnimating || !penSettled) {
+      raf = requestAnimationFrame(draw);
+    } else if (isFinite(nextWakeAt)) {
+      const waitMs = Math.max(40, Math.min(15000, nextWakeAt - now() + 8));
+      holdTimer = setTimeout(() => { holdTimer = 0; wake(); }, waitMs);
+    }
   } else if (!idleSent) {
     idleSent = true;
+    lastFrameT = 0;
     ctx.clearRect(0, 0, W, H);
-    updatePenTip(0, 0, false);
+    updatePenTip(0, 0, false, dt);
     g.boardIdle?.();
   }
 }

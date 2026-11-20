@@ -80,7 +80,7 @@ const NATIVE_PROMPT = '\n\nYou control this Windows PC through your tools — us
   + '  1) Title at the top. '
   + '  2) 3 to 6 structured boxes with color roles (blue=inputs/steps, purple=neural nets/engine, coral/peach=target/output/nozzle, green=result). '
   + '  3) Labeled flow arrows with verbs ("balances", "routes to", "learns"). '
-  + '  4) Sub-labels or numbered step callouts underneath.\n'
+  + '  4) Clean grid coordinates: place boxes on clear columns/rows (e.g. x in 0.10, 0.40, 0.70 and y in 0.22, 0.50, 0.76 with size:[0.22, 0.12]) and connect boxes with arrows (the board auto-clips endpoints to borders) plus step callouts underneath.\n'
   + '3. STEP-BY-STEP WALKTHROUGHS & TEACHING (guide tool): '
   + 'When the user says "walk me through...", "guide me step by step...", "show me how to change... on my screen", OR tells you they do not know how to do something and want to learn by doing ("I don\'t know how to play this game", "how do I use this app"), DO NOT click through it yourself and DO NOT stop after opening the app! Call the guide tool (passing openApp when an app/page is needed, plus goal) so pip highlights Step 1 with an arrow + pulsing ring and advances automatically as the user acts. Teach one step at a time and wait for them to do it before the next. '
   + 'If they would rather watch than do it themselves, offer a demo: perform the steps yourself with the control tools while narrating each one in a short line, then hand control back.\n'
