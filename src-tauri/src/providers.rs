@@ -166,6 +166,18 @@ pub fn is_provider_cooling_down(id: &str) -> bool {
 
 // --- configured / routing ---------------------------------------------------
 
+/// Use the configured vision model for image turns, matching the Electron route.
+pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, String> {
+    let p = by_id(id);
+    let configured = cfg.pointer(&format!("/api/{}/visionModel", id)).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+    if let Some(model) = configured { return Ok(normalize_model_id(id,model)); }
+    if p.as_ref().map(|p| p.no_vision).unwrap_or(false) {
+        return Err("This provider cannot read screenshots. Select a vision model in Settings → Model → Screen vision before asking Pip to understand a game.".into());
+    }
+    let model = p.as_ref().map(|p| p.vision_model).filter(|m| !m.is_empty()).unwrap_or(current);
+    Ok(normalize_model_id(id,model))
+}
+
 /// Providers ready to use given current settings (ported from configuredProviders).
 pub fn configured_providers(cfg: &Value) -> Vec<Value> {
     let api = cfg.get("api").cloned().unwrap_or(json!({}));

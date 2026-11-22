@@ -578,7 +578,7 @@ async function start() {
       execution.clearTaskState(taskId);
       sendTo('companion', 'agent:step', { taskId, done: true, usingComputer: false });
     },
-    toolContext: () => execution.prompt(), toolPrompt: BROWSER_PROMPT });
+    toolContext: ({ prompt } = {}) => execution.prompt(prompt), toolPrompt: BROWSER_PROMPT });
   execution.onApproval = (req, sig) => runner.requestApproval(req.taskId, req, sig);
   execution.runner = runner;
   const routines = svc.routines = new RoutineScheduler({ db, runner, emit: broadcast });
@@ -719,7 +719,7 @@ async function start() {
     memory, screenContext, attachments, eyes, ensureOllamaReady: ollama.ensureOllamaReady, takeAmbient, vocabulary, startGuide: (threadId, goal) => guidance.start(threadId, goal),
     toast: (p) => svc.presence?.toast(p),
     control: (on, label) => control(on, label), locate: (text) => require('./desktop').locate(text),
-    execute: (calls, o) => execution.execute(calls, o), toolPrompt: async () => BROWSER_PROMPT + await execution.prompt() }));
+    skills, execute: (calls, o) => execution.execute(calls, o), toolPrompt: async () => BROWSER_PROMPT + await execution.prompt() }));
   registerFeatures({ db, runner, memory, routines, integrations, browser, attachments, screenContext, guidance, voiceInput, skills, toast: (p) => svc.presence?.toast(p), focusHome, sendTo, broadcast });
   routines.start();
   refreshVocabulary();

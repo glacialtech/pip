@@ -52,7 +52,7 @@ pub fn classify(tool: &str, args: &Value) -> Class {
     match tool {
         // Read-only / observational / visual-only (the mascot drawing overlays can't
         // change anything on the machine).
-        "screen" | "screenshot" | "screen_text" | "ui_list" | "list" | "read" | "windows"
+        "screen" | "game_observe" | "game_knowledge" | "screenshot" | "screen_text" | "ui_list" | "list" | "read" | "windows"
         | "move" | "wait" | "point" | "web_fetch" | "memory" | "routine" | "skill" | "board"
         | "draw" | "focus" => Class::ReadOnly,
 

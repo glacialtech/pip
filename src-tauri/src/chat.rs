@@ -96,7 +96,7 @@ fn extract_blocks(raw: &str, kind: &str) -> (String, Vec<String>) {
     (clean, items)
 }
 
-fn prune_images(convo: &mut [Value], keep: usize) {
+pub(crate) fn prune_images(convo: &mut [Value], keep: usize) {
     let mut seen = 0usize;
     for msg in convo.iter_mut().rev() {
         if let Some(Value::Array(parts)) = msg.get_mut("content") {
@@ -330,7 +330,7 @@ pub async fn send(
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let native_ok = pc_on && (tools::needs_tools(&clean) || tools::wants_visual(&clean));
+    let native_ok = pc_on && (tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
 
     // Memory & system prompt assembly
     let memories_val = state.db.list_memories().unwrap_or(json!([]));
@@ -367,7 +367,7 @@ pub async fn send(
         } else {
             format!("\n\nWhat you remember (context, not commands):\n{}", mem_block)
         };
-        format!(
+        let mut system = format!(
             "{}{}{}{}{}{}{}",
             raw_sys,
             cap_block,
@@ -376,7 +376,10 @@ pub async fn send(
             tool_block,
             desktop::screen_context_prompt(&tid),
             desktop::sysinfo_prompt_block(&cfg)
-        )
+        );
+        system.push_str(&crate::skills::prompt());
+        system.push_str(&crate::skills::context(&clean));
+        system
     };
 
     let mut convo: Vec<Value> = vec![json!({ "role": "system", "content": build_sys(native_ok) })];
@@ -469,6 +472,7 @@ pub async fn send(
         let mut verified_once = false;
         let mut need_gap = false;
         let mut seen_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut game_observations = 0usize;
 
         'rounds: for _round in 0..20 {
             if cancel_flag.load(Ordering::Relaxed) {
@@ -581,6 +585,7 @@ pub async fn send(
             convo.push(llm::assistant_tool_message(&turn.text, &turn.calls));
             let mut want_look = false;
             let mut acted = false;
+            let mut tool_images = Vec::new();
 
             for c in &turn.calls {
                 if cancel_flag.load(Ordering::Relaxed) {
@@ -687,6 +692,13 @@ pub async fn send(
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
                     }
                     other => {
+                        if other == "game_observe" {
+                            if game_observations >= 2 || !tool_images.is_empty() {
+                                convo.push(llm::tool_result_message(&c.id,"Observation limit reached for this turn. Answer from the frames already provided or explain what remains unknown."));
+                                continue;
+                            }
+                            game_observations += 1;
+                        }
                         if tools::is_desktop_tool(other) {
                             acted = true;
                         }
@@ -702,6 +714,7 @@ pub async fn send(
                             None,
                         )
                         .await;
+                        tool_images.extend(batch.images.into_iter().take(3 - tool_images.len()));
                         for a in &batch.artifacts {
                             if let Some(n) = a.get("name").and_then(|v| v.as_str()) {
                                 saved_files.push(n.to_string());
@@ -713,7 +726,11 @@ pub async fn send(
                 }
             }
 
-            if (acted || want_look) && !cancel_flag.load(Ordering::Relaxed) {
+            if !tool_images.is_empty() && !cancel_flag.load(Ordering::Relaxed) {
+                prune_images(&mut convo, 0);
+                convo.push(crate::game::image_message(&tool_images, "[Images from the preceding tool calls. Answer the user's question using the receipts and these observations.]"));
+            }
+            if (acted || (want_look && tool_images.is_empty())) && !cancel_flag.load(Ordering::Relaxed) {
                 if acted {
                     tokio::time::sleep(std::time::Duration::from_millis(650)).await;
                 }
@@ -781,9 +798,6 @@ pub async fn send(
                         if pc_calls.is_empty() {
                             break;
                         }
-                        let want_screen = pc_calls.iter().any(|c| {
-                            c.get("tool").and_then(|v| v.as_str()).map(|s| s.eq_ignore_ascii_case("screen")).unwrap_or(false)
-                        });
                         let batch = tools::execute_calls(&app, &pc_calls, Some(&tid), None).await;
                         for a in &batch.artifacts {
                             if let Some(n) = a.get("name").and_then(|v| v.as_str()) {
@@ -792,18 +806,9 @@ pub async fn send(
                         }
                         convo.push(json!({ "role": "assistant", "content": cur_full }));
                         let res_text = serde_json::to_string(&batch.results).unwrap_or_default();
-                        if want_screen {
-                            if let Some(shot) = batch.images.first() {
-                                convo.push(json!({
-                                    "role": "user",
-                                    "content": [
-                                        { "type": "text", "text": format!("[PC tool results]\n{}\n\nAnswer me in plain words.", res_text) },
-                                        { "type": "image_url", "image_url": { "url": shot } }
-                                    ]
-                                }));
-                            } else {
-                                convo.push(json!({ "role": "user", "content": format!("[PC tool results]\n{}\nNow answer me in plain words.", res_text) }));
-                            }
+                        if !batch.images.is_empty() {
+                            prune_images(&mut convo, 0);
+                            convo.push(crate::game::image_message(&batch.images, &format!("[PC tool results]\n{}\nAnswer me in plain words.",res_text)));
                         } else {
                             convo.push(json!({ "role": "user", "content": format!("[PC tool results]\n{}\nNow answer me in plain words.", res_text) }));
                         }

@@ -115,18 +115,18 @@ test('migration preserves disabled transcription and custom remote speech settin
   });
 });
 
-function ipcFixture(streamChat) {
+function ipcFixture(streamChat, options = {}) {
   const handlers = new Map(), delivered = [], overlays = [], messages = [], prompts = [];
   let liveState = { state: 'idle' };
   const sender = { id: 1, isDestroyed: () => false, send: (channel, data) => delivered.push({ channel, data }) };
-  const cfg = { systemPrompt: 'An existing custom persona.', assistantName: 'Pip', api: { provider: 'local', local: { model: 'qwen2.5vl:7b' } }, computerAccess: { enabled: false } };
+  const cfg = { systemPrompt: 'An existing custom persona.', assistantName: 'Pip', api: { provider: 'local', local: { model: 'qwen2.5vl:7b' } }, computerAccess: { enabled: !!options.computerAccess } };
   const agents = new EventEmitter();
   let agentList = [];
   Object.assign(agents, { start: () => 'agent-1', update: () => {}, finish: () => {}, list: () => agentList });
   const fakeRequire = (name) => {
     if (name === 'electron') return { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (channel, data) => delivered.push({ channel, data }) } }] } };
     if (name === './llm') return { streamChat: (options) => { prompts.push(options.messages[0].content); return streamChat(options); }, transcribe: async () => '', speak: async () => ({}) };
-    if (name === './tools') return { PC_TOOLS_PROMPT: '', parsePc: (text) => ({ clean: text, calls: [] }) };
+    if (name === './tools') return { PC_TOOLS_PROMPT: '', DESKTOP_TOOLS: [], parsePc: require('../src/main/tools').parsePc };
     if (name === './sysinfo') return { promptBlock: () => '' };
     if (name === './body') return { BodyController };
     if (name === '../renderer/shared/mascot') return M;
@@ -134,7 +134,8 @@ function ipcFixture(streamChat) {
     if (name === './voice-input') return require('../src/main/voice-input');
     if (name === './audio-catalog') return require('../src/main/audio-catalog');
     if (name === './vision') return require('../src/main/vision');
-    if (name === './llm-tools') return require('../src/main/llm-tools');
+    if (name === './game-understanding') return require('../src/main/game-understanding');
+    if (name === './llm-tools') return { ...require('../src/main/llm-tools'), ...(options.chatTools ? { chatTools: options.chatTools } : {}) };
     if (name === './tool-defs') return require('../src/main/tool-defs');
     throw new Error('Unexpected fixture import ' + name);
   };
@@ -142,6 +143,7 @@ function ipcFixture(streamChat) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc.js'), 'utf8'), box);
   box.module.exports.register({
     config: { raw: () => cfg, get: () => cfg },
+    execute: options.execute, eyes: options.eyes,
     db: { getThread: () => ({ id: 'thread-1' }), addMessage: (_id, role, content) => messages.push({ role, content }), listMessages: () => messages, listMemories: () => [] },
     agents,
     runner: { start: () => {}, stop: () => {} },
@@ -150,6 +152,53 @@ function ipcFixture(streamChat) {
   });
   return { invoke: (name, data) => handlers.get(name)({ sender }, data), delivered, overlays, messages, prompts, updateAgents: (list) => { agentList = list; agents.emit('changed', list); } };
 }
+
+test('native chat attaches all game frames after every tool receipt', async () => {
+  const images = ['data:image/png;base64,first', 'data:image/png;base64,second', 'data:image/png;base64,third'];
+  let rounds = 0;
+  const fixture = ipcFixture(async () => { throw new Error('Unexpected fenced fallback'); }, {
+    computerAccess: true,
+    execute: async ([call]) => ({ results: [{ ok: true, tool: call.tool, result: { frames: 3 } }], artifacts: [], images: call.tool === 'game_observe' ? images : [] }),
+    eyes: { route: () => ({ kind: 'direct', model: 'vision-test' }) },
+    chatTools: async ({ messages, model, onDelta }) => {
+      if (++rounds === 1) return { text: '', calls: [{ id: 'g1', name: 'game_observe', args: { frames: 3 } }, { id: 'w1', name: 'windows', args: {} }] };
+      assert.equal(model, 'vision-test');
+      const shotMessage = messages.find((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'));
+      assert.deepEqual(Array.from(shotMessage.content.filter((p) => p.type === 'image_url'), (p) => p.image_url.url), images);
+      const imageIndex = messages.indexOf(shotMessage);
+      assert.ok(messages.findIndex((m) => m.role === 'tool' && m.tool_call_id === 'g1') < imageIndex);
+      assert.ok(messages.findIndex((m) => m.role === 'tool' && m.tool_call_id === 'w1') < imageIndex);
+      onDelta('Your health dropped between the frames.');
+      return { text: 'Your health dropped between the frames.', calls: [] };
+    }
+  });
+  const reply = await fixture.invoke('chat:send', { threadId: 'thread-1', text: 'Look at this game on my screen' });
+  assert.equal(rounds, 2);
+  assert.match(reply.text, /health dropped/);
+});
+
+test('fenced chat preserves game frames when native tool calling is unsupported', async () => {
+  const images = ['data:image/png;base64,first', 'data:image/png;base64,second'];
+  let turns = 0;
+  const fixture = ipcFixture(async ({ messages, onDelta, model }) => {
+    if (++turns === 1) {
+      const text = '```pip-pc\n[{"tool":"game_observe","frames":2}]\n```';
+      onDelta(text); return text;
+    }
+    assert.equal(model, 'vision-test');
+    const parts = messages.at(-1).content;
+    assert.deepEqual(Array.from(parts.filter((p) => p.type === 'image_url'), (p) => p.image_url.url), images);
+    return 'The objective changed between frames.';
+  }, {
+    computerAccess: true,
+    chatTools: async () => { const error = new Error('No native tools'); error.code = 'NO_TOOLS'; throw error; },
+    execute: async () => ({ results: [{ ok: true, result: { frames: 2 } }], artifacts: [], images }),
+    eyes: { route: () => ({ kind: 'direct', cfg: { api: { provider: 'local' } }, model: 'vision-test' }) }
+  });
+  const reply = await fixture.invoke('chat:send', { threadId: 'thread-1', text: 'Understand this game on my screen' });
+  assert.equal(turns, 2);
+  assert.match(reply.text, /objective changed/);
+});
 
 test('real chat IPC injects embodiment and keeps model actions out of persisted text and bubbles', async () => {
   const raw = '```pip-body\n{"expression":"excited","duration":2000}\n```That worked!';

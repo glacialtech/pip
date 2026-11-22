@@ -4,11 +4,15 @@ const path = require('node:path');
 const { execPc, expand, DESKTOP_TOOLS } = require('./tools');
 const { AgentWorkspaces } = require('./workspaces');
 const { SkillRegistry } = require('./skills');
+const { observeGame } = require('./game-understanding');
+const gameKnowledge = require('./game-knowledge');
 
 const EXTRA_TOOLS = '\n\nAdditional tools in pip-pc JSON arrays:\n'
   + '{"tool":"write","name":"answer.md","content":"..."} writes a real result file (standalone files with no explicit path are saved to ~/Downloads; project files are saved in ~/Documents/<project>; add "path":"~/Desktop/answer.md" to choose an explicit path); {"tool":"artifact","path":"absolute path"} registers a file you created.\n'
   + '{"tool":"web_fetch","url":"https://..."} fetches readable text, title, and top links from any public HTTP/HTTPS page.\n'
   + '{"tool":"skill","name":"browser-research"} loads a specialized SKILL.md playbook before running browser, desktop, or deliverable workflows.\n'
+  + '{"tool":"game_observe","frames":2,"intervalMs":600} observes a visible game with 1–3 ordered frames (250–1500ms apart), HUD and objective reasoning. Requires vision; read-only and on demand.\n'
+  + '{"tool":"game_knowledge","query":"Minecraft"} reads a matching profile from the 50-game library; query "list" lists titles. A profile match does not verify screen identity.\n'
   + '{"tool":"desktop_step","step":"...","label":"Short 3-8 word label","why":"..."} asks the user via a Notch approval card before driving a native Windows desktop window.\n'
   + '{"tool":"browser","action":"tabs|open|observe|extract|click|type|select|key|scroll|point|batch|keep|finish|close","url":"https://...","tabId":123,"ref":"...","text":"...","keys":"enter","dismiss":true,"why":"result","steps":[...]} uses the paired browser extension in an isolated blue tab group (falls back to direct HTTP fetch for public pages if unpaired).\n'
   + '{"tool":"mcp","connectionId":"id","name":"discovered-tool-name","arguments":{}} calls a configured connected app. {"tool":"connections"} lists available connections/tools. Never invent tool names.\n'
@@ -132,10 +136,10 @@ class Execution {
     this.taskTargets.delete(taskId);
     this._finishFallbackTabs(taskId);
   }
-  async prompt() {
+  async prompt(task = '') {
     let connections = '';
     try { connections = await this.integrations?.prompt() || ''; } catch { /* Tools remain discoverable explicitly. */ }
-    const skillPrompt = this.skills?.prompt() || '';
+    const skillPrompt = (this.skills?.prompt() || '') + (this.skills?.context(task) || '');
     return EXTRA_TOOLS + skillPrompt + connections;
   }
   _isProjectContext(call, { taskTitle, projectId, relPath } = {}) {
@@ -313,7 +317,7 @@ class Execution {
       const tool = String(call?.tool || '').toLowerCase();
       try {
         const compEnabled = this.config?.raw ? this.config.raw().computerAccess?.enabled !== false : true;
-        if (!compEnabled && !['memory', 'routine', 'connections', 'skill', 'handoff'].includes(tool)) throw new Error('Computer access is turned off in Settings.');
+        if (!compEnabled && !['memory', 'routine', 'connections', 'skill', 'handoff', 'game_knowledge'].includes(tool)) throw new Error('Computer access is turned off in Settings.');
         const gate = this.approvalNeeded(call, { taskId, threadId, workspace: ws });
         if (gate) {
           const decision = await this.onApproval({ taskId, threadId, call, ...gate }, signal);
@@ -340,11 +344,19 @@ class Execution {
           result = { approved: true, step: String(call.step || '').slice(0, 600), note: 'User approved this desktop step. Proceed carefully and verify on screen.' };
           verified = true;
         } else if (tool === 'skill') {
-          result = this.skills.read(call.name); verified = true;
+          result = this.skills.read(call.name, { resource: call.resource, offset: call.offset }); verified = true;
         } else if (tool === 'web_fetch') {
           const snap = await this.fetchPage(call.url, signal);
           result = { url: snap.url, title: snap.title, links: snap.elements.slice(0, 25), text: snap.text };
           verified = true;
+        } else if (tool === 'game_knowledge') {
+          result = gameKnowledge.lookup(call.query); verified = true;
+        } else if (tool === 'game_observe') {
+          if (images.length + (call.frames ?? 2) > 3) throw new Error('At most three observation frames per batch. Use the available frames first.');
+          const d = this._desktop();
+          const observation = await observeGame(call, { captureScreen: this.captureScreen,
+            foreground: typeof d.foregroundWindow === 'function' ? () => d.foregroundWindow() : null, signal });
+          result = observation.result; images.push(...observation.images); verified = true;
         } else if (tool === 'screen') {
           const shot = await this.captureScreen(); if (!shot) throw new Error('Could not capture the screen.');
           if (threadId) this.screenContext.capture(threadId, shot);

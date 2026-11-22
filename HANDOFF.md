@@ -1,5 +1,7 @@
 # Pip — handoff for the next coding agent
 
+> **Latest addition, 2026-11-21 — see §20 for Roblox/Luau expansion, Roblox/Minecraft understanding and 50 PC game profiles (69 playbooks total), §19 for game development, §18 for the 50-skill pack, and §16–§17 for REA/game observation.** The current backend is Rust/Tauri, as described in §14–§15.
+
 Written 2026-10-27 at the end of a long Claude Code session; **updated later the same day** after the behaviour
 layer (agents, voice, local eyes, browser bridge, files, routines, MCP) was added and wired — see **§9** first.
 Replaces the 2026-10-26 recovery note.
@@ -719,3 +721,255 @@ system folders. Settings copy updated to describe the broader scope.
   `pip_lib.d`/fingerprint files even after killing `pip.exe` + its WebView2 children; `cargo clean -p
   pip` then `cargo build` reliably clears it (~45–75 s). Kill pip's own WebView2 kids by command-line
   match on `glacial`, not all `msedgewebview2` (that would kill the user's other apps).
+
+## 16. Session 2026-11-20 — Reverse engineering knowledge from REA
+
+User requested giving Pip REA's reverse engineering knowledge. Added a bundled
+`reverse-engineer-anything` playbook in `src/skills/`, adapted for Pip's actual tool
+surface. It includes target identity, format routing, static vs runtime analysis,
+native/managed/JS/APK/firmware/capture workflows, version comparison, reconstruction,
+provider discovery and evidence/coverage discipline.
+
+- Preserved the installed upstream REA skill (metadata v49) verbatim as
+  `references/rea.md`, plus all seven upstream workflow references. This is a
+  knowledge library. REA MCP, native disassemblers and other engines are separate
+  dependencies and their availability must be discovered before use.
+- Rust `build.rs` embeds all bundled skill Markdown at compile time;
+  `skills.rs` lists skills and reads paged resources without development-machine
+  paths or a source checkout. Removed the old hardcoded `C:\Users\rinfy\...` lookup.
+- Chat and background agents receive a short skill catalog. Relevant RE questions
+  automatically receive the 7 KB core playbook. Detailed guides load on demand
+  through `skill {name,resource,offset}`; results expose `nextOffset`, `truncated`,
+  `totalChars` and available resources. The full 35–38 KB references no longer
+  silently stop at the original 12,000-character reader limit.
+- Electron compatibility uses the same playbook/resources and pagination. Its
+  native chat prompt now receives the skill catalog, previously only present on
+  the fenced path. Background tool context gets the task-specific RE playbook.
+- Tests cover discovery, relevant-only loading, every resource reconstructed
+  losslessly across pages, traversal/offset rejection, and executor forwarding.
+  Node suite 90/90 and syntax check 86 files pass. Rust embedded-library unit test
+  passes. No live model/provider analysis has been claimed or exercised.
+- Current running debug Pip was left running. The updated release executable is
+  built at `src-tauri/target/release/pip.exe`; restart into that build to use the library.
+
+## 17. Five UI/UX playbooks and understanding visible games (2026-11-20)
+
+**Request:** add five leading UI/UX design skills to Pip and a method for understanding
+video games it sees. This extends Pip's knowledge/tool system; it does not redesign
+Pip's renderer or install new host/global agent skills.
+
+- Added `frontend-design`, `web-design-guidelines`, `ui-ux-pro-max`,
+  `interaction-design` and `design-system-patterns` under `src/skills`. These cover
+  visual direction, usability/accessibility audits, product design, interaction
+  polish and shared tokens/components. This is a curated set, not a universal ranking.
+  `src/skills/SOURCES.md` records authors, upstream URLs, licenses and adaptations.
+  Apache/MIT reference snapshots are included; the Vercel-inspired entry is independently
+  written. UI/UX Pro Max is a **knowledge edition** with its full Markdown quick reference
+  and polish checklist, not its Python search engine or CSV databases. Do not claim
+  those engines are installed. Root playbooks explicitly adapt examples to Pip's tools.
+- Added `game-understanding/SKILL.md`: identify game/genre only with evidence,
+  classify play/menu/loading states, read legible HUD/objectives/controls, compare
+  ordered frames, distinguish observed/inferred/unknown, and suggest a grounded
+  next step. It does not confer hidden state, frame-perfect control or a game bot.
+- Shared `src/skills/routes.json` drives the Rust and Electron context routers.
+  At most two relevant core playbooks are injected per task; detailed references
+  remain paged/on-demand. Ordinary unrelated chat receives no specialized core.
+  All Markdown and routes are compiled into Rust's portable release build.
+- New read-only `game_observe {frames?,intervalMs?}` tool in both backends:
+  default two frames 600ms apart; strict 1–3-frame / 250–1500ms limits. Captures
+  primary-display screenshots and foreground context, with actual timestamps and
+  elapsed times. A foreground switch or capture failure discards the partial
+  sequence. Electron capture waits honor AbortSignal; Rust observation is bounded
+  to a short burst and chat cancellation is checked around tool execution.
+  Computer access must be enabled. No continuous recording, persistent frame
+  history, resident analysis service or automatic model download was added.
+- Fixed image delivery: native chat previously dropped `execute` image arrays;
+  fenced Rust chat kept only the first screenshot and only for the screen tool.
+  Native and fenced chat now attach ordered tool images **after all tool receipts**.
+  Background agents now receive the frames too. Old frame payloads are pruned
+  when a new observation arrives. Native chat allows at most two game observations
+  per user turn; batches have a three-frame game-observation budget.
+- Rust LLM image turns now use a configured provider `visionModel` (then its
+  catalog default), while text-only turns keep their selected model. Known
+  text-only providers get an explicit vision error. Electron direct/local-eyes
+  paths both retain the sequence; local eyes describe every frame, not just frame
+  one, with game-focused factual observations. A vision-capable model is required.
+- **Verified:** 98/98 Node tests, syntax check of 88 JS files, five Rust unit tests,
+  and clean `git diff --check` apart from Git's existing CRLF notice. Tests cover
+  all six new playbooks, bounded routing, frame order/timing, limits, capture
+  failures, foreground switches, Electron cancellation/access settings, all-frame
+  local vision, native/fenced chat message ordering and background image pruning.
+  Model replies/captures in integration tests are fixtures: actual game recognition
+  accuracy has not been measured with a live game/model. Existing Rust warnings
+  concern unrelated unused items.
+- Build target remains `src-tauri/target/release/pip.exe`. Existing running Pip
+  processes are left alone; restart into the rebuilt release to use these changes.
+
+## 18. Fifty new Pip skills (2026-11-21)
+
+**Request:** add 50 unique skills to Pip. Added exactly 50 original, self-contained
+`SKILL.md` playbooks under `src/skills/`, preserving all ten existing skills for a
+total of 60. These are task workflows for the existing model/tools, not new model
+weights, external account integrations or newly installed analysis engines.
+
+- `src/skills/CATALOG.md` lists all 50 additions with their purpose. The exact pack
+  membership and realistic sample requests are in `expansion-50.json`.
+- Ten desktop skills: Windows troubleshooting, app navigation, browser search,
+  YouTube navigation, Discord navigation, file organization, bulk rename,
+  download management, clipboard formatting and screenshot analysis.
+- Ten coding skills: debugging, review, explanation, refactoring, test planning,
+  Git workflows, API debugging, SQL analysis, regex and terminal troubleshooting.
+- Ten data/media skills: data cleaning, CSV, spreadsheet formulas, chart selection,
+  document outlines, document editing, PDF reading, presentation storytelling,
+  image critique and video analysis.
+- Ten productivity skills: task breakdown, project planning, meeting notes,
+  decision comparison, note organization, study coaching, language practice,
+  technical writing, email drafting and calendar planning.
+- Ten system/explanation skills: Whisper troubleshooting, TTS troubleshooting,
+  Ollama troubleshooting, local model selection, PC performance diagnosis,
+  screen guidance, whiteboard explanations, automation design, privacy review
+  and incident triage.
+- Added narrow routes to the existing shared `routes.json`. Automatic loading is
+  still limited to two core playbooks. Explicit `$skill-name` or exact slug selection
+  takes priority over automatic matches and works for previously unrouted skills
+  such as `$browser-research`. Each selected body loads once per context, even if
+  both explicit and automatic selection match it. Unrelated chat stays free of
+  specialized bodies. This behavior applies to Rust and Electron chat/agents.
+- Compacted the always-present prompt catalog to names plus reader instructions:
+  1,423 characters for all 60 skills, with full descriptions still available from
+  the skill-list API. Already injected playbooks need not be read again. Detailed
+  references remain paged/on-demand; no background process or polling was added.
+- Electron scans bundled files once to cache their metadata; subsequent catalog
+  lookups avoid rereading bodies, and selected bodies load through the reader.
+  User skill additions/edits/removals and overrides remain live. Bundled
+  updates require app restart, as does switching to a newly built Rust executable.
+  Rust embeds the new Markdown and routes through the existing compile-time loader.
+- **Verified:** all 50 skill definitions pass the host Skill Creator validator;
+  102/102 Node tests, six Rust unit tests, syntax check of 89 JS files, and
+  `git diff --check` pass (Git still prints its preexisting CRLF notice).
+  Tests cover unique additions, retained existing skills, every sample route,
+  explicit selection priority, deduplication, context/catalog bounds, metadata
+  lookup I/O and live user overrides. Existing design/game and REA tests pass.
+  Workflow usefulness across all apps has not been independently live-benchmarked;
+  a playbook does not guarantee unavailable tools, audio, vision or account access.
+- Release target: `src-tauri/target/release/pip.exe`. Restart into the rebuilt
+  release to use the expanded library. No global host skills were installed.
+
+## 19. Game cheat/development knowledge and storage accounting (2026-11-21)
+
+**Request:** report the 50-skill storage increase, and add broad game-cheat knowledge,
+including memory cheating, executor knowledge, Roblox Lua/Luau, Minecraft clients
+and JNI. Added six original, specialized playbooks (66 bundled skills total):
+
+- `game-cheat-development`: selects console/game rules, supported mods/plugins,
+  save/config edits, source debug features or target-specific runtime analysis.
+  Includes `references/workflows.md` for route-specific implementation and testing.
+- `game-memory-analysis`: value representation, authoritative versus displayed
+  state, address spaces, relocation/lifetimes, evidence for candidate locations,
+  reversible experiments and version-aware trainer/table behavior.
+- `game-scripting-runtimes`: Lua/Luau VM versus host APIs, executor compatibility,
+  source/evidence checks, script lifecycle, isolation, errors and bounded execution.
+- `roblox-luau-development`: Studio script contexts, client/server authority,
+  developer/debug controls and analysis of supplied executor-dependent scripts.
+- `minecraft-client-modding`: edition/version/loader/mappings, client features,
+  commands/HUDs, build/test workflow and optional native integration.
+- `jni-jvm-debugging`: ABI/linkage, class loaders, thread-specific JNI environments,
+  reference/resource lifetimes, exceptions and reproducible Java/native debugging.
+
+These are knowledge/workflow additions using Pip's existing read/write/run/analysis
+capabilities. No universal executor, injector, driver, Cheat Engine binary, REA engine
+or mod loader was installed. Actual working changes require an identified game,
+version, effect and available tools. Code generation, compilation and a live game
+effect are separate results. The playbooks do not promise compatibility with all
+games, offsets or executor APIs and do not treat client display changes as server
+state changes. Tests have not exercised a live game, external executor or memory edit.
+
+Primary references were checked: Roblox Creator Hub/Luau, Luau embedding, Fabric,
+NeoForge, Oracle JNI and Cheat Engine's Lua documentation. URLs/provenance are in
+`src/skills/SOURCES.md`; the updated `CATALOG.md` links all additions. Instructions
+direct Pip to the documentation matching its actual target version.
+
+Shared routes prioritize the relevant platform/runtime playbooks while retaining
+the two-core-playbook limit and explicit `$skill-name` selection. The original
+50-skill manifest stays unchanged. Its tests now permit later additions instead
+of hardcoding a 60-skill total. The compact catalog is 1,564 characters for 66 skills.
+
+**Storage evidence:** release executable before the 50-skill expansion was
+10,219,520 bytes; afterward it was 10,283,520 bytes. The measured increase was
+64,000 bytes = 64 KB decimal = 62.5 KiB = 0.064 MB decimal. Those 50 root skill files
+total 43,962 bytes. The six game playbooks plus their workflow reference total
+15,928 bytes before compilation. Build caches under target/ are separate from
+the installed executable and these knowledge-source sizes.
+
+**Verified:** 104/104 Node tests, seven Rust unit tests, syntax check of 90 JS files,
+all six new definitions pass Skill Creator validation, and `git diff --check` passes
+apart from the existing CRLF notice. New tests verify all platform routes, mixed
+Minecraft/JNI selection, cheat-sheet false-positive avoidance, paged reference
+availability and shared-executor prompt integration. Existing 50-skill, REA,
+design/game observation and live-user-override tests remain passing.
+
+Release output remains `src-tauri/target/release/pip.exe`; restart into the rebuilt
+executable to load the added knowledge.
+
+Post-build storage measurement: release executable is 10,302,976 bytes;
+the game-knowledge addition increased it by 19,456 bytes (19.456 KB decimal).
+Total executable growth since before the 50-skill expansion is 83,456 bytes.
+
+## 20. Roblox/Luau depth and 50-game understanding library (2026-11-21)
+
+**Request:** expand Roblox Luau, Roblox gameplay understanding, Minecraft gameplay
+understanding and understanding for the top 50 PC games.
+
+- Added `roblox-game-understanding`, `minecraft-game-understanding` and
+  `pc-game-understanding` (69 bundled playbooks total). The existing Roblox Luau
+  playbook now routes to `references/engineering.md`: types/module boundaries,
+  async/event lifetimes, server payload contracts, UI state, testing and performance.
+  These are authored guidance, not copied full manuals or a new model.
+- `src/skills/pc-game-understanding/profiles.json` contains exactly 50 distinct
+  cross-launcher profiles: titles/aliases, genre, objective-reading guidance,
+  relevant HUD fields, mode/version caveats and a first-party source URL.
+  `COVERAGE.md` lists every title and source. Selection is informed by Steam's
+  Most Played chart and Newzoo engagement reporting, with major cross-launcher
+  games included. It is a **curated popular-game coverage set**, not a verified
+  universal/live top-50 ranking. Do not claim otherwise. Exact patch mechanics,
+  keybinds, hidden state and recognition accuracy are not established by profiles.
+- New read-only `game_knowledge {query}` tool in both Rust and Electron, shared by
+  chat and background agents. Use a title/alias for up to three relevant profiles
+  or `query: "list"` for names only. Unknown and ambiguous results are explicit.
+  Token boundaries prevent partial-name matches; nested base-title matches are
+  suppressed when a sequel's longer title matches. No web/model requests occur
+  inside this lookup. It is available with computer access off because it reads
+  bundled reference data; screen capture still requires access.
+- `game_observe` now includes up to three profile hints from foreground text.
+  Hints explicitly set `confirmedIdentity: false`: a window title/process is not
+  proof of a live game. Actual frames, mode and visible evidence must corroborate
+  it. Profiles guide HUD/objective reading and next-step explanations; this does
+  not retrain vision or make a text-only model see screenshots.
+- Roblox gameplay guidance identifies the actual experience and custom rules;
+  it does not assume every Roblox game has the same currency, objectives or UI.
+  Minecraft guidance distinguishes editions, game modes, server/modpack changes,
+  inventory/crafting screens and active play. Shared routing now supports optional
+  exclusions so gameplay routes do not displace explicit Luau/script or mod/JNI
+  questions. The two-core-playbook limit and explicit selection remain intact.
+- Runtime code: `src/main/game-knowledge.js` and
+  `src-tauri/src/game_knowledge.rs`. Rust compiles the JSON directly into its
+  binary; Node caches it as a module. The 50 full profiles are not added to every
+  chat, and no continuous capture, background polling or updater was added.
+- **Verified:** 108/108 Node tests, nine Rust unit tests, syntax check of 92 JS
+  files, four changed/new skill definitions pass Skill Creator validation, and
+  `git diff --check` passes apart from the existing CRLF notice. Tests cover all
+  50 canonical names/IDs/aliases, sequel disambiguation, unknowns and ambiguity,
+  gameplay-versus-development routing, observation hints, tool schemas, reference
+  access and read-only lookup with capture access disabled. Existing app tests
+  pass. No live-game screenshot corpus, recognition benchmark or real gameplay
+  actions were run; capture/model fixtures verify the integration only.
+- First-party title/source checks caught and corrected two initial Steam IDs
+  (Path of Exile 2 and Civilization VI). Source/provenance notes record the chart
+  scope and publisher pages that block automatic reading. Do not turn source
+  pointers into a claim of having reviewed every current manual or patch.
+- Release output remains `src-tauri/target/release/pip.exe`. Restart into the
+  rebuilt executable to load the new code and embedded knowledge. The preceding
+  release was 10,302,976 bytes for storage-delta comparison.
+
+Post-build verification: the release build completed successfully. The executable
+is 10,368,512 bytes, an increase of 65,536 bytes from the preceding release.

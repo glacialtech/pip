@@ -1,0 +1,670 @@
+{
+  "reviewedAt": "2026-11-21",
+  "selection": "Curated 50-game PC coverage set informed by Steam Most Played and Newzoo engagement reporting, plus major cross-launcher titles. Not a universal or live top-50 ranking.",
+  "selectionSources": [
+    "https://store.steampowered.com/charts/mostplayed",
+    "https://newzoo.com/articles/september-2026-pc-console-rankings"
+  ],
+  "profiles": [
+    {
+      "id": "roblox",
+      "title": "Roblox",
+      "aliases": [
+        "roblox",
+        "robloxplayerbeta"
+      ],
+      "genre": "experience platform",
+      "objective": "Identify the specific experience before applying its objectives or rules.",
+      "hud": "Experience title, lobby versus live play, custom inventory/currency, task text and role/team indicators.",
+      "caution": "Use visible experience instructions; a platform name alone cannot identify its game rules.",
+      "source": "https://www.roblox.com/"
+    },
+    {
+      "id": "minecraft",
+      "title": "Minecraft",
+      "aliases": [
+        "minecraft",
+        "minecraft java edition",
+        "minecraft bedrock"
+      ],
+      "genre": "sandbox survival/building",
+      "objective": "Establish edition, mode and the player's own objective before giving progression advice.",
+      "hud": "Hotbar, health, hunger, armor, oxygen when shown, inventory/crafting and visible coordinates or status effects.",
+      "caution": "Creative, Survival, Adventure, servers and modpacks change available actions; read displayed bindings.",
+      "source": "https://www.minecraft.net/en-us/minecraft-tips-for-beginners"
+    },
+    {
+      "id": "fortnite",
+      "title": "Fortnite",
+      "aliases": [
+        "fortnite",
+        "fortniteclient"
+      ],
+      "genre": "multi-mode battle royale/platform",
+      "objective": "Identify Battle Royale, Zero Build, Creative or another visible mode; then follow that mode's objective.",
+      "hud": "Health/shield, storm zone and timer, inventory/ammo, squad state and quest/objective panel.",
+      "caution": "Do not assume building, a particular season's items or battle-royale rules in another mode.",
+      "source": "https://www.fortnite.com/"
+    },
+    {
+      "id": "league-of-legends",
+      "title": "League of Legends",
+      "aliases": [
+        "league of legends"
+      ],
+      "genre": "team MOBA",
+      "objective": "Read the lane/map and team objective; relate farming, survival and visible objectives to match state.",
+      "hud": "Health/mana, ability ranks/cooldowns, items/gold, minimap, scoreboard and objective timers when displayed.",
+      "caution": "Patch, role and game mode affect advice; do not infer hidden opponents from an empty minimap.",
+      "source": "https://www.leagueoflegends.com/en-us/how-to-play/"
+    },
+    {
+      "id": "valorant",
+      "title": "VALORANT",
+      "aliases": [
+        "valorant",
+        "valorant-win64-shipping"
+      ],
+      "genre": "round-based tactical shooter",
+      "objective": "Establish attack/defense, round phase and objective status before advising the next decision.",
+      "hud": "Health/armor, ammo, credits, ability charges, round timer, minimap and spike/round status.",
+      "caution": "Abilities, economy and rules depend on patch/mode; avoid claims about unseen opponents or exact lineups.",
+      "source": "https://playvalorant.com/en-us/news/announcements/beginners-guide/"
+    },
+    {
+      "id": "world-of-warcraft",
+      "title": "World of Warcraft",
+      "aliases": [
+        "world of warcraft",
+        "wow retail",
+        "wow classic"
+      ],
+      "genre": "MMORPG",
+      "objective": "Identify Retail/Classic context, player role and current quest or group activity.",
+      "hud": "Health/resource, target frame, action cooldowns, buffs/debuffs, quest tracker and party/raid state.",
+      "caution": "Expansion, class specialization and addons change the UI and rules; do not invent gear requirements.",
+      "source": "https://worldofwarcraft.blizzard.com/en-us/start"
+    },
+    {
+      "id": "genshin-impact",
+      "title": "Genshin Impact",
+      "aliases": [
+        "genshin impact",
+        "genshinimpact"
+      ],
+      "genre": "open-world action RPG",
+      "objective": "Read the current quest/exploration goal and active party before suggesting a next interaction.",
+      "hud": "Party health, active character, stamina, elemental skill/burst status, minimap and quest marker.",
+      "caution": "Distinguish exploration, combat and menus; confirm current character and region mechanics rather than guessing a build.",
+      "source": "https://genshin.hoyoverse.com/"
+    },
+    {
+      "id": "honkai-star-rail",
+      "title": "Honkai: Star Rail",
+      "aliases": [
+        "honkai star rail",
+        "star rail",
+        "starrail"
+      ],
+      "genre": "turn-based RPG",
+      "objective": "Identify exploration versus turn-based battle and the visible objective or turn decision.",
+      "hud": "Turn order, party health, skill points, energy/ultimate readiness and visible enemy weaknesses.",
+      "caution": "Do not assume an enemy's resistance or a character interaction without reading the current fight or checking its version.",
+      "source": "https://hsr.hoyoverse.com/"
+    },
+    {
+      "id": "overwatch",
+      "title": "Overwatch",
+      "aliases": [
+        "overwatch",
+        "overwatch 2"
+      ],
+      "genre": "team hero shooter",
+      "objective": "Identify game mode and current capture/escort objective; relate positioning and regrouping to visible team state.",
+      "hud": "Health, ammo, ability cooldowns, ultimate charge, objective progress, team/spectator state.",
+      "caution": "Roster and modes change; read the active hero and objective instead of assuming an old team composition.",
+      "source": "https://overwatch.blizzard.com/"
+    },
+    {
+      "id": "counter-strike-2",
+      "title": "Counter-Strike 2",
+      "aliases": [
+        "counter strike 2",
+        "cs2"
+      ],
+      "genre": "round-based tactical shooter",
+      "objective": "Identify team, round phase and bomb/hostage objective before discussing economy or the next play.",
+      "hud": "Health/armor, ammo, money, round timer, radar, team count and bomb status when visible.",
+      "caution": "Distinguish modes and spectator views; a screenshot cannot establish hidden positions or reaction timing.",
+      "source": "https://store.steampowered.com/app/730/"
+    },
+    {
+      "id": "dota-2",
+      "title": "Dota 2",
+      "aliases": [
+        "dota 2",
+        "dota2"
+      ],
+      "genre": "team MOBA",
+      "objective": "Relate the hero's current lane, resources and visible map objectives to match progression.",
+      "hud": "Health/mana, ability cooldowns, items, gold, minimap, selected unit and team status.",
+      "caution": "Selected units and camera targets may not be the player's hero; patch and mode affect item and hero advice.",
+      "source": "https://store.steampowered.com/app/570/"
+    },
+    {
+      "id": "pubg",
+      "title": "PUBG: BATTLEGROUNDS",
+      "aliases": [
+        "pubg",
+        "pubg battlegrounds",
+        "tslgame"
+      ],
+      "genre": "battle royale",
+      "objective": "Read safe-zone timing, survival state, equipment and squad context.",
+      "hud": "Health/boost, ammo, armor/helmet when shown, zone/minimap, inventory and remaining players.",
+      "caution": "Different modes/maps change equipment and rules; infer no unseen player locations from a quiet frame.",
+      "source": "https://store.steampowered.com/app/578080/"
+    },
+    {
+      "id": "apex-legends",
+      "title": "Apex Legends",
+      "aliases": [
+        "apex legends",
+        "r5apex"
+      ],
+      "genre": "squad battle royale",
+      "objective": "Identify mode, ring phase and squad condition before suggesting a survival or rotation decision.",
+      "hud": "Health/shields, ammo, ability/ultimate state, ring timer, minimap and squad banners/status.",
+      "caution": "Read legend and mode; do not infer enemy positions, exact damage or current balance values from familiarity alone.",
+      "source": "https://store.steampowered.com/app/1172470/"
+    },
+    {
+      "id": "rainbow-six-siege",
+      "title": "Rainbow Six Siege",
+      "aliases": [
+        "rainbow six siege",
+        "rainbowsix",
+        "r6 siege"
+      ],
+      "genre": "tactical objective shooter",
+      "objective": "Identify attacker/defender role, preparation/action phase and current site objective.",
+      "hud": "Health, ammo, gadgets, round timer, team status, objective markers and drone/camera view.",
+      "caution": "A camera view is not the player's position; operator tools and destructibility depend on the actual map/version.",
+      "source": "https://store.steampowered.com/app/359550/"
+    },
+    {
+      "id": "call-of-duty",
+      "title": "Call of Duty / Warzone",
+      "aliases": [
+        "call of duty",
+        "warzone",
+        "cod hq"
+      ],
+      "genre": "multi-mode first-person shooter",
+      "objective": "Identify the actual title/mode inside the launcher before using multiplayer or battle-royale rules.",
+      "hud": "Health/armor where present, ammo, loadout, streak/ability state, minimap, objective and match timer.",
+      "caution": "The shared launcher hosts different games and modes; do not combine their mechanics or controls.",
+      "source": "https://store.steampowered.com/app/1938090/"
+    },
+    {
+      "id": "rust",
+      "title": "Rust",
+      "aliases": [
+        "rust",
+        "rustclient"
+      ],
+      "genre": "multiplayer survival/crafting",
+      "objective": "Read immediate survival needs, equipment and the player's base/exploration objective.",
+      "hud": "Health, food/water, hotbar, inventory, crafting, status effects and building/tool context.",
+      "caution": "Server rules, wipes and mods vary; the word Rust can also refer to a programming language.",
+      "source": "https://store.steampowered.com/app/252490/"
+    },
+    {
+      "id": "grand-theft-auto-v",
+      "title": "Grand Theft Auto V",
+      "aliases": [
+        "grand theft auto v",
+        "gta v",
+        "gta 5",
+        "gta5"
+      ],
+      "genre": "open-world action",
+      "objective": "Distinguish Story, Online, mission, free roam and modded/RP contexts.",
+      "hud": "Minimap/route, health/armor, wanted status, weapon/ammo, vehicle state and mission prompts.",
+      "caution": "Editions, Online activities and RP servers differ; do not apply a story mission rule to a custom server.",
+      "source": "https://store.steampowered.com/app/271590/"
+    },
+    {
+      "id": "rocket-league",
+      "title": "Rocket League",
+      "aliases": [
+        "rocket league",
+        "rocketleague"
+      ],
+      "genre": "vehicle sports",
+      "objective": "Identify match rules, possession and useful visible recovery/rotation choices.",
+      "hud": "Score, clock, boost, ball/car orientation, teammate positions and overtime state.",
+      "caution": "Short screenshots cannot establish a reliable trajectory or exact timing; bindings and modes vary.",
+      "source": "https://store.steampowered.com/app/252950/"
+    },
+    {
+      "id": "warframe",
+      "title": "Warframe",
+      "aliases": [
+        "warframe"
+      ],
+      "genre": "co-op action/mission RPG",
+      "objective": "Read mission type, objective stage and squad condition before recommending the next task.",
+      "hud": "Health/shields, energy, ammo, abilities, buffs, objective indicators and extraction markers.",
+      "caution": "Open-world, mission and menu contexts differ; current builds and drop details require version-aware verification.",
+      "source": "https://store.steampowered.com/app/230410/"
+    },
+    {
+      "id": "destiny-2",
+      "title": "Destiny 2",
+      "aliases": [
+        "destiny 2",
+        "destiny2"
+      ],
+      "genre": "shared-world action RPG",
+      "objective": "Identify activity, objective and character condition before suggesting the next encounter step.",
+      "hud": "Health/shield, ammo, ability/super indicators, buffs/debuffs, activity objectives and fireteam state.",
+      "caution": "Encounter mechanics and gear depend on activity/version; do not invent a raid solution from an unidentified scene.",
+      "source": "https://store.steampowered.com/app/1085660/"
+    },
+    {
+      "id": "marvel-rivals",
+      "title": "Marvel Rivals",
+      "aliases": [
+        "marvel rivals",
+        "marvelrivals"
+      ],
+      "genre": "team hero shooter",
+      "objective": "Read objective mode, active hero and team regrouping needs.",
+      "hud": "Health, ammo when applicable, abilities, ultimate state, objective progress and team status.",
+      "caution": "Hero/team-up balance changes; distinguish spectator or respawn UI from live controlled play.",
+      "source": "https://store.steampowered.com/app/2767030/"
+    },
+    {
+      "id": "deadlock",
+      "title": "Deadlock",
+      "aliases": [
+        "deadlock"
+      ],
+      "genre": "lane-based action MOBA shooter",
+      "objective": "Relate visible lane objectives, hero resources and team map control to current progression.",
+      "hud": "Health, ammo, ability cooldowns, currency/items, minimap and lane/team objective status.",
+      "caution": "Development updates can substantially change the interface and mechanics; confirm current visible labels.",
+      "source": "https://store.steampowered.com/app/1422450/"
+    },
+    {
+      "id": "team-fortress-2",
+      "title": "Team Fortress 2",
+      "aliases": [
+        "team fortress 2",
+        "tf2"
+      ],
+      "genre": "class-based team shooter",
+      "objective": "Identify class, team and map objective such as payload, points or intelligence.",
+      "hud": "Health, ammo, class equipment, objective progress, timer and team state.",
+      "caution": "Community servers can alter modes and rules; class-specific meters must be read from the current UI.",
+      "source": "https://store.steampowered.com/app/440/"
+    },
+    {
+      "id": "war-thunder",
+      "title": "War Thunder",
+      "aliases": [
+        "war thunder",
+        "warthunder"
+      ],
+      "genre": "vehicle combat simulation",
+      "objective": "Identify ground/air/naval and the actual difficulty/mode before interpreting vehicle and objective state.",
+      "hud": "Vehicle condition, ammo, speed/altitude when shown, minimap, capture zones and team tickets.",
+      "caution": "HUD detail and spotting rules vary by mode; do not turn game advice into real-world weapon instructions.",
+      "source": "https://store.steampowered.com/app/236390/"
+    },
+    {
+      "id": "path-of-exile",
+      "title": "Path of Exile",
+      "aliases": [
+        "path of exile",
+        "poe 1"
+      ],
+      "genre": "action RPG",
+      "objective": "Read the area/quest or endgame activity and character resource state.",
+      "hud": "Life/energy shield, mana, flasks, skills, status effects, minimap and quest text.",
+      "caution": "League, patch and build matter; verify item/crafting details instead of inventing current combinations.",
+      "source": "https://store.steampowered.com/app/238960/"
+    },
+    {
+      "id": "path-of-exile-2",
+      "title": "Path of Exile 2",
+      "aliases": [
+        "path of exile 2",
+        "poe2",
+        "poe 2"
+      ],
+      "genre": "action RPG",
+      "objective": "Identify the current quest/area and immediate combat or menu task.",
+      "hud": "Life/resource indicators, skills, dodge/defensive state when shown, inventory and objective text.",
+      "caution": "Keep sequel mechanics separate from Path of Exile; exact builds and endgame rules are version-sensitive.",
+      "source": "https://store.steampowered.com/app/2694490/"
+    },
+    {
+      "id": "diablo-iv",
+      "title": "Diablo IV",
+      "aliases": [
+        "diablo iv",
+        "diablo 4"
+      ],
+      "genre": "action RPG",
+      "objective": "Read the current quest/activity, character resources and immediate progression goal.",
+      "hud": "Health/resource, skills/cooldowns, potions, buffs, minimap and activity objectives.",
+      "caution": "Season, class and difficulty affect progression; verify current item/build advice.",
+      "source": "https://store.steampowered.com/app/2344520/"
+    },
+    {
+      "id": "final-fantasy-xiv",
+      "title": "Final Fantasy XIV Online",
+      "aliases": [
+        "final fantasy xiv",
+        "ffxiv",
+        "ff14"
+      ],
+      "genre": "MMORPG",
+      "objective": "Identify role/job and quest, dungeon, trial or exploration context.",
+      "hud": "Health/resources, hotbars, cast bars, party list, buffs/debuffs, quest tracker and visible ground markers.",
+      "caution": "Separate the player's target from the controlled character; encounter and job advice needs the actual level/version.",
+      "source": "https://store.steampowered.com/app/39210/"
+    },
+    {
+      "id": "lost-ark",
+      "title": "Lost Ark",
+      "aliases": [
+        "lost ark",
+        "lostark"
+      ],
+      "genre": "action MMORPG",
+      "objective": "Read current quest/activity, class state and visible encounter objective.",
+      "hud": "Health, skills/cooldowns, class meter, battle items, minimap and party/activity status.",
+      "caution": "Raid rules and progression systems change; identify the encounter before describing a mechanic.",
+      "source": "https://store.steampowered.com/app/1599340/"
+    },
+    {
+      "id": "black-desert",
+      "title": "Black Desert",
+      "aliases": [
+        "black desert",
+        "blackdesert"
+      ],
+      "genre": "open-world MMORPG",
+      "objective": "Distinguish questing, combat, crafting/life skills and inventory management.",
+      "hud": "Health/resources, skill/status indicators, minimap, quest text, inventory weight/space when visible.",
+      "caution": "UI presets and class controls vary; distinguish a tooltip from an equipped item or active effect.",
+      "source": "https://store.steampowered.com/app/582660/"
+    },
+    {
+      "id": "the-sims-4",
+      "title": "The Sims 4",
+      "aliases": [
+        "the sims 4",
+        "sims 4",
+        "ts4_x64"
+      ],
+      "genre": "life simulation",
+      "objective": "Identify selected Sim, Live versus Build/Buy mode and the user's household goal.",
+      "hud": "Needs, mood, time/speed, household funds, queued actions, relationships and build tools.",
+      "caution": "Packs and mods change available interactions; a paused or queued action is not evidence it completed.",
+      "source": "https://store.steampowered.com/app/1222670/"
+    },
+    {
+      "id": "stardew-valley",
+      "title": "Stardew Valley",
+      "aliases": [
+        "stardew valley",
+        "stardewvalley"
+      ],
+      "genre": "farming/life simulation",
+      "objective": "Read the day/time, season and requested farming, relationship or exploration goal.",
+      "hud": "Energy/health where shown, inventory, money, calendar/quest clues and tool selection.",
+      "caution": "Season, weather and unlocks matter; do not promise a crop schedule or NPC location without checking context.",
+      "source": "https://store.steampowered.com/app/413150/"
+    },
+    {
+      "id": "terraria",
+      "title": "Terraria",
+      "aliases": [
+        "terraria",
+        "tmodloader"
+      ],
+      "genre": "2D sandbox exploration",
+      "objective": "Read survival/building/progression context and selected equipment.",
+      "hud": "Health/mana, hotbar, buffs, inventory, minimap and visible biome/environment.",
+      "caution": "World mode, progression and mods alter recipes and bosses; tModLoader alone does not identify the installed modpack.",
+      "source": "https://store.steampowered.com/app/105600/"
+    },
+    {
+      "id": "valheim",
+      "title": "Valheim",
+      "aliases": [
+        "valheim"
+      ],
+      "genre": "co-op survival/crafting",
+      "objective": "Identify biome, survival needs and the current exploration/building objective.",
+      "hud": "Health/stamina, food effects, equipment, durability/status and minimap markers.",
+      "caution": "Food, progression and world settings affect recommendations; identify the actual current build when giving exact recipes.",
+      "source": "https://store.steampowered.com/app/892970/"
+    },
+    {
+      "id": "palworld",
+      "title": "Palworld",
+      "aliases": [
+        "palworld",
+        "palworld-win64-shipping"
+      ],
+      "genre": "creature-collecting survival/crafting",
+      "objective": "Distinguish exploration, capture/combat and base-management tasks.",
+      "hud": "Player/partner condition, stamina, inventory, selected tools, base tasks and objective text.",
+      "caution": "Version and world settings change mechanics; do not infer a creature's statistics or work suitability from appearance alone.",
+      "source": "https://store.steampowered.com/app/1623730/"
+    },
+    {
+      "id": "ark-survival-ascended",
+      "title": "ARK: Survival Ascended",
+      "aliases": [
+        "ark survival ascended",
+        "arkascended"
+      ],
+      "genre": "survival/crafting",
+      "objective": "Identify the map/server context and immediate survival, taming or building goal.",
+      "hud": "Health/stamina, food/water, weight, status effects, inventory and creature indicators.",
+      "caution": "Keep Ascended, Evolved and modded server rules separate; exact taming values require the actual settings.",
+      "source": "https://store.steampowered.com/app/2399830/"
+    },
+    {
+      "id": "dayz",
+      "title": "DayZ",
+      "aliases": [
+        "dayz"
+      ],
+      "genre": "survival",
+      "objective": "Read immediate condition, inventory and navigation needs before progression advice.",
+      "hud": "Health/blood, food/water, temperature, equipment condition and visible status icons.",
+      "caution": "Server/mod differences and ambiguous icons require care; silence is not evidence an area has no other players.",
+      "source": "https://store.steampowered.com/app/221100/"
+    },
+    {
+      "id": "project-zomboid",
+      "title": "Project Zomboid",
+      "aliases": [
+        "project zomboid",
+        "projectzomboid"
+      ],
+      "genre": "isometric survival",
+      "objective": "Read moodles, time, nearby hazards and the user's survival task.",
+      "hud": "Mood/status indicators, inventory weight, health panel, equipment and visible surroundings.",
+      "caution": "Build and mods change systems; do not diagnose an unseen injury or claim a door/area is safe without evidence.",
+      "source": "https://store.steampowered.com/app/108600/"
+    },
+    {
+      "id": "7-days-to-die",
+      "title": "7 Days to Die",
+      "aliases": [
+        "7 days to die",
+        "7daystodie"
+      ],
+      "genre": "survival/crafting",
+      "objective": "Identify time/world settings and the immediate scavenging, building or defense task.",
+      "hud": "Health/stamina, hunger/thirst, inventory, tool condition, day/time and quest markers.",
+      "caution": "Difficulty, server settings and game build affect schedules and mechanics; read the actual UI.",
+      "source": "https://store.steampowered.com/app/251570/"
+    },
+    {
+      "id": "dead-by-daylight",
+      "title": "Dead by Daylight",
+      "aliases": [
+        "dead by daylight",
+        "deadbydaylight"
+      ],
+      "genre": "asymmetric multiplayer horror",
+      "objective": "Identify survivor/killer role and current objective or chase/recovery state.",
+      "hud": "Character/team status, objective progress, ability/item charges, hooks and visible prompts.",
+      "caution": "Perks, characters and modes change interactions; do not infer hidden players or exact perk effects from a generic icon.",
+      "source": "https://store.steampowered.com/app/381210/"
+    },
+    {
+      "id": "helldivers-2",
+      "title": "HELLDIVERS 2",
+      "aliases": [
+        "helldivers 2",
+        "helldivers2"
+      ],
+      "genre": "co-op mission shooter",
+      "objective": "Read mission phase, team condition, objective steps and extraction state.",
+      "hud": "Health/ammo, reinforcements, equipment/stratagem status, objective panel and map.",
+      "caution": "Read current input prompts and mission modifiers; do not invent stratagem sequences or give real-world combat instructions.",
+      "source": "https://store.steampowered.com/app/553850/"
+    },
+    {
+      "id": "baldurs-gate-3",
+      "title": "Baldur's Gate 3",
+      "aliases": [
+        "baldur s gate 3",
+        "baldurs gate 3",
+        "bg3"
+      ],
+      "genre": "party role-playing",
+      "objective": "Distinguish exploration, dialogue and turn-based combat; identify the selected character.",
+      "hud": "Health, actions/bonus actions, movement, spell resources, conditions, turn order and interaction choices.",
+      "caution": "Consequences and builds depend on party/story state; avoid spoilers and unsupported claims about hidden checks.",
+      "source": "https://store.steampowered.com/app/1086940/"
+    },
+    {
+      "id": "elden-ring",
+      "title": "ELDEN RING",
+      "aliases": [
+        "elden ring",
+        "eldenring"
+      ],
+      "genre": "action RPG",
+      "objective": "Read current player condition, equipment and exploration/boss context.",
+      "hud": "Health/focus/stamina, selected item/spell, equipment, status buildup and boss/target display.",
+      "caution": "Avoid guessing an attack's future timing from a still image; edition/DLC and build affect exact advice.",
+      "source": "https://store.steampowered.com/app/1245620/"
+    },
+    {
+      "id": "cyberpunk-2077",
+      "title": "Cyberpunk 2077",
+      "aliases": [
+        "cyberpunk 2077",
+        "cyberpunk2077"
+      ],
+      "genre": "open-world action RPG",
+      "objective": "Identify the current quest, dialogue or exploration/combat task.",
+      "hud": "Health, ammo, ability/status indicators, minimap, quest tracker and visible interaction prompts.",
+      "caution": "Version, build and expansion change systems; preserve the user's spoiler preference and do not invent outcomes.",
+      "source": "https://store.steampowered.com/app/1091500/"
+    },
+    {
+      "id": "red-dead-redemption-2",
+      "title": "Red Dead Redemption 2",
+      "aliases": [
+        "red dead redemption 2",
+        "rdr2"
+      ],
+      "genre": "open-world action",
+      "objective": "Distinguish story, Online, free roam and mission context.",
+      "hud": "Minimap, health/stamina/dead-eye indicators, weapon/ammo, wanted state and mission prompts.",
+      "caution": "Do not mix Story and Online rules or infer unseen mission triggers; use visible prompts and avoid unsolicited spoilers.",
+      "source": "https://store.steampowered.com/app/1174180/"
+    },
+    {
+      "id": "skyrim",
+      "title": "The Elder Scrolls V: Skyrim",
+      "aliases": [
+        "skyrim",
+        "skyrim special edition",
+        "skyrimse"
+      ],
+      "genre": "open-world role-playing",
+      "objective": "Read the active quest and immediate exploration, dialogue or combat need.",
+      "hud": "Health/magicka/stamina, compass, selected weapons/spells, effects and quest/inventory menus.",
+      "caution": "Mods and editions change appearance, mechanics and bindings; do not invent installed mod features.",
+      "source": "https://store.steampowered.com/app/489830/"
+    },
+    {
+      "id": "factorio",
+      "title": "Factorio",
+      "aliases": [
+        "factorio"
+      ],
+      "genre": "factory automation",
+      "objective": "Identify the production goal and diagnose the visible material, power or transport bottleneck.",
+      "hud": "Selected entity details, belts/inserters, recipe inputs, power status, research and map warnings.",
+      "caution": "A single view may omit upstream shortages; request a relevant panel before asserting production rates.",
+      "source": "https://store.steampowered.com/app/427520/"
+    },
+    {
+      "id": "satisfactory",
+      "title": "Satisfactory",
+      "aliases": [
+        "satisfactory",
+        "factorygame"
+      ],
+      "genre": "first-person factory automation",
+      "objective": "Read the current milestone or production-chain objective and visible bottleneck.",
+      "hud": "Machine/recipe panels, power state, belts/pipes, inventory and milestone/research goals.",
+      "caution": "Do not infer hidden network flow or exact throughput without panel evidence and the selected game version.",
+      "source": "https://store.steampowered.com/app/526870/"
+    },
+    {
+      "id": "civilization-vi",
+      "title": "Sid Meier's Civilization VI",
+      "aliases": [
+        "civilization vi",
+        "civilization 6",
+        "civ6",
+        "civ 6"
+      ],
+      "genre": "turn-based strategy",
+      "objective": "Identify the selected unit/city and the user's intended victory or immediate turn decision.",
+      "hud": "Turn, yields/resources, research/civics, city/unit panels, diplomacy and visible map ownership.",
+      "caution": "Rulesets, expansions and game speed change values; distinguish visible information from hidden map knowledge.",
+      "source": "https://store.steampowered.com/app/289070/"
+    },
+    {
+      "id": "hearts-of-iron-iv",
+      "title": "Hearts of Iron IV",
+      "aliases": [
+        "hearts of iron iv",
+        "hearts of iron 4",
+        "hoi4"
+      ],
+      "genre": "grand strategy",
+      "objective": "Read the selected country, date, game speed and immediate production/logistics or map objective.",
+      "hud": "Political/industry panels, production, supply, research, selected units and map mode.",
+      "caution": "Map overlays and mods change interpretation; keep advice within the fictional game and avoid translating it into real-world operations.",
+      "source": "https://store.steampowered.com/app/394360/"
+    }
+  ]
+}

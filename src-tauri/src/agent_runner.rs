@@ -95,23 +95,7 @@ fn pick_blob(prompt: &str, name: &str, explicit_role: Option<&str>) -> (&'static
 }
 
 pub fn list_skills() -> Value {
-    json!([
-        {
-            "id": "browser-research",
-            "name": "Browser Research",
-            "description": "Searches the web, extracts page content, and compares findings across tabs."
-        },
-        {
-            "id": "desktop-step",
-            "name": "Desktop Guidance",
-            "description": "Guides user interactions on screen with point and highlight overlays."
-        },
-        {
-            "id": "deliverables",
-            "name": "Artifact Deliverables",
-            "description": "Compiles structured research reports, code outputs, and summary tables."
-        }
-    ])
+    crate::skills::list()
 }
 
 /// Return currently active running agents only (`[]` when idle), matching src/main/agents.js.
@@ -377,19 +361,23 @@ pub async fn start_job(
             );
 
             let raw_sys = cfg.get("systemPrompt").and_then(|v| v.as_str()).unwrap_or("");
-            let sys_native = format!(
+            let mut sys_native = format!(
                 "{}\nUse your native tools directly to perform and verify work.\n{}\n{}\nYou are executing one background-job step. Rules:\n- Use `open` for apps/URLs.\n- Use `write` to save deliverables and verify results.\n- Never report an action completed without a successful tool result.",
                 raw_sys,
                 desktop::sysinfo_prompt_block(&cfg),
                 tools::NATIVE_PROMPT
             );
-            let sys_fenced = format!(
+            let mut sys_fenced = format!(
                 "{}\n{}{}\n{}\nYou are executing one background-job step. Emit ```pip-pc``` JSON tool calls to act and verify.",
                 raw_sys,
                 tools::PC_TOOLS_PROMPT,
                 tools::EXTRA_TOOLS,
                 desktop::sysinfo_prompt_block(&cfg)
             );
+            sys_native.push_str(&crate::skills::prompt());
+            sys_fenced.push_str(&crate::skills::prompt());
+            sys_native.push_str(&crate::skills::context(&prompt_clean));
+            sys_fenced.push_str(&crate::skills::context(&prompt_clean));
             let user_init = json!({
                 "role": "user",
                 "content": format!("Task: {}\nCurrent step: {}\nPrior results: {}", prompt_clean, step_title, json!(notes))
@@ -556,6 +544,10 @@ pub async fn start_job(
                         "role": "user",
                         "content": format!("[Verified tool receipts]\n{}\nChoose next action or summarize the verified result.", serde_json::to_string(&annotated).unwrap_or_default())
                     }));
+                }
+                if !batch.images.is_empty() {
+                    crate::chat::prune_images(&mut step_msgs, 0);
+                    step_msgs.push(crate::game::image_message(&batch.images, "[Images for the preceding verified tool receipts.]"));
                 }
             }
 

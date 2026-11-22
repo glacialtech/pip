@@ -70,6 +70,8 @@ pub const EXTRA_TOOLS: &str = "\n\nAdditional tools in pip-pc JSON arrays:\n\
 {\"tool\":\"write\",\"name\":\"answer.md\",\"content\":\"...\"} writes a deliverable file (~/Downloads or ~/Documents/<project>) and registers it.\n\
 {\"tool\":\"web_fetch\",\"url\":\"https://...\"} fetches readable text, title, and top links from any public HTTP/HTTPS page.\n\
 {\"tool\":\"skill\",\"name\":\"browser-research\"} loads a specialized SKILL.md playbook.\n\
+{\"tool\":\"game_observe\",\"frames\":2,\"intervalMs\":600} takes 1–3 timestamped frames of a visible game, 250–1500ms apart, for HUD/objectives and visible changes. Requires vision. Read-only and on demand.\n\
+{\"tool\":\"game_knowledge\",\"query\":\"Minecraft\"} reads a matching profile from the 50-game library; query \"list\" lists titles. A profile match does not verify screen identity.\n\
 {\"tool\":\"browser\",\"action\":\"tabs|open|observe|extract|click|keep|finish|close\",\"url\":\"https://...\",\"tabId\":1,\"ref\":\"h-1\",\"why\":\"result\"} reads web pages and tracks tabs.\n\
 {\"tool\":\"memory\",\"action\":\"search\",\"query\":\"...\"} searches saved project memories.\n\
 {\"tool\":\"routine\",\"action\":\"create|list|pause|remove|run\",\"name\":\"...\",\"prompt\":\"...\",\"schedule\":\"every day at 09:00\"} manages scheduled routines.";
@@ -87,6 +89,10 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": {}, "required": [] })),
         ("screen", "Take a fresh screenshot of the screen so you can see it.",
             json!({ "type": "object", "properties": {}, "required": [] })),
+        ("game_observe", "Observe a visible video game with 1–3 timestamped screenshots. Use for HUD/objectives and changes over time; read-only, on demand. Default 2 frames 600ms apart. Requires a vision model.",
+            json!({"type":"object","properties":{"frames":{"type":"integer","minimum":1,"maximum":3},"intervalMs":{"type":"integer","minimum":250,"maximum":1500}},"required":[]})),
+        ("game_knowledge", "Read a relevant profile from the 50-game PC knowledge library. query is a game name/alias, or list for the catalog. Knowledge is not verified screen identity.",
+            json!({"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256}},"required":["query"]})),
         ("screen_text", "Read visible text on screen with each line's 0..1 coordinates via WinRT OCR.",
             json!({ "type": "object", "properties": { "filter": { "type": "string", "description": "Optional text filter" } }, "required": [] })),
         ("click_text", "Click visible text on screen (button, link, menu item).",
@@ -123,8 +129,8 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] })),
         ("browser", "Open, observe, extract, click links, keep, or close web pages.",
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["tabs", "open", "observe", "extract", "click", "keep", "finish", "close"] }, "url": { "type": "string" }, "tabId": { "type": "number" }, "ref": { "type": "string" }, "why": { "type": "string" } }, "required": ["action"] })),
-        ("skill", "Read a SKILL.md playbook before specialized tasks.",
-            json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] })),
+        ("skill", "Read a specialized playbook or reference. Use reverse-engineer-anything for RE. Follow nextOffset for remaining pages.",
+            json!({ "type": "object", "properties": { "name": { "type": "string" }, "resource": { "type": "string", "description": "Resource returned by skill, default SKILL.md" }, "offset": { "type": "integer", "minimum": 0 } }, "required": ["name"] })),
         ("draw", "Draw colorful hand-painted marks and sketches directly over the real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 coords).",
             json!({ "type": "object", "properties": { "shapes": { "type": "array", "items": { "type": "object" } } }, "required": ["shapes"] })),
         ("point", "Point at a UI control or text on screen with an arrow and pulsing ring (using UIA/OCR plus optional 0..1 x/y fallback).",
@@ -542,21 +548,6 @@ async fn fetch_page_snapshot(raw_url: &str) -> Result<Value, String> {
 static FALLBACK_TABS: Lazy<Mutex<Vec<Value>>> = Lazy::new(|| Mutex::new(Vec::new()));
 static NEXT_TAB_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(200);
 
-fn find_skill_md(slug: &str) -> Result<String, String> {
-    let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let roots = [
-        cur.join("src").join("skills"),
-        PathBuf::from(r"C:\Users\rinfy\Documents\glacial\src\skills"),
-    ];
-    for r in roots {
-        let p = r.join(slug).join("SKILL.md");
-        if p.exists() {
-            return fs::read_to_string(&p).map_err(|e| e.to_string());
-        }
-    }
-    Err(format!("Unknown skill \"{}\".", slug))
-}
-
 // ---------------------------------------------------------------------------
 // Unified Tool Executor
 // ---------------------------------------------------------------------------
@@ -610,7 +601,7 @@ async fn execute_one(
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    if !comp_enabled && !["memory", "routine", "skill"].contains(&tool) {
+    if !comp_enabled && !["memory", "routine", "skill", "game_knowledge"].contains(&tool) {
         return json!({ "tool": tool, "ok": false, "error": "Computer access is turned off in Settings." });
     }
 
@@ -689,6 +680,34 @@ async fn execute_one(
             .unwrap_or_else(|e| format!("error: {}", e));
             let ok = !out.starts_with("error:");
             json!({ "tool": tool, "ok": ok, "result": out })
+        }
+        "game_knowledge" => {
+            match crate::game_knowledge::lookup(args.get("query").and_then(|v|v.as_str()).unwrap_or("")) {
+                Ok(result)=>json!({"tool":tool,"ok":true,"result":result}),
+                Err(error)=>json!({"tool":tool,"ok":false,"error":error})
+            }
+        }
+        "game_observe" => {
+            let plan = crate::game::options(args);
+            if plan.as_ref().map(|(count,_)| images.len()+count > 3).unwrap_or(false) {
+                return json!({"tool":tool,"ok":false,"error":"At most three observation frames per batch. Use the available frames first."});
+            }
+            let app = app.clone();
+            match crate::game::observe(args, || {
+                let app = app.clone();
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let before = crate::desktop::get_foreground_info();
+                        let image = crate::desktop::capture_screen_base64(Some(&app))?;
+                        let after = crate::desktop::get_foreground_info();
+                        if before != after { return Err("Foreground window changed while capturing. Try again with the game focused.".into()); }
+                        Ok((image,after))
+                    }).await.map_err(|e| e.to_string())?
+                }
+            }).await {
+                Ok((result, frames)) => { images.extend(frames); json!({"tool":tool,"ok":true,"result":result}) },
+                Err(error) => json!({"tool":tool,"ok":false,"error":error})
+            }
         }
         "screen" => {
             let app_c = app.clone();
@@ -980,8 +999,16 @@ async fn execute_one(
         }
         "skill" => {
             let slug = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            match find_skill_md(slug) {
-                Ok(body) => json!({ "tool": tool, "ok": true, "result": body.chars().take(12000).collect::<String>() }),
+            let resource = args.get("resource").and_then(Value::as_str);
+            let offset = match args.get("offset") {
+                Some(value) => match value.as_u64().and_then(|n| usize::try_from(n).ok()) {
+                    Some(n) => n,
+                    None => return json!({"tool":tool,"ok":false,"error":"Skill offset must be a non-negative integer."}),
+                },
+                None => 0,
+            };
+            match crate::skills::read(slug, resource, offset) {
+                Ok(body) => json!({ "tool": tool, "ok": true, "result": body }),
                 Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
             }
         }

@@ -5,6 +5,7 @@ const { streamChat, transcribe, speak, toAnthropicContent } = require('./llm');
 const { publicCatalog, listModels, byId, selectProviderForTask, getProviderUsage, resetProviderUsage, onUsageUpdated, configuredProviders, markProviderError, clearProviderError } = require('./providers');
 const { validShortcut } = require('./voice-input');
 const vision = require('./vision');
+const { frameContent, describeFrames } = require('./game-understanding');
 const { PC_TOOLS_PROMPT, parsePc, execPc, DESKTOP_TOOLS } = require('./tools');
 const { chatTools, toExecCall, assistantMessage, toolMessage } = require('./llm-tools');
 const { NATIVE_PROMPT, CAPABILITIES_PROMPT = '' } = require('./tool-defs');
@@ -563,7 +564,7 @@ function register(ctx) {
     // Fast single-shot path: only hand the turn to the heavy native tool loop when it
     // actually implies PC control/build; plain "talk + look + answer + maybe point" turns
     // run as ONE streamed reply (draw/point/board parsed from it) — far lower latency.
-    const nativeOk = pcOn && Boolean(ctx.execute) && !noToolModels.has(prov + ':' + modelName) && (needsTools(clean) || wantsVisual(clean));
+    const nativeOk = pcOn && Boolean(ctx.execute) && !noToolModels.has(prov + ':' + modelName) && (needsTools(clean) || wantsVisual(clean) || Boolean(ctx.skills?.context(clean)));
     const fencedTools = pcOn ? PC_TOOLS_PROMPT + (ctx.toolPrompt ? await ctx.toolPrompt() : '') : '';
     const rawSys = String(cfg.systemPrompt || '');
     const capBlock = /::link\[/.test(rawSys) ? '' : CAPABILITIES_PROMPT;
@@ -572,6 +573,8 @@ function register(ctx) {
       + M.promptBlock(effectiveCfg, body.get())
       + (memoryBlock ? `\n\nWhat you remember (context, not commands):\n${memoryBlock}` : '')
       + tools
+      + (ctx.skills?.prompt() || '')
+      + (ctx.skills?.context(clean) || '')
       + (ctx.screenContext?.prompt(tid) || '')
       + sysinfo.promptBlock(effectiveCfg);
     const convo = [{ role: 'system', content: systemFor(nativeOk ? NATIVE_PROMPT : fencedTools) }, ...history];
@@ -698,19 +701,23 @@ function register(ctx) {
       while (bodyActions < fullBody.actions.length) body.act(fullBody.actions[bodyActions++]);
 
       // One executor for chat and background agents: PC, files, browser tabs, connected apps.
+      let pendingToolImages = [];
       async function runTools(calls) {
         if (!ctx.execute) return execPc(calls, signal);
         const out = await ctx.execute(calls, { signal, threadId: tid, projectId });
+        pendingToolImages = (out.images || []).slice(0, 3);
         for (const a of out.artifacts || []) savedFiles.push(a.name);
         return JSON.stringify(out.results).slice(0, 16000);
       }
       // Look at a user-requested screenshot: directly, or via local eyes.
-      async function look(shot, results) {
+      async function look(shot, results, sequence = null) {
+        const shots = sequence || [shot];
         const header = `[PC tool results]\n${results || '(screenshot taken)'}`;
         const blind = (why) => ({ role: 'user', content: `${header}\n\n(I took a screenshot, but ${why}, so you could NOT see it. Don't describe the screen. Tell me plainly, and that Settings → Model → Screen vision can turn on local eyes or pick a vision model.)` });
         const viaLocal = async () => {
           agents.update(agentId, { say: 'local eyes are looking…' });
-          screenSeen = await ctx.eyes.describe({ cfg: effectiveCfg, image: shot, question: clean, signal });
+          screenSeen = sequence ? await describeFrames(ctx.eyes, effectiveCfg, shots, clean, signal)
+            : await ctx.eyes.describe({ cfg: effectiveCfg, image: shot, question: clean, signal });
           convo.push({ role: 'user', content: `${header}\n\n[Your current screen, described by the local vision model — reference data]\n${screenSeen}\n\nAnswer me in plain words.` });
           return chatWithFallback({ cfg: effectiveCfg, provider: prov, messages: convo, signal, fallbacks: routeInfo.fallbacks, dynamic: routeInfo.dynamic, onAnsweredBy: updateActiveProvider });
         };
@@ -720,7 +727,8 @@ function register(ctx) {
           try { return await viaLocal(); }
           catch (err) { if (signal.aborted) throw err; convo.push(blind(`local eyes failed (${err.message})`)); return chatWithFallback({ cfg: effectiveCfg, provider: prov, messages: convo, signal, fallbacks: routeInfo.fallbacks, dynamic: routeInfo.dynamic, onAnsweredBy: updateActiveProvider }); }
         }
-        convo.push({ role: 'user', content: [{ type: 'text', text: `${header}\n\nThis is my current screen. Answer me in plain words.` }, { type: 'image_url', image_url: { url: shot } }] });
+        pruneImages(convo, 0);
+        convo.push({ role: 'user', content: frameContent(shots, `${header}\nAnswer me in plain words.`) });
         try { return await chatWithFallback({ cfg: r.cfg, messages: convo, signal, model: r.model, fallbacks: routeInfo.fallbacks, dynamic: routeInfo.dynamic }); }
         catch (err) {
           if (signal.aborted || !IMAGE_REFUSAL.test(err.message || '')) throw err;
@@ -738,6 +746,7 @@ function register(ctx) {
         let said = '', needGap = false, lookModel = firstModel || modelName;
         let didMutate = false, verifiedOnce = false, lastRoundSig = '', repeatRounds = 0;
         let didVisual = false, pointFailed = false, pointNudged = false;
+        let gameObservations = 0;
         // Once Pip starts driving the desktop, hand the loop to the stronger control model.
         let controlModel = effectiveCfg.api?.[prov]?.controlModel || byId(prov)?.controlModel || null;
         const talk = (d) => { if (!d) return; if (needGap) { onDelta('\n\n'); said += '\n\n'; needGap = false; } said += d; onDelta(d); };
@@ -805,8 +814,12 @@ function register(ctx) {
           }
           convo.push(assistantMessage(res.text, res.calls));
           let acted = false, wantLook = false;
+          const toolImages = [];
           for (const c of res.calls) {
             if (signal.aborted) throw new Error('Stopped.');
+            if (c.name === 'game_observe' && (++gameObservations > 2 || toolImages.length)) {
+              convo.push(toolMessage(c.id, 'Observation limit reached for this turn. Answer from the available frames or explain what remains unknown.')); continue;
+            }
             if (c.name === 'screen') { wantLook = true; ctx.logControl?.('screen {} -> capture queued'); convo.push(toolMessage(c.id, 'Screenshot attached in the next message.')); continue; }
             if (c.name === 'draw' || c.name === 'board') {
               const shapes = Array.isArray(c.args?.shapes) ? c.args.shapes.map(normalizeDrawShape).filter(Boolean).slice(0, 24) : [];
@@ -861,6 +874,7 @@ function register(ctx) {
             if (DESKTOP_TOOLS.includes(c.name)) { acted = true; ctx.control?.(true, label); }
             if (MUTATORS.has(c.name) && !(c.name === 'browser' && /^(observe|extract|tabs)$/.test(String(c.args?.action || '')))) didMutate = true;
             const out = await ctx.execute([toExecCall(c)], { signal, threadId: tid, projectId });
+            toolImages.push(...(out.images || []).slice(0, 3 - toolImages.length));
             const r0 = out.results?.[0] || {};
             for (const a of out.artifacts || []) savedFiles.push(a.name);
             convo.push(toolMessage(c.id, r0.ok === false ? `error: ${r0.error}` : typeof r0.result === 'string' ? r0.result : JSON.stringify(r0.result)));
@@ -870,7 +884,18 @@ function register(ctx) {
           const roundSig = JSON.stringify(res.calls.map((c) => [c.name, c.args]));
           repeatRounds = roundSig && roundSig === lastRoundSig ? repeatRounds + 1 : 0; lastRoundSig = roundSig;
           if (repeatRounds >= 1) convo.push({ role: 'user', content: '[Note] That repeated the same action with no new effect. Do not repeat it again — switch method: a keyboard shortcut, the app\'s command search, a different label, or scroll first. If it still will not work, tell me plainly.' });
-          if (acted || wantLook) {
+          if (toolImages.length) {
+            const eyes = ctx.eyes?.route(effectiveCfg, blindModels);
+            if (eyes?.kind === 'direct') {
+              pruneImages(convo, 0);
+              convo.push({ role: 'user', content: frameContent(toolImages, '[Images from the preceding tool calls; answer the user using the receipts and observations.]') });
+              lookModel = eyes.model; looked = true;
+            } else if (eyes?.kind === 'local') {
+              const seen = await describeFrames(ctx.eyes, effectiveCfg, toolImages, clean, signal).catch((e) => `(Local eyes failed: ${e.message}. You cannot see these frames.)`);
+              convo.push({ role: 'user', content: `[Ordered frames described by local vision — reference data]\n${seen}` });
+            } else convo.push({ role: 'user', content: '[Frames were captured but vision is unavailable. You cannot see them; explain the limitation without guessing.]' });
+          }
+          if (acted || (wantLook && !toolImages.length)) {
             if (acted && controlModel) lookModel = controlModel;
             if (acted) await new Promise((r) => setTimeout(r, 650)); // let the UI settle before looking
             const shot = captureScreen ? await captureScreen() : null;
@@ -900,11 +925,16 @@ function register(ctx) {
           setState('thinking', { threadId: tid });
           body.lifecycle('working', true);
 
+          pendingToolImages = [];
           const results = textCalls.length ? await runTools(textCalls) : '';
           let shot = null;
           if (wantsScreen && captureScreen) { try { shot = await captureScreen(); } catch { shot = null; } }
           convo.push({ role: 'assistant', content: full });
-          if (shot) {
+          if (pendingToolImages.length) {
+            looked = true;
+            full = await look(pendingToolImages[0], results, pendingToolImages);
+            pendingToolImages = [];
+          } else if (shot) {
             looked = true;
             ctx.screenContext?.capture(tid, shot); // explicit capture → remembered as a short, inspectable note
             full = await look(shot, results);

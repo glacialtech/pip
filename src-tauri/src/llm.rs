@@ -28,6 +28,26 @@ fn text_of(content: &Value) -> String {
     }
 }
 
+fn image_model(cfg: &Value, provider: &str, model: &str, messages: &[Value]) -> Result<String, String> {
+    let has_images = messages.iter().any(|m| m.get("content").and_then(|v| v.as_array()).map(|parts|
+        parts.iter().any(|p| p["type"] == "image_url")).unwrap_or(false));
+    if has_images { crate::providers::vision_model_for(cfg,provider,model) }
+    else { Ok(normalize_model_id(provider,model)) }
+}
+
+#[cfg(test)]
+mod vision_tests {
+    use super::*;
+    #[test]
+    fn images_select_vision_without_changing_text_only_turns() {
+        let cfg = json!({"api":{"local":{"visionModel":"vision-test"}}});
+        let frames = [crate::game::image_message(&["data:image/png;base64,one".into()],"Look")];
+        assert_eq!(image_model(&cfg,"local","text-test",&frames).unwrap(),"vision-test");
+        assert_eq!(image_model(&cfg,"local","text-test",&[json!({"role":"user","content":"hello"})]).unwrap(),"text-test");
+        assert!(image_model(&json!({}),"deepseek","deepseek-chat",&frames).unwrap_err().contains("cannot read screenshots"));
+    }
+}
+
 /// Stream a chat turn. Calls `on_delta` with each text chunk; returns the full text.
 pub async fn stream_chat(
     cfg: &Value,
@@ -54,7 +74,7 @@ pub async fn stream_chat(
         .or_else(|| slot.get("model").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .or_else(|| by_id(&provider).map(|p| p.model.to_string()))
         .unwrap_or_default();
-    let use_model = normalize_model_id(&provider, &raw_model);
+    let use_model = image_model(cfg, &provider, &raw_model, messages)?;
 
     if base_url.is_empty() || (needs_key(&provider) && api_key.is_empty()) {
         return mock_stream(messages, cancel, on_delta).await;
@@ -492,7 +512,7 @@ pub async fn stream_chat_tools(
         .or_else(|| slot.get("model").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .or_else(|| by_id(&provider).map(|p| p.model.to_string()))
         .unwrap_or_default();
-    let use_model = normalize_model_id(&provider, &raw_model);
+    let use_model = image_model(cfg, &provider, &raw_model, messages)?;
 
     if by_id(&provider).map(|p| p.kind) == Some("anthropic") {
         let system = messages

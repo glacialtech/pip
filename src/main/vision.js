@@ -35,7 +35,8 @@ async function describe({ cfg, image, question, signal, ensureLocal }) {
     messages: [
       { role: 'system', content: 'You are the eyes for another assistant that cannot see. Describe this screenshot factually and concisely: '
         + 'the app or window in front, window titles, the important visible text, buttons and controls with their approximate position as screen fractions like (0.82, 0.05), '
-        + 'open dialogs, errors and selections. Quote short on-screen text exactly. Do not speculate or give advice. Under 220 words.' },
+        + 'open dialogs, errors and selections. Quote short on-screen text exactly. Do not speculate or give advice. Under 220 words.'
+        + (/game|\bhud\b|playing/i.test(String(question || '')) ? ' For game scenes, prioritize game identity/confidence, play/menu state, readable HUD values, objective text, player/camera, terrain, visible actors/hazards and displayed controls. Say unknown for unreadable or hidden state; one frame cannot prove motion.' : '') },
       { role: 'user', content: [
         { type: 'text', text: `The user asked: ${String(question || 'What is on my screen?').slice(0, 600)}` },
         { type: 'image_url', image_url: { url: image } }

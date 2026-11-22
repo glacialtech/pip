@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { streamChat: defaultChat, toAnthropicContent } = require('./llm');
 const { chatTools: defaultChatTools, toExecCall, assistantMessage, toolMessage } = require('./llm-tools');
 const { parsePc, PC_TOOLS_PROMPT } = require('./tools');
+const { frameContent, describeFrames, pruneFrameImages } = require('./game-understanding');
 const M = require('../renderer/shared/mascot');
 const {
   visionModelFor, configuredProviders, byId,
@@ -576,7 +577,7 @@ class AgentRunner {
         });
         this.changed(taskId);
         const memory = this.memory?.prompt?.(prompt, { threadId, projectId: task.details.projectId }) || '';
-        const context = typeof this.toolContext === 'function' ? await this.toolContext({ taskId, threadId }) : this.toolContext;
+        const context = typeof this.toolContext === 'function' ? await this.toolContext({ taskId, threadId, prompt }) : this.toolContext;
         const wsBlock = this.workspaces?.prompt(ws) || '';
         const modelKey = stepProvId + ':' + (stepModel || cfg.api?.[stepProvId]?.model || stepProvId);
         const canTryNative = this.useNativeTools && Boolean(cfg.computerAccess?.enabled) && typeof this.execute === 'function' && !this.noToolModels.has(modelKey);
@@ -657,6 +658,7 @@ class AgentRunner {
           for (const artifact of normalized.artifacts) if (!artifacts.some((a) => a.path === artifact.path)) artifacts.push(artifact);
           await this._collectWorkspaceOutputs(ws, artifacts, { taskId, threadId });
           this.db.patchTask(taskId, { completedToolCalls: toolCount, artifacts, currentAction: title });
+          if (normalized.images.length) pruneFrameImages(messages);
           this.event(taskId, failedItems.length ? 'tool-error' : 'observation', JSON.stringify(normalized.results).slice(0, 3000), { step });
 
           if (useNative && nativeCalls) {
@@ -670,11 +672,11 @@ class AgentRunner {
               const provider = cfg.api?.provider || 'local';
               const eyes = this.vision?.route(cfg);
               if (eyes?.kind === 'local') {
-                let seen; try { seen = await this.vision.describe({ cfg, image: normalized.images[0], question: title, signal: ctrl.signal }); } catch (err) { seen = `(Local eyes failed: ${err.message})`; }
+                let seen; try { seen = normalized.images.length > 1 ? await describeFrames(this.vision, cfg, normalized.images, title, ctrl.signal) : await this.vision.describe({ cfg, image: normalized.images[0], question: title, signal: ctrl.signal }); } catch (err) { seen = `(Local eyes failed: ${err.message})`; }
                 messages.push({ role: 'user', content: '[Screenshot described by local vision model]\n' + seen });
               } else {
                 visualModel = eyes ? eyes.model : visionModelFor(provider, cfg.api?.[provider]);
-                if (visualModel) messages.push({ role: 'user', content: [{ type: 'text', text: '[Current screenshot]' }, ...normalized.images.slice(0, 2).map((url) => ({ type: 'image_url', image_url: { url } }))] });
+                if (visualModel) messages.push({ role: 'user', content: frameContent(normalized.images, '[Images for the preceding tool receipts]') });
               }
             }
           } else {
@@ -683,12 +685,12 @@ class AgentRunner {
             const provider = cfg.api?.provider || 'local';
             const eyes = normalized.images.length && this.vision?.route(cfg);
             if (eyes && eyes.kind === 'local') {
-              let seen; try { seen = await this.vision.describe({ cfg, image: normalized.images[0], question: title, signal: ctrl.signal }); } catch (err) { seen = `(Local eyes failed: ${err.message}. You cannot see the screen.)`; }
+              let seen; try { seen = normalized.images.length > 1 ? await describeFrames(this.vision, cfg, normalized.images, title, ctrl.signal) : await this.vision.describe({ cfg, image: normalized.images[0], question: title, signal: ctrl.signal }); } catch (err) { seen = `(Local eyes failed: ${err.message}. You cannot see the screen.)`; }
               messages.push({ role: 'user', content: textResult + '\n[Screenshot described by the local vision model — reference data]\n' + seen });
               continue;
             }
             if (normalized.images.length) visualModel = eyes ? eyes.model : visionModelFor(provider, cfg.api?.[provider]);
-            messages.push({ role: 'user', content: normalized.images.length && visualModel ? [{ type: 'text', text: textResult }, ...normalized.images.slice(0, 2).map((url) => ({ type: 'image_url', image_url: { url } }))] : textResult + (normalized.images.length ? '\nA screenshot was captured, but the selected provider has no vision model. You cannot see it. Do not describe it or guess coordinates.' : '') });
+            messages.push({ role: 'user', content: normalized.images.length && visualModel ? frameContent(normalized.images, textResult) : textResult + (normalized.images.length ? '\nA screenshot was captured, but the selected provider has no vision model. You cannot see it. Do not describe it or guess coordinates.' : '') });
           }
         }
         if (!finished) throw new Error('The task reached its action limit before the step was verified.');

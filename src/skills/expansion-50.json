@@ -1,0 +1,252 @@
+[
+  {
+    "name": "windows-troubleshooting",
+    "category": "desktop",
+    "example": "Diagnose this Windows error"
+  },
+  {
+    "name": "app-navigation",
+    "category": "desktop",
+    "example": "Find the export menu inside this app"
+  },
+  {
+    "name": "browser-search",
+    "category": "desktop",
+    "example": "Search the web for this error message"
+  },
+  {
+    "name": "youtube-navigation",
+    "category": "desktop",
+    "example": "Find a YouTube video explaining recursion"
+  },
+  {
+    "name": "discord-navigation",
+    "category": "desktop",
+    "example": "Find a Discord user to open their conversation"
+  },
+  {
+    "name": "file-organization",
+    "category": "desktop",
+    "example": "Organize these files by project"
+  },
+  {
+    "name": "safe-bulk-rename",
+    "category": "desktop",
+    "example": "Bulk rename these photos with sequential numbers"
+  },
+  {
+    "name": "download-management",
+    "category": "desktop",
+    "example": "Find my downloaded file"
+  },
+  {
+    "name": "clipboard-formatting",
+    "category": "desktop",
+    "example": "Clean up this pasted text into a table"
+  },
+  {
+    "name": "screenshot-analysis",
+    "category": "desktop",
+    "example": "Analyze this screenshot"
+  },
+  {
+    "name": "code-debugging",
+    "category": "coding",
+    "example": "Debug this function"
+  },
+  {
+    "name": "code-review",
+    "category": "coding",
+    "example": "Review this code for bugs"
+  },
+  {
+    "name": "code-explanation",
+    "category": "coding",
+    "example": "Explain this function"
+  },
+  {
+    "name": "code-refactoring",
+    "category": "coding",
+    "example": "Refactor this module"
+  },
+  {
+    "name": "test-planning",
+    "category": "coding",
+    "example": "Create a test plan for this feature"
+  },
+  {
+    "name": "git-workflows",
+    "category": "coding",
+    "example": "Resolve this Git merge conflict"
+  },
+  {
+    "name": "api-debugging",
+    "category": "coding",
+    "example": "Debug this API request"
+  },
+  {
+    "name": "sql-analysis",
+    "category": "coding",
+    "example": "Explain this SQL query"
+  },
+  {
+    "name": "regex-workbench",
+    "category": "coding",
+    "example": "Build a regex for these examples"
+  },
+  {
+    "name": "terminal-troubleshooting",
+    "category": "coding",
+    "example": "Fix this PowerShell error"
+  },
+  {
+    "name": "data-cleaning",
+    "category": "data-media",
+    "example": "Clean this dataset"
+  },
+  {
+    "name": "csv-workflows",
+    "category": "data-media",
+    "example": "Convert this CSV file to a clean table"
+  },
+  {
+    "name": "spreadsheet-formulas",
+    "category": "data-media",
+    "example": "Fix this Excel formula"
+  },
+  {
+    "name": "chart-selection",
+    "category": "data-media",
+    "example": "Choose a chart for this data"
+  },
+  {
+    "name": "document-outlining",
+    "category": "data-media",
+    "example": "Outline a report about this project"
+  },
+  {
+    "name": "document-editing",
+    "category": "data-media",
+    "example": "Edit this document for clarity"
+  },
+  {
+    "name": "pdf-reading",
+    "category": "data-media",
+    "example": "Read this PDF and summarize its findings"
+  },
+  {
+    "name": "presentation-storytelling",
+    "category": "data-media",
+    "example": "Plan a presentation for this project"
+  },
+  {
+    "name": "image-critique",
+    "category": "data-media",
+    "example": "Critique this image composition"
+  },
+  {
+    "name": "video-analysis",
+    "category": "data-media",
+    "example": "Summarize this video"
+  },
+  {
+    "name": "task-breakdown",
+    "category": "productivity",
+    "example": "Break this task down"
+  },
+  {
+    "name": "project-planning",
+    "category": "productivity",
+    "example": "Plan this project"
+  },
+  {
+    "name": "meeting-notes",
+    "category": "productivity",
+    "example": "Turn this meeting transcript into notes"
+  },
+  {
+    "name": "decision-comparison",
+    "category": "productivity",
+    "example": "Compare these options"
+  },
+  {
+    "name": "note-organization",
+    "category": "productivity",
+    "example": "Organize these notes by topic"
+  },
+  {
+    "name": "study-coaching",
+    "category": "productivity",
+    "example": "Help me study recursion"
+  },
+  {
+    "name": "language-practice",
+    "category": "productivity",
+    "example": "Practice my English"
+  },
+  {
+    "name": "technical-writing",
+    "category": "productivity",
+    "example": "Write a technical guide for this setup"
+  },
+  {
+    "name": "email-drafting",
+    "category": "productivity",
+    "example": "Draft an email about this update"
+  },
+  {
+    "name": "calendar-planning",
+    "category": "productivity",
+    "example": "Plan my week with time blocks"
+  },
+  {
+    "name": "whisper-troubleshooting",
+    "category": "systems",
+    "example": "Fix this Whisper transcription error"
+  },
+  {
+    "name": "voice-troubleshooting",
+    "category": "systems",
+    "example": "Fix the wrong TTS voice"
+  },
+  {
+    "name": "ollama-troubleshooting",
+    "category": "systems",
+    "example": "Fix this Ollama connection error"
+  },
+  {
+    "name": "local-model-selection",
+    "category": "systems",
+    "example": "Choose a local model for my PC"
+  },
+  {
+    "name": "pc-performance-diagnosis",
+    "category": "systems",
+    "example": "Diagnose high RAM usage"
+  },
+  {
+    "name": "screen-guidance",
+    "category": "systems",
+    "example": "Point at the button on my screen"
+  },
+  {
+    "name": "whiteboard-explanations",
+    "category": "systems",
+    "example": "Explain recursion on the whiteboard"
+  },
+  {
+    "name": "automation-design",
+    "category": "systems",
+    "example": "Design an automation for this workflow"
+  },
+  {
+    "name": "privacy-review",
+    "category": "systems",
+    "example": "Review this data flow for privacy"
+  },
+  {
+    "name": "incident-triage",
+    "category": "systems",
+    "example": "Triage this service outage"
+  }
+]

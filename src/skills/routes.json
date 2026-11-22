@@ -1,0 +1,269 @@
+[
+  {
+    "name": "roblox-game-understanding",
+    "pattern": "\\broblox\\b",
+    "exclude": "\\b(luau|lua|scripts?|localscript|modulescript|studio|executors?|exploit\\w*|jni|jvm|mods?|modding|neoforge|fabric|mixins?|gradle|debug|code|plugin|cheats?|trainer|memory|api)\\b"
+  },
+  {
+    "name": "minecraft-game-understanding",
+    "pattern": "\\bminecraft\\b",
+    "exclude": "\\b(luau|lua|scripts?|localscript|modulescript|studio|executors?|exploit\\w*|jni|jvm|mods?|modding|neoforge|fabric|mixins?|gradle|debug|code|plugin|cheats?|trainer|memory|api)\\b"
+  },
+  {
+    "name": "jni-jvm-debugging",
+    "pattern": "\\b(jni|jvm crash|jni env|java native interface|native java integration)\\b"
+  },
+  {
+    "name": "game-scripting-runtimes",
+    "pattern": "\\b((?:script|roblox|lua|luau|game) executors?|scripting runtimes?|embedded luau|executor compatibility)\\b"
+  },
+  {
+    "name": "game-memory-analysis",
+    "pattern": "\\b(memory cheat(?:ing|s)?|cheat engine|game memory|memory scans?|pointer chains?|game trainers?|trainer debugging)\\b"
+  },
+  {
+    "name": "roblox-luau-development",
+    "pattern": "\\b(roblox|luau|localscript|roblox studio)\\b"
+  },
+  {
+    "name": "minecraft-client-modding",
+    "pattern": "\\b(minecraft|neoforge|fabric mod(?:ding)?|minecraft clients?)\\b"
+  },
+  {
+    "name": "game-cheat-development",
+    "pattern": "\\b(game cheats?|cheats? for (?:a |this |the )?games?|make (?:me )?a cheat for|game trainers?|god mode|infinite ammo|unlimited (?:health|ammo|money)|(?:edit|modify) (?:a |the |this )?game save|mod (?:this|my|the) game)\\b"
+  },
+  {
+    "name": "pc-game-understanding",
+    "pattern": "\\b(robloxplayerbeta|minecraft java edition|minecraft bedrock|fortnite|fortniteclient|league of legends|valorant|valorant-win64-shipping|world of warcraft|wow retail|wow classic|genshin impact|genshinimpact|honkai: star rail|honkai star rail|star rail|starrail|overwatch 2|counter-strike 2|counter strike 2|cs2|dota 2|dota2|pubg: battlegrounds|pubg|pubg battlegrounds|tslgame|apex legends|r5apex|rainbow six siege|rainbowsix|r6 siege|call of duty / warzone|call of duty|warzone|cod hq|rustclient|grand theft auto v|gta v|gta 5|gta5|rocket league|rocketleague|destiny 2|destiny2|marvel rivals|marvelrivals|team fortress 2|tf2|war thunder|warthunder|path of exile|poe 1|path of exile 2|poe2|poe 2|diablo iv|diablo 4|final fantasy xiv online|final fantasy xiv|ffxiv|ff14|lost ark|lostark|black desert|blackdesert|the sims 4|sims 4|ts4_x64|stardew valley|stardewvalley|tmodloader|palworld-win64-shipping|ark: survival ascended|ark survival ascended|arkascended|project zomboid|projectzomboid|7 days to die|7daystodie|dead by daylight|deadbydaylight|helldivers 2|helldivers2|baldur's gate 3|baldur s gate 3|baldurs gate 3|bg3|elden ring|eldenring|cyberpunk 2077|cyberpunk2077|red dead redemption 2|rdr2|the elder scrolls v: skyrim|skyrim|skyrim special edition|skyrimse|factorygame|sid meier's civilization vi|civilization vi|civilization 6|civ6|civ 6|hearts of iron iv|hearts of iron 4|hoi4)\\b|\\b(rust|deadlock|factorio|satisfactory|valheim|palworld|dayz|terraria|warframe|overwatch)\\b.*\\b(game|gameplay|playing|screen|hud|quest|inventory|objective|how to play)\\b|\\b(game|gameplay|playing|screen|hud|quest|inventory|objective|how to play)\\b.*\\b(rust|deadlock|factorio|satisfactory|valheim|palworld|dayz|terraria|warframe|overwatch)\\b",
+    "exclude": "\\b(luau|lua|scripts?|localscript|modulescript|studio|executors?|exploit\\w*|jni|jvm|mods?|modding|neoforge|fabric|mixins?|gradle|debug|code|plugin|cheats?|trainer|memory|api)\\b|\\b(borrow checker|rust compiler|rust programming|cargo|rustc)\\b"
+  },
+  {
+    "name": "reverse-engineer-anything",
+    "pattern": "\\b(reverse[ -]engineer(?:ing)?|decompil\\w*|disassembl\\w*|ghidra|ida(?: pro)?|rea|nativeaot|il2cpp|firmware|asar|apk|binary analysis)\\b|\\.(exe|dll|elf|wasm|pyc)\\b"
+  },
+  {
+    "name": "game-understanding",
+    "pattern": "\\b(gameplay|video games?|in this game|this game|what game|playing|game screen|boss fight|quest|hud|health bar|minimap|cooldown)\\b"
+  },
+  {
+    "name": "interaction-design",
+    "pattern": "\\b(microinteractions?|transitions?|reduced motion|animation|animations|ui jitter|loading states?|gestures?)\\b"
+  },
+  {
+    "name": "design-system-patterns",
+    "pattern": "\\b(design systems?|design tokens?|component librar(?:y|ies)|theming|theme switching|spacing scale)\\b"
+  },
+  {
+    "name": "web-design-guidelines",
+    "pattern": "\\b(accessibility|a11y|wcag|keyboard navigation|audit (?:my |the )?(?:ui|ux|design|website)|review (?:my |the )?(?:ui|ux|design|website))\\b"
+  },
+  {
+    "name": "frontend-design",
+    "pattern": "\\b(frontend|front-end|landing page|redesign|visual design|typography|less ai|anti-slop)\\b"
+  },
+  {
+    "name": "ui-ux-pro-max",
+    "pattern": "\\b(ui|ux|ui/ux|user interface|user experience|responsive layout|navigation design|form design|dashboard design)\\b"
+  },
+  {
+    "name": "windows-troubleshooting",
+    "pattern": "\\b(windows (?:error|problem|troubleshoot\\w*)|event viewer|app won.t (?:open|start)|application crash)\\b"
+  },
+  {
+    "name": "app-navigation",
+    "pattern": "\\b(navigate (?:inside|within|to)|find (?:the )?(?:export menu|menu|button|panel)|where is (?:the )?(?:menu|button|panel))\\b"
+  },
+  {
+    "name": "browser-search",
+    "pattern": "\\b(search (?:the )?web|web search|google (?:this|for)|find sources for)\\b"
+  },
+  {
+    "name": "youtube-navigation",
+    "pattern": "\\b(youtube (?:video|search|channel|playlist)|find (?:me )?(?:a |the )?youtube|find a video on youtube)\\b"
+  },
+  {
+    "name": "discord-navigation",
+    "pattern": "\\b(discord (?:dm|user|channel|conversation)|dm (?:a |the )?(?:user|person)|find .{1,40} on discord)\\b"
+  },
+  {
+    "name": "file-organization",
+    "pattern": "\\b(organize (?:my |these |the )?files|sort (?:my |these |the )?files|tidy (?:my |the )?folder)\\b"
+  },
+  {
+    "name": "safe-bulk-rename",
+    "pattern": "\\b(bulk renam\\w*|batch renam\\w*|rename (?:these|multiple|all) files)\\b"
+  },
+  {
+    "name": "download-management",
+    "pattern": "\\b(manage (?:my )?downloads|find (?:my |the )?downloaded file|organize (?:my )?downloads|partial download)\\b"
+  },
+  {
+    "name": "clipboard-formatting",
+    "pattern": "\\b(format (?:this |my |the )?(?:clipboard|pasted text)|clean up (?:this )?pasted text|clipboard formatting)\\b"
+  },
+  {
+    "name": "screenshot-analysis",
+    "pattern": "\\b(analy[sz]e (?:this |the )?screenshot|read (?:this |the )?screenshot|screenshot analysis)\\b"
+  },
+  {
+    "name": "code-debugging",
+    "pattern": "\\b(debug (?:this |my |the )?(?:code|function|crash)|stack trace|reproducible bug)\\b"
+  },
+  {
+    "name": "code-review",
+    "pattern": "\\b(code review|review (?:this |my |the )?(?:code|diff|pull request|pr))\\b"
+  },
+  {
+    "name": "code-explanation",
+    "pattern": "\\b(explain (?:this |the )?(?:code|function|class)|walk through (?:this |the )?code)\\b"
+  },
+  {
+    "name": "code-refactoring",
+    "pattern": "\\b(refactor (?:this |my |the )?(?:code|function|module|class)|code refactoring)\\b"
+  },
+  {
+    "name": "test-planning",
+    "pattern": "\\b(test plan|test strategy|what should (?:i|we) test|design tests|testing strategy)\\b"
+  },
+  {
+    "name": "git-workflows",
+    "pattern": "\\b(git (?:branch|merge|rebase|conflict|workflow|commit)|resolve merge conflicts)\\b"
+  },
+  {
+    "name": "api-debugging",
+    "pattern": "\\b(api (?:error|debugging|failure|request)|debug (?:this |the )?api|http (?:400|401|403|404|405|429|500|502|503))\\b"
+  },
+  {
+    "name": "sql-analysis",
+    "pattern": "\\b(sql (?:query|analysis|join|explain)|explain (?:this |the )?sql|optimi[sz]e (?:this |the )?query)\\b"
+  },
+  {
+    "name": "regex-workbench",
+    "pattern": "\\b(regex|regular expression)\\b"
+  },
+  {
+    "name": "terminal-troubleshooting",
+    "pattern": "\\b(terminal (?:error|problem)|shell (?:error|quoting)|powershell error|command not found|command won.t run)\\b"
+  },
+  {
+    "name": "data-cleaning",
+    "pattern": "\\b(clean (?:this |the |my )?(?:data|dataset)|data cleaning|deduplicate (?:this |the )?data)\\b"
+  },
+  {
+    "name": "csv-workflows",
+    "pattern": "\\b(csv (?:file|import|export|convert|workflow)|convert .{1,25} to csv)\\b"
+  },
+  {
+    "name": "spreadsheet-formulas",
+    "pattern": "\\b(spreadsheet formula|excel formula|google sheets formula|fix (?:this |the )?formula)\\b"
+  },
+  {
+    "name": "chart-selection",
+    "pattern": "\\b(choose (?:a |the )?chart|which chart|chart selection|visuali[sz]e (?:this |the )?data)\\b"
+  },
+  {
+    "name": "document-outlining",
+    "pattern": "\\b(outline (?:a |my |the |this )?(?:document|report|article|proposal)|document outline|report outline)\\b"
+  },
+  {
+    "name": "document-editing",
+    "pattern": "\\b(edit (?:this |my |the )?(?:document|article|report|draft)|proofread|copyedit)\\b"
+  },
+  {
+    "name": "pdf-reading",
+    "pattern": "\\b(read (?:this |the |a )?pdf|summari[sz]e (?:this |the )?pdf|pdf (?:reading|text extraction))\\b"
+  },
+  {
+    "name": "presentation-storytelling",
+    "pattern": "\\b(presentation (?:story|outline|narrative)|slide deck|plan (?:a |the )?presentation)\\b"
+  },
+  {
+    "name": "image-critique",
+    "pattern": "\\b(critique (?:this |the |my )?image|image critique|review (?:this |the )?(?:photo|illustration|poster))\\b"
+  },
+  {
+    "name": "video-analysis",
+    "pattern": "\\b(video analysis|summari[sz]e (?:this |the |a )?video|analy[sz]e (?:this |the |a )?video|video transcript)\\b"
+  },
+  {
+    "name": "task-breakdown",
+    "pattern": "\\b(break (?:this |the )?task down|break down (?:this |the )?task|task breakdown|turn this into steps)\\b"
+  },
+  {
+    "name": "project-planning",
+    "pattern": "\\b(project plan|plan (?:this |my |the |a )?project|project milestones|implementation roadmap)\\b"
+  },
+  {
+    "name": "meeting-notes",
+    "pattern": "\\b(meeting (?:notes|minutes|transcript)|summari[sz]e (?:this |the )?meeting)\\b"
+  },
+  {
+    "name": "decision-comparison",
+    "pattern": "\\b(compare (?:these |the )?options|decision matrix|help me decide|weigh (?:the )?tradeoffs)\\b"
+  },
+  {
+    "name": "note-organization",
+    "pattern": "\\b(organize (?:my |these |the )?notes|note organi[sz]ation|merge (?:these |my )?notes)\\b"
+  },
+  {
+    "name": "study-coaching",
+    "pattern": "\\b(help me study|study plan|quiz me|teach me .{1,40} step by step)\\b"
+  },
+  {
+    "name": "language-practice",
+    "pattern": "\\b(language practice|practice (?:my )?(?:english|hungarian|german|spanish|french)|correct my (?:english|grammar))\\b"
+  },
+  {
+    "name": "technical-writing",
+    "pattern": "\\b(technical writing|write (?:a |the )?(?:tutorial|how-to|technical guide)|document (?:this |the )?(?:api|setup|procedure))\\b"
+  },
+  {
+    "name": "email-drafting",
+    "pattern": "\\b(draft (?:an? |the )?(?:email|reply)|write (?:an? |the )?email|email draft)\\b"
+  },
+  {
+    "name": "calendar-planning",
+    "pattern": "\\b(plan (?:my |the )?(?:calendar|week|day)|calendar planning|time blocking|schedule (?:my )?(?:week|day))\\b"
+  },
+  {
+    "name": "whisper-troubleshooting",
+    "pattern": "\\b(whisper (?:error|problem|troubleshoot\\w*)|transcription (?:failed|error|404)|stt:transcribe)\\b"
+  },
+  {
+    "name": "voice-troubleshooting",
+    "pattern": "\\b(tts (?:error|voice|problem)|voice (?:sounds wrong|not working|troubleshoot\\w*)|microsoft tts|wrong voice)\\b"
+  },
+  {
+    "name": "ollama-troubleshooting",
+    "pattern": "\\b(ollama (?:connection error|error|problem|not working|troubleshoot\\w*)|can.t reach (?:my |the )?local model|local model won.t (?:load|start))\\b"
+  },
+  {
+    "name": "local-model-selection",
+    "pattern": "\\b(choose (?:a |my )?local model|local model selection|which ollama model|pick (?:a |an )?ollama model)\\b"
+  },
+  {
+    "name": "pc-performance-diagnosis",
+    "pattern": "\\b(pc performance|high (?:ram|cpu|memory)|memory usage|ram usage|cpu usage|memory leak)\\b"
+  },
+  {
+    "name": "screen-guidance",
+    "pattern": "\\b(point (?:an? arrow )?at|highlight (?:the |this )?(?:button|control|code)|guide me (?:on|through) (?:this |the )?(?:screen|app))\\b"
+  },
+  {
+    "name": "whiteboard-explanations",
+    "pattern": "\\b(whiteboard explanation|explain .{1,60} (?:on|with) (?:a |the )?whiteboard|draw (?:me )?(?:a )?diagram of)\\b"
+  },
+  {
+    "name": "automation-design",
+    "pattern": "\\b(automation design|automate (?:this |the )?workflow|design (?:an? )?automation|repeatable workflow)\\b"
+  },
+  {
+    "name": "privacy-review",
+    "pattern": "\\b(privacy review|privacy audit|review (?:this |the )?data flow|sensitive data exposure)\\b"
+  },
+  {
+    "name": "incident-triage",
+    "pattern": "\\b(incident triage|service outage|production incident|triage (?:this |the )?(?:incident|outage))\\b"
+  }
+]
