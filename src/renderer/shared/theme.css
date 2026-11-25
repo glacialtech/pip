@@ -6,10 +6,10 @@
   --accent: #4c8dff; --accent-ink: #04102a; --good: #35c759; --warn: #ffd34e; --bad: #ff5f57;
   --radius: 16px; --radius-sm: 10px; --radius-pill: 999px;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --mono: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace; color-scheme: dark;
+  --mono: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; }
+html, body { margin: 0; background: transparent !important; background-color: rgba(0, 0, 0, 0) !important; }
 body { font-family: var(--font); color: var(--text); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; }
 button { -webkit-app-region: no-drag; }

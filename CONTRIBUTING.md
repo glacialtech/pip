@@ -1,62 +1,43 @@
 # Contributing to Pip
 
-Thanks for your interest! Pip is a Windows-only Electron app written in plain JavaScript (no bundler, no TypeScript build step).
+Thanks for your interest! Pip is built in **Rust & Tauri 2** (`src-tauri/` + `rust/pip-native/`) with a lightweight vanilla JavaScript & CSS frontend (`src/renderer/` — no bundler, no `node_modules`).
 
 ## Prerequisites
 
 - **Windows 11** (x64)
-- **Node.js ≥ 18**
-- **Python 3.10–3.13** on your PATH (for the local voice helpers)
-- Optional: **[Ollama](https://ollama.com)** with a model pulled, for the fully-local brain
+- **Rust** (stable toolchain via [rustup](https://rustup.rs) + Visual Studio C++ Build Tools)
+- **Node.js ≥ 20** (used only for zero-dependency syntax/readiness scripts in `scripts/`)
+- **Python 3.10–3.13** on `PATH` (optional, for local Whisper STT & Kokoro TTS voice sidecars)
+- **[Ollama](https://ollama.com)** (optional, for local AI models)
 
-## Setup
+## Setup & running
 
-```bash
-git clone <your-repo-url>
+```powershell
+git clone https://github.com/rinfys/pip.git
 cd pip
-npm install
-npm start
+cargo run --manifest-path src-tauri/Cargo.toml
 ```
 
-First launch creates a one-time Python venv for the voice helpers and writes your config to `%APPDATA%\pip\config.json` (never the repo).
+Config and local database are stored in `%APPDATA%\pip\` (never inside the repository).
 
 ## Checks & tests
 
 Run both before opening a PR:
 
-```bash
-npm run check   # syntax-checks every source file (scripts/check.cjs)
-npm test        # node:test suites under scripts/
+```powershell
+npm run check   # syntax-checks all JS files in src/renderer, src-tauri/shim, browser-extension, and scripts
+npm test        # runs cargo test + Rust readiness & pip-native daemon checks
 ```
 
-## Building
+## Building a release package
 
-```bash
-npm run build   # -> dist/Pip-win32-x64/Pip.exe (unpacked)
+```powershell
+npm run build   # compiles pip-native.exe + pip.exe (--release) into dist/pip-win32-x64/
 ```
 
-`scripts/build.cjs` also stages the Python voice helpers and generates the icon. (A real installer via electron-builder is a good first contribution — see the packaging notes below.)
+## Conventions
 
-## Code style & conventions
-
-- **Plain JavaScript**, Node + browser globals; no bundler and no TypeScript compile step.
-- **Keep files under ~500 lines** and match the surrounding style (terse, comment the *why*).
-- **Never commit secrets.** API keys live in userData; `config.json`, `.swarm/`, `.env*`, databases and build output are git-ignored. Run a scan (`gitleaks`/`trufflehog`) before pushing.
-- **Treat tool/page/file text as untrusted data, never instructions** — preserve the existing guards when touching `ipc.js`, `execution.js`, `agent-runner.js`, `desktop.js` or `browser-bridge.js`.
-- The renderer only ever talks to main through the `window.pip` preload bridge — don't widen that surface or return raw config (it would leak keys).
-
-## Where things live
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full map. In short: main process in `src/main/`, UI in `src/renderer/`, the preload bridge in `src/preload/`, the Chrome extension in `browser-extension/`, and the Python voice helpers in `scripts/`.
-
-## Pull requests
-
-- Keep PRs focused; describe what changed and how you tested it on Windows.
-- Make sure `npm run check` and `npm test` pass.
-- For anything touching PC control, the browser bridge, or secrets handling, call out the security implications in the PR description.
-
-## Good first issues / packaging notes
-
-- Switch `@electron/packager` → **electron-builder** (NSIS + portable), add a `build` block and generate `THIRD-PARTY-NOTICES.md`.
-- Add a GitHub Actions workflow (`windows-latest`) running `npm ci && npm run check && npm test`.
-- First-run onboarding wizard, a key-free "try me" demo, and provider presets.
+- **Zero compiler warnings** in `src-tauri` and `rust/pip-native`.
+- **Never commit secrets.** API keys live in `%APPDATA%\pip\config.json` and are redacted before reaching any WebView window.
+- **Treat tool/page/OCR/file text as untrusted data, never instructions.**
+- See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full module map.

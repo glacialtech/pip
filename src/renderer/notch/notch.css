@@ -17,12 +17,12 @@ svg { flex: 0 0 auto; }
   position: absolute; top: 0; left: 50%; transform: translateX(-50%);
   width: 118px; height: 11px; overflow: hidden;
   color: var(--tx); background: #000; border-radius: 0 0 7px 7px;
-  box-shadow: 0 5px 14px rgba(0,0,0,.4);
+  box-shadow: none; color-scheme: dark;
   transition: width .46s cubic-bezier(.2,1.1,.3,1), height .46s cubic-bezier(.2,1.1,.3,1), border-radius .4s, box-shadow .3s, top .4s, background .3s;
 }
 .notch.bump { animation: bump .5s cubic-bezier(.2,1.4,.3,1); }
 .notch.instant, .notch.instant * { transition: none !important; }
-.notch.expanded { width: 480px; height: 188px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.04); }
+.notch.expanded { width: 480px; height: 188px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .notch.expanded.quick-active { width: 660px; height: 196px; border-radius: 0 0 32px 32px; }
 
 /* Collapsed = a plain black bar with no content; its only job is to open the notch. */
@@ -627,7 +627,7 @@ button:focus-visible { outline: 2px solid var(--st); outline-offset: 2px; }
   background: #000;
   border: 0;
   outline: 0;
-  box-shadow: 0 8px 22px rgba(0,0,0,.6);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -657,7 +657,7 @@ button:focus-visible { outline: 2px solid var(--st); outline-offset: 2px; }
   padding: 22px 0 6px;
   border-radius: 0 0 18px 18px;
   background: #000;
-  box-shadow: 0 14px 32px rgba(0,0,0,.68);
+  box-shadow: inset 0 -1px 0 rgba(255,255,255,.06);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -721,7 +721,7 @@ button:focus-visible { outline: 2px solid var(--st); outline-offset: 2px; }
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65), 0 0 24px -4px color-mix(in srgb, var(--job-color, #4c8dff) 26%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   display: flex;
   flex-direction: column;
   gap: 6px;

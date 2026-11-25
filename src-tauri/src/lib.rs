@@ -61,6 +61,7 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
         .title("pip")
         .decorations(false)
         .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
@@ -77,6 +78,7 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = *BOOT_START;
+    std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0");
     let smoke_mode = std::env::var("PIP_SMOKE").is_ok();
     let app_state = AppState::new(user_data_dir());
     if smoke_mode {
@@ -215,10 +217,6 @@ pub fn run() {
             ipc::providers_health,
             ipc::audio_models,
             ipc::audio_voices,
-            ipc::account_auth,
-            ipc::account_status,
-            ipc::account_logout,
-            ipc::account_checkout,
             // db: threads / messages / projects
             ipc::threads_list,
             ipc::threads_create,

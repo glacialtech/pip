@@ -78,7 +78,7 @@ fn start_cursor_loop(app: AppHandle) {
 fn register_hotkeys(app: &AppHandle) {
     let cfg = app.state::<AppState>().config.lock().raw();
     let gs = app.global_shortcut();
-    let mut bind = |accel: &str, action: &'static str| {
+    let bind = |accel: &str, action: &'static str| {
         if accel.is_empty() {
             return;
         }

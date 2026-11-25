@@ -53,7 +53,28 @@ impl Default for AudioState {
 static AUDIO_STATE: Lazy<Arc<Mutex<AudioState>>> = Lazy::new(|| Arc::new(Mutex::new(AudioState::default())));
 
 fn find_project_root() -> PathBuf {
-    // Current dir or parent dirs looking for scripts/
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for cand in [
+                dir.to_path_buf(),
+                dir.join("resources").join("runtime"),
+                dir.join("resources"),
+            ] {
+                if cand.join("scripts").exists() {
+                    return cand;
+                }
+            }
+            let mut anc = dir.parent();
+            for _ in 0..4 {
+                if let Some(p) = anc {
+                    if p.join("scripts").exists() {
+                        return p.to_path_buf();
+                    }
+                    anc = p.parent();
+                }
+            }
+        }
+    }
     let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     if cur.join("scripts").exists() {
         return cur;
@@ -63,7 +84,12 @@ fn find_project_root() -> PathBuf {
             return parent.to_path_buf();
         }
     }
-    PathBuf::from(r"C:\Users\rinfy\Documents\glacial")
+    if let Some(manifest_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        if manifest_root.join("scripts").exists() {
+            return manifest_root.to_path_buf();
+        }
+    }
+    cur
 }
 
 fn python_executable(root: &Path) -> PathBuf {

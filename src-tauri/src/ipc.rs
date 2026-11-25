@@ -2,13 +2,14 @@
 //!
 //! Every command takes a single `payload` argument (any JSON value or null), matching
 //! the shim's calling convention. Commands here are the port of the Electron IPC
-//! handlers in src/main/ipc.js + feature-ipc.js. Handlers marked `// STUB(<module>)`
-//! return safe defaults so the renderer boots unchanged; they are replaced as each
-//! backend module is ported.
+//! handlers in src/main/ipc.js + feature-ipc.js.
 #![allow(non_snake_case)]
 
 use crate::state::AppState;
 use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type R = Result<Value, String>;
@@ -197,18 +198,8 @@ pub fn board_idle(app: AppHandle) -> R {
 }
 
 // ---------------------------------------------------------------------------
-// Stubs — replaced as each backend module is ported. Safe defaults only.
+// Audio / Attachments / Screen Walkthroughs / MCP Connections
 // ---------------------------------------------------------------------------
-
-macro_rules! stub {
-    ($name:ident, $module:literal, $ret:expr) => {
-        /// STUB — port from main/$module
-        #[tauri::command]
-        pub fn $name(_payload: Value) -> R {
-            Ok($ret)
-        }
-    };
-}
 
 // providers.js / audio-services.js
 #[tauri::command]
@@ -226,12 +217,6 @@ pub async fn audio_voices(_payload: Value) -> R {
 pub fn audio_status(_payload: Value) -> R {
     Ok(crate::audio::get_status())
 }
-
-// account (providers.js / integrations.js)
-stub!(account_auth, "providers.js", json!({ "ok": false }));
-stub!(account_status, "providers.js", json!({ "signedIn": false }));
-stub!(account_logout, "providers.js", Value::Null);
-stub!(account_checkout, "providers.js", json!({ "ok": false }));
 
 // attachments.js
 #[tauri::command]
@@ -271,7 +256,14 @@ pub fn artifact_reveal(payload: Value) -> R {
     Ok(json!(true))
 }
 
-stub!(artifact_drag, "attachments.js", Value::Null);
+#[tauri::command]
+pub fn artifact_drag(payload: Value) -> R {
+    let id = payload.as_str().unwrap_or("");
+    if !id.is_empty() {
+        let _ = crate::attachments::reveal_artifact(id);
+    }
+    Ok(json!(true))
+}
 
 // screen-context.js / guidance.js
 #[tauri::command]
@@ -291,10 +283,237 @@ pub fn screen_precapture(_payload: Value) -> R {
     Ok(json!(true))
 }
 
-stub!(guide_get, "guidance.js", Value::Null);
-stub!(guide_start, "guidance.js", Value::Null);
-stub!(guide_continue, "guidance.js", Value::Null);
-stub!(guide_stop, "guidance.js", Value::Null);
+fn read_json_vec(file: &Path) -> Vec<Value> {
+    fs::read_to_string(file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn write_json_vec(file: &Path, items: &[Value]) -> Result<(), String> {
+    if let Some(par) = file.parent() {
+        let _ = fs::create_dir_all(par);
+    }
+    let text = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
+    fs::write(file, text).map_err(|e| e.to_string())
+}
+
+async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str) -> Value {
+    let state = app.state::<AppState>();
+    let cfg = state.config.lock().raw();
+    let app_c = app.clone();
+    let shot_res = tokio::task::spawn_blocking(move || crate::desktop::capture_screen_base64(Some(&app_c)))
+        .await
+        .ok()
+        .and_then(Result::ok);
+
+    let Some(shot) = shot_res else {
+        guide["status"] = json!("paused");
+        guide["error"] = json!("Could not capture the screen.");
+        guide["instruction"] = json!("Walkthrough paused: Could not capture the screen.");
+        return guide;
+    };
+
+    let goal = guide.get("goal").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let prev_inst = guide.get("instruction").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let expected = guide.get("expected").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let history = guide.get("history").cloned().unwrap_or(json!([]));
+
+    let system = "You guide a person through the visible desktop, one step at a time. Only use the supplied current screenshot. \
+        Do not click or operate the PC. Return ONLY JSON {\"instruction\":\"...\",\"expected\":\"...\",\"target\":{\"x\":0.5,\"y\":0.5,\"label\":\"...\"}|null,\"completedPrevious\":boolean,\"done\":boolean,\"observation\":\"...\"}. \
+        x/y are screen fractions (0..1). Point at the exact visible control the user should click or adjust next. If the app/page is not visible yet, target:null and explain what to open.";
+    let user_msg = json!({
+        "role": "user",
+        "content": [
+            { "type": "text", "text": format!("Goal: {}\nVerified steps: {}\nPrevious step: {}\nExpected: {}\nUser note: {}\nCurrent screenshot:", goal, history, prev_inst, expected, if note.is_empty() { "(none)" } else { note }) },
+            { "type": "image_url", "image_url": { "url": shot } }
+        ]
+    });
+
+    let mut raw = String::new();
+    let cancel = AtomicBool::new(false);
+    let _ = crate::llm::stream_chat(
+        &cfg,
+        &[json!({ "role": "system", "content": system }), user_msg],
+        None,
+        None,
+        &cancel,
+        &mut |d| raw.push_str(d),
+    )
+    .await;
+
+    let parsed = regex::Regex::new(r"(?s)\{.*\}")
+        .ok()
+        .and_then(|re| re.find(&raw))
+        .and_then(|m| serde_json::from_str::<Value>(m.as_str()).ok());
+
+    if let Some(step_obj) = parsed {
+        let inst = step_obj
+            .get("instruction")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Look at the highlighted area on screen and perform the next step.")
+            .to_string();
+        let exp = step_obj.get("expected").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let done = step_obj.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+        let completed_prev = step_obj.get("completedPrevious").and_then(|v| v.as_bool()).unwrap_or(false);
+        let obs = step_obj.get("observation").and_then(|v| v.as_str()).unwrap_or(&inst).to_string();
+
+        if !expected.is_empty() && completed_prev {
+            if let Some(arr) = guide.get_mut("history").and_then(|v| v.as_array_mut()) {
+                arr.push(json!({ "instruction": prev_inst, "observed": obs, "at": crate::db::now() }));
+            }
+            let cur_step = guide.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
+            guide["step"] = json!(cur_step + 1);
+        }
+
+        let mut valid_target = Value::Null;
+        if let Some(t) = step_obj.get("target").and_then(|v| v.as_object()) {
+            if let (Some(x), Some(y)) = (t.get("x").and_then(|v| v.as_f64()), t.get("y").and_then(|v| v.as_f64())) {
+                if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+                    let lbl = t.get("label").and_then(|v| v.as_str()).unwrap_or("Click here");
+                    valid_target = json!({ "x": x, "y": y, "label": lbl });
+                    if !done {
+                        let from_x = if x > 0.75 { x - 0.12 } else { x + 0.12 };
+                        let from_y = (y - 0.10).max(0.06);
+                        let marks = json!([
+                            { "op": "arrow", "from": [from_x, from_y], "to": [x, y] },
+                            { "op": "ring", "at": [x, y], "r": 0.028, "label": lbl }
+                        ]);
+                        crate::windows::draw_desktop(app, &marks);
+                    }
+                }
+            }
+        }
+
+        guide["instruction"] = json!(inst);
+        guide["expected"] = json!(exp);
+        guide["target"] = valid_target;
+        guide["status"] = json!(if done { "complete" } else { "waiting" });
+        guide["error"] = Value::Null;
+    } else {
+        guide["instruction"] = json!(format!("Step 1 for \"{}\": open the target window or control on screen, then click \"Look again\".", goal));
+        guide["status"] = json!("waiting");
+        guide["error"] = Value::Null;
+    }
+    guide["updatedAt"] = json!(crate::db::now());
+    guide
+}
+
+#[tauri::command]
+pub fn guide_get(payload: Value, state: State<AppState>) -> R {
+    let tid = payload
+        .as_str()
+        .or_else(|| payload.get("threadId").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    if tid.is_empty() {
+        return Ok(Value::Null);
+    }
+    let file = state.user_data_dir.join("walkthroughs.json");
+    let items = read_json_vec(&file);
+    let found = items
+        .into_iter()
+        .rev()
+        .find(|g| g.get("threadId").and_then(|v| v.as_str()) == Some(tid) && g.get("status").and_then(|v| v.as_str()) != Some("stopped"));
+    Ok(found.unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub async fn guide_start(payload: Value, state: State<'_, AppState>, app: AppHandle) -> R {
+    let goal = payload
+        .get("goal")
+        .and_then(|v| v.as_str())
+        .or_else(|| payload.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut tid = payload
+        .get("threadId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if goal.is_empty() {
+        return Err("Describe what you want to learn.".into());
+    }
+    if tid.is_empty() {
+        let title: String = goal.chars().take(48).collect();
+        let thread = state.db.create_thread(Some(&title), None)?;
+        tid = thread.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    }
+    let file = state.user_data_dir.join("walkthroughs.json");
+    let mut items = read_json_vec(&file);
+    for g in items.iter_mut() {
+        if g.get("threadId").and_then(|v| v.as_str()) == Some(&tid) {
+            g["status"] = json!("stopped");
+        }
+    }
+    let id = crate::db::uid();
+    let now_ts = crate::db::now();
+    let initial = json!({
+        "id": id,
+        "threadId": tid,
+        "goal": goal,
+        "status": "observing",
+        "step": 0,
+        "instruction": "Looking at the screen…",
+        "expected": "",
+        "history": [],
+        "target": Value::Null,
+        "createdAt": now_ts,
+        "updatedAt": now_ts
+    });
+    let updated = observe_walkthrough_step(&app, initial, "").await;
+    items.push(updated.clone());
+    if items.len() > 40 {
+        let drain = items.len() - 40;
+        items.drain(0..drain);
+    }
+    let _ = write_json_vec(&file, &items);
+    let _ = app.emit("guide:changed", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn guide_continue(payload: Value, state: State<'_, AppState>, app: AppHandle) -> R {
+    let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let note = payload.get("note").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let file = state.user_data_dir.join("walkthroughs.json");
+    let mut items = read_json_vec(&file);
+    let Some(pos) = items.iter().position(|g| g.get("id").and_then(|v| v.as_str()) == Some(&id)) else {
+        return Err("Walkthrough not found.".into());
+    };
+    let current = items[pos].clone();
+    let updated = observe_walkthrough_step(&app, current, &note).await;
+    items[pos] = updated.clone();
+    let _ = write_json_vec(&file, &items);
+    let _ = app.emit("guide:changed", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn guide_stop(payload: Value, state: State<AppState>, app: AppHandle) -> R {
+    let id = payload
+        .as_str()
+        .or_else(|| payload.get("id").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let file = state.user_data_dir.join("walkthroughs.json");
+    let mut items = read_json_vec(&file);
+    let mut stopped = Value::Null;
+    for g in items.iter_mut() {
+        if g.get("id").and_then(|v| v.as_str()) == Some(id) {
+            g["status"] = json!("stopped");
+            g["updatedAt"] = json!(crate::db::now());
+            stopped = g.clone();
+        }
+    }
+    let _ = write_json_vec(&file, &items);
+    if !stopped.is_null() {
+        let _ = app.emit("guide:changed", &stopped);
+    }
+    Ok(stopped)
+}
 
 // browser-bridge.js
 #[tauri::command]
@@ -314,11 +533,199 @@ pub fn browser_extensionFolder(_payload: Value) -> R {
     Ok(Value::Null)
 }
 
-// integrations.js
-stub!(connections_list, "integrations.js", json!([]));
-stub!(connections_save, "integrations.js", Value::Null);
-stub!(connections_remove, "integrations.js", Value::Null);
-stub!(connections_connect, "integrations.js", json!({ "ok": false }));
+// integrations.js — MCP HTTP connections persistence & discovery
+fn sanitize_connection(c: &Value) -> Value {
+    let has_token = c
+        .get("token")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    json!({
+        "id": c.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "name": c.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+        "url": c.get("url").and_then(|v| v.as_str()).unwrap_or(""),
+        "enabled": c.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        "hasToken": has_token,
+        "state": c.get("state").and_then(|v| v.as_str()).unwrap_or("disconnected"),
+        "message": c.get("message").and_then(|v| v.as_str()).unwrap_or("Connect to load tools"),
+        "toolCount": c.get("toolCount").and_then(|v| v.as_u64()).unwrap_or(0),
+        "tools": c.get("tools").cloned().unwrap_or(json!([]))
+    })
+}
+
+fn validate_mcp_url(raw: &str) -> Result<String, String> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| "Use an HTTP(S) MCP endpoint URL.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Use an HTTP(S) MCP endpoint without credentials in its URL.".into());
+    }
+    if parsed.scheme() == "http" {
+        let host = parsed.host_str().unwrap_or("");
+        if !matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+            return Err("Remote MCP connections require HTTPS. HTTP is supported for local servers.".into());
+        }
+    }
+    Ok(parsed.to_string())
+}
+
+#[tauri::command]
+pub fn connections_list(_payload: Value, state: State<AppState>) -> R {
+    let file = state.user_data_dir.join("connections.json");
+    let list: Vec<Value> = read_json_vec(&file).iter().map(sanitize_connection).collect();
+    Ok(Value::Array(list))
+}
+
+#[tauri::command]
+pub fn connections_save(payload: Value, state: State<AppState>, app: AppHandle) -> R {
+    let file = state.user_data_dir.join("connections.json");
+    let mut items = read_json_vec(&file);
+    let id = payload
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(crate::db::uid);
+    let prev = items.iter().find(|c| c.get("id").and_then(|v| v.as_str()) == Some(&id)).cloned();
+    let name = payload
+        .get("name")
+        .and_then(|v| v.as_str())
+        .or_else(|| prev.as_ref().and_then(|p| p.get("name").and_then(|v| v.as_str())))
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(80)
+        .collect::<String>();
+    if name.is_empty() {
+        return Err("Name this connection.".into());
+    }
+    let raw_url = payload
+        .get("url")
+        .and_then(|v| v.as_str())
+        .or_else(|| prev.as_ref().and_then(|p| p.get("url").and_then(|v| v.as_str())))
+        .unwrap_or("");
+    let url = validate_mcp_url(raw_url)?;
+    let enabled = payload
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .or_else(|| prev.as_ref().and_then(|p| p.get("enabled").and_then(|v| v.as_bool())))
+        .unwrap_or(true);
+    let token = match payload.get("token").and_then(|v| v.as_str()) {
+        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => prev
+            .as_ref()
+            .and_then(|p| p.get("token").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .to_string(),
+    };
+    if token.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("Paste only the bearer token, without spaces.".into());
+    }
+    let entry = json!({
+        "id": id,
+        "name": name,
+        "url": url,
+        "enabled": enabled,
+        "token": token,
+        "state": "disconnected",
+        "message": "Connect to load tools",
+        "toolCount": 0,
+        "tools": []
+    });
+    items.retain(|c| c.get("id").and_then(|v| v.as_str()) != Some(&id));
+    items.push(entry.clone());
+    write_json_vec(&file, &items)?;
+    let sanitized: Vec<Value> = items.iter().map(sanitize_connection).collect();
+    let _ = app.emit("connections:changed", &sanitized);
+    Ok(sanitize_connection(&entry))
+}
+
+#[tauri::command]
+pub fn connections_remove(payload: Value, state: State<AppState>, app: AppHandle) -> R {
+    let id = payload
+        .as_str()
+        .or_else(|| payload.get("id").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let file = state.user_data_dir.join("connections.json");
+    let mut items = read_json_vec(&file);
+    items.retain(|c| c.get("id").and_then(|v| v.as_str()) != Some(id));
+    write_json_vec(&file, &items)?;
+    let sanitized: Vec<Value> = items.iter().map(sanitize_connection).collect();
+    let _ = app.emit("connections:changed", &sanitized);
+    Ok(json!(true))
+}
+
+#[tauri::command]
+pub async fn connections_connect(payload: Value, state: State<'_, AppState>, app: AppHandle) -> R {
+    let id = payload
+        .as_str()
+        .or_else(|| payload.get("id").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string();
+    let file = state.user_data_dir.join("connections.json");
+    let mut items = read_json_vec(&file);
+    let Some(pos) = items.iter().position(|c| c.get("id").and_then(|v| v.as_str()) == Some(&id)) else {
+        return Err("Connection not found.".into());
+    };
+    if !items[pos].get("enabled").and_then(|v| v.as_bool()).unwrap_or(true) {
+        return Err("This connection is disabled.".into());
+    }
+    let url = items[pos].get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let token = items[pos].get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut req = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }));
+    if !token.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", token));
+    }
+
+    match req.send().await {
+        Ok(res) => {
+            let status = res.status().as_u16();
+            if status == 401 || status == 403 {
+                let err_msg = "This MCP connection needs authorization. Add its bearer token or finish authorization with the service.";
+                items[pos]["state"] = json!("error");
+                items[pos]["message"] = json!(err_msg);
+                let _ = write_json_vec(&file, &items);
+                return Err(err_msg.into());
+            }
+            let body: Value = res.json().await.unwrap_or(json!({}));
+            let tools = body
+                .pointer("/result/tools")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            items[pos]["state"] = json!("connected");
+            items[pos]["message"] = json!(format!("{} tools available", tools.len()));
+            items[pos]["toolCount"] = json!(tools.len());
+            items[pos]["tools"] = Value::Array(tools);
+            let _ = write_json_vec(&file, &items);
+            let sanitized: Vec<Value> = items.iter().map(sanitize_connection).collect();
+            let _ = app.emit("connections:changed", &sanitized);
+            Ok(sanitize_connection(&items[pos]))
+        }
+        Err(e) => {
+            let err_msg = format!("Could not reach this MCP endpoint: {}", e);
+            items[pos]["state"] = json!("error");
+            items[pos]["message"] = json!(&err_msg);
+            let _ = write_json_vec(&file, &items);
+            Err(err_msg)
+        }
+    }
+}
 
 // voice-input.js
 #[tauri::command]
@@ -753,9 +1160,11 @@ pub async fn providers_health(payload: Value, state: State<'_, AppState>) -> R {
     let key_saved = slot.get("apiKey").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
     let mut out = json!({ "id": id, "name": name, "model": model, "keySaved": key_saved, "vision": "", "ok": false, "message": "" });
 
-    if id == "local" && !crate::ollama::is_available(&cfg) {
-        out["message"] = json!("Ollama is not installed.");
-        return Ok(out);
+    if id == "local" {
+        if let Err(e) = crate::ollama::ensure_ollama_ready(&cfg).await {
+            out["message"] = json!(e);
+            return Ok(out);
+        }
     }
     if crate::providers::needs_key(&id) && !key_saved {
         out["message"] = json!(format!("Add your {} API key first.", out["name"].as_str().unwrap_or("")));

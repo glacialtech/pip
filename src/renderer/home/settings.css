@@ -106,12 +106,6 @@
 .badge.ok { color: var(--m3-success); }
 .badge.warn { color: var(--m3-tertiary); }
 
-/* Pip Cloud account panel */
-.acct { display: flex; flex-direction: column; gap: 10px; }
-.acct-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.acct-status { color: var(--m3-on-surface-variant); font-size: 12px; min-height: 14px; }
-.acct .btn.primary { background: var(--accent); border-color: transparent; color: var(--m3-on-primary); box-shadow: var(--m3-elev-1); }
-.acct .btn.primary:hover { background: color-mix(in srgb, var(--m3-primary) 86%, #000); }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .chip { border: 0; background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); border-radius: var(--m3-shape-xs); padding: 4px 9px; font: 500 11px var(--mono); cursor: pointer; }
 .chip:hover { background: var(--m3-surface-container-highest); color: var(--m3-on-surface); }

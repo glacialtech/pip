@@ -211,10 +211,24 @@ async function send(text, extra = {}) {
       if (match) { await selectRoutingMode('single', match.id); return; }
       announce('Use /model dynamic or a provider name like /model openai'); return;
     }
-    if (command === 'guide') { if (!arg.trim()) return announce('Try /guide followed by what you want to do on screen.'); try { await g.startGuide(arg.trim()); announce('Screen guide started'); } catch (error) { announce(error.message, true); } return; }
+    if (command === 'guide') {
+      if (!arg.trim()) return announce('Try /guide followed by what you want to do on screen.');
+      try {
+        let tid = currentThreadId;
+        if (!tid) {
+          const thread = await g.createThread(arg.trim().slice(0, 50));
+          await renderThreads();
+          await selectThread(thread.id);
+          tid = thread.id;
+        }
+        await g.startGuide(tid, arg.trim());
+        announce('Screen guide started');
+      } catch (error) { announce(error.message, true); }
+      return;
+    }
     if (command === 'routine') {
       if (!arg.trim()) { openSettingsView(); svSelectCat('routines'); return; }
-      try { await g.createRoutine({ title: arg.trim().slice(0, 60), prompt: arg.trim(), schedule: 'daily 09:00' }); announce('Routine scheduled (daily 9:00 AM)'); } catch (error) { announce(error.message, true); }
+      try { await (g.saveRoutine || g.createRoutine)({ name: arg.trim().slice(0, 60), prompt: arg.trim(), schedule: 'every day at 09:00' }); announce('Routine scheduled (daily 9:00 AM)'); } catch (error) { announce(error.message, true); }
       return;
     }
     if (command === 'screen') { sendOptions.forceScreen = true; promptText = arg.trim() ? `Look at my screen and answer: ${arg.trim()}` : 'Look at my screen and tell me what you see and what is most relevant.'; }
@@ -545,13 +559,13 @@ const provSlot = (id) => ({ ...(settings?.api?.[id] || {}), ...(svDrafts[id] || 
 const provReady = (p) => {
   if (isProviderDisabled(p)) return false;
   const s = settings?.api?.[p.id] || {};
-  return p.account ? Boolean(s.hasApiKey) : p.keyless || Boolean(s.hasApiKey) || (p.keyOptional && Boolean(s.baseUrl));
+  return p.keyless || Boolean(s.hasApiKey) || (p.keyOptional && Boolean(s.baseUrl));
 };
 const firstAvailableProviderId = () => {
   const ready = providers.find((p) => !isProviderDisabled(p) && provReady(p));
   if (ready) return ready.id;
   const nonLocal = providers.find((p) => !isProviderDisabled(p));
-  return nonLocal ? nonLocal.id : 'pipcloud';
+  return nonLocal ? nonLocal.id : 'openai';
 };
 function svRenderProviders() {
   const grid = $('providerGrid'); grid.replaceChildren();
@@ -572,7 +586,7 @@ function svRenderProviders() {
     tag.textContent = disabled ? '(ollama not installed)' : (u && u.requests > 0 ? `${p.tag} · ${u.requests} req · ${fmtTokens(u.totalTokens)} tok` : p.tag);
     txt.append(name, tag);
     const st = document.createElement('span'); st.className = 'state' + (!disabled && provReady(p) ? ' ok' : '');
-    st.textContent = disabled ? '' : p.account ? (provReady(p) ? 'Signed in' : 'Sign in') : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
+    st.textContent = disabled ? '' : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
     b.append(txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
     if (!disabled) b.onclick = () => svSelectProvider(p.id);
     grid.append(b);
@@ -584,7 +598,7 @@ function svStash() {
 }
 function svSelectProvider(id, { stash = true } = {}) {
   if (stash) svStash();
-  if (isProviderDisabled(id)) id = firstAvailableProviderId();
+  if (isProviderDisabled(id) || !providers.some((p) => p.id === id)) id = firstAvailableProviderId();
   svProvider = id;
   const p = provInfo(id), s = provSlot(id), saved = settings.api[id] || {};
   for (const t of document.querySelectorAll('.prov-tile')) t.setAttribute('aria-checked', String(t.dataset.id === id && !t.disabled));
@@ -606,62 +620,8 @@ function svSelectProvider(id, { stash = true } = {}) {
   $('manageOllama').disabled = !ollamaOk;
   if (!ollamaOk) $('manageOllama').checked = false;
   $('pvHealth').textContent = 'Check whether this model answers, has credit, and can see your screen.'; $('pvHealth').dataset.state = '';
-  // Pip Cloud uses an account login instead of a pasted key: hide the key/model fields.
-  const acct = Boolean(p.account);
-  $('pvAccount').hidden = !acct;
-  if (acct) $('pvKeyRow').hidden = true;
-  const grid = document.querySelector('.prov-card .fld-grid'); if (grid) grid.hidden = acct;
-  $('pvChips').hidden = acct;
-  const adv = document.querySelector('.prov-card > .adv'); if (adv) adv.hidden = acct;
-  if (acct) refreshAccount();
   svRenderFallbacks();
   svRenderModels(p.models || []);
-}
-
-// ── Pip Cloud account mode ──────────────────────────────────────────────────
-async function refreshAccount() {
-  const serverEl = $('acct_server'); if (serverEl && !serverEl.value) serverEl.value = settings?.account?.server || '';
-  if ($('acct_email') && !$('acct_email').value) $('acct_email').value = settings?.account?.email || '';
-  $('pvAcctStatus').textContent = 'Checking…';
-  let st; try { st = await g.accountStatus(); } catch { st = { signedIn: false }; }
-  const signed = Boolean(st?.signedIn);
-  $('pvAcctForm').hidden = signed;
-  $('pvAcctInfo').hidden = !signed;
-  if (signed) {
-    $('acctEmail').textContent = st.email || settings?.account?.email || 'Signed in';
-    $('acctPlan').textContent = st.offline ? 'Offline — couldn’t reach the server' : st.subscribed ? `Subscribed · ${st.status}` : 'No active subscription';
-    const u = st.usage;
-    $('acctUsage').textContent = u ? `${Math.round((u.used || 0) / 1000)}k / ${Math.round((u.cap || 0) / 1000)}k today` : '';
-    $('acctSubscribe').hidden = Boolean(st.subscribed);
-    $('pvAcctStatus').textContent = '';
-  } else {
-    $('pvAcctStatus').textContent = st?.error || '';
-  }
-}
-const cleanErr = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
-async function doAccountAuth(mode) {
-  const email = $('acct_email').value.trim(), password = $('acct_pass').value, server = $('acct_server').value.trim();
-  if (!email || !password) { $('pvAcctStatus').textContent = 'Enter your email and password.'; return; }
-  const btn = mode === 'signup' ? $('acctSignUp') : $('acctSignIn'); const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
-  try {
-    await g.accountAuth({ mode, email, password, server });
-    $('acct_pass').value = '';
-    settings = await g.getSettings();
-    svRenderProviders(); svRenderFallbacks();
-    await refreshAccount();
-    announce('Signed in to Pip Cloud');
-  } catch (e) { $('pvAcctStatus').textContent = cleanErr(e); }
-  finally { btn.disabled = false; btn.textContent = label; }
-}
-async function doAccountLogout() {
-  try { await g.accountLogout(); settings = await g.getSettings(); svRenderProviders(); svRenderFallbacks(); await refreshAccount(); announce('Signed out of Pip Cloud'); }
-  catch (e) { announce(cleanErr(e), true); }
-}
-async function doAccountBilling(which) {
-  const btn = which === 'portal' ? $('acctManage') : $('acctSubscribe'); const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
-  try { await g.accountCheckout(which); $('pvAcctStatus').textContent = 'Opened in your browser — finish there, then come back.'; }
-  catch (e) { $('pvAcctStatus').textContent = cleanErr(e); }
-  finally { btn.disabled = false; btn.textContent = label; }
 }
 function svRenderFallbacks() {
   const sel = $('api_fallback'), keep = sel.value || settings.api.fallback || '';
@@ -981,8 +941,6 @@ async function init() {
   $('voiceToggle').onclick = async () => { const enabled = settings.voice.enabled === false; if (!enabled) stopSpeak(); try { settings = await g.setSettings({ voice: { enabled } }); updateVoiceToggle(); } catch (error) { announce(error.message, true); } };
   $('scrollLatest').onclick = () => scrollBottom(true); transcript.addEventListener('scroll', () => { $('scrollLatest').hidden = nearBottom() || transcript.classList.contains('is-empty'); }, { passive: true });
   $('pvFetch').onclick = svFetchModels; $('pvCheck').onclick = svCheckProvider; $('pv_model').addEventListener('input', svMarkChips);
-  $('acctSignIn').onclick = () => doAccountAuth('login'); $('acctSignUp').onclick = () => doAccountAuth('signup');
-  $('acctLogout').onclick = doAccountLogout; $('acctSubscribe').onclick = () => doAccountBilling('checkout'); $('acctManage').onclick = () => doAccountBilling('portal');
   for (const b of document.querySelectorAll('.sv-nav-btn')) b.onclick = () => svSelectCat(b.dataset.cat);
   $('tts_mode').addEventListener('change', svToggleTtsFields);
   $('memoryAdd').onclick = addMemoryFromInput; $('memoryInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemoryFromInput(); } });

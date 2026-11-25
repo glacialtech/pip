@@ -5,7 +5,6 @@
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,9 +16,9 @@ pub const CAPABILITIES_PROMPT: &str = "\n\npip capabilities & visual output:\n\
 - Automatic background jobs (colored blobs: red=research, yellow=deploy, green=code, orange=ops): When the user asks for multi-step web research, comparing websites, writing reports/summaries to files, building multi-file deliverables, or anything phrased as background/async work, AUTOMATICALLY spawn background job(s) via the job tool (or ```pip-job```) without waiting for /job! Split genuinely parallel tracks into 2-4 colored blobs (red, yellow, green, orange) when helpful; keep quick 1-step questions, pointing, walkthroughs, and whiteboard explanations direct in chat.";
 
 pub const NATIVE_PROMPT: &str = "\n\nYou control this Windows PC through your tools — use them; never just say you will. \
-Never claim something was pointed at, opened, typed, or saved unless a tool result or screenshot confirms it.\n\
-0. ANSWER THE MESSAGE FIRST. The user's own words are the task. Read them and work out the intent — a casual question (\"what's 1+1\"), a request to do something on the PC, or a teach-me request — then respond to THAT. \
-Answer plain questions directly and briefly (\"2 — need anything else?\"). NEVER answer a question by describing the screen. \
+Never claim something was pointed at, opened, typed, drawn, or saved unless a tool result or screenshot confirms it.\n\
+0. ANSWER THE MESSAGE FIRST. The user's own words are the task. Read them and work out the intent — a casual question (\"what's 1+1\"), an explanation/whiteboard request (\"explain...\", \"how does X work\", \"use a whiteboard\", \"draw\"), a request to do something on the PC, or a teach-me request — then respond to THAT. \
+Answer plain trivial questions directly and briefly (\"2 — need anything else?\"), EXCEPT whenever the user asks you to EXPLAIN a concept/mechanism/topic, asks how something works, or asks to use a whiteboard / draw / diagram — for those, ALWAYS call the `board` tool! NEVER answer a question by describing the screen unless asked about the screen. \
 A screenshot or the front app is only background context: use it when the message is actually about the screen (\"what is this\", \"what does this error mean\", \"fix this\"), and never narrate, describe, or mention what is on screen unless they asked about it.\n\
 OBSERVE → ACT → VERIFY (your main rule for any PC or browser control): take exactly ONE action, then look again (screen, or browser observe / extract) and confirm it actually worked before choosing the next action. Do not fire several clicks or opens blindly in a row. \
 Keep track of what you have already done this task (apps opened, tabs opened, pages visited, searches run) and never repeat it. Before opening a web page, call browser tabs and REUSE the existing tab for that site instead of opening a duplicate. If a target cannot be found, say so plainly and stop — do not retry blindly.\n\
@@ -27,22 +26,24 @@ Keep track of what you have already done this task (apps opened, tabs opened, pa
 Proactively call the job tool WITHOUT requiring the user to type /job whenever they ask for multi-site web research/comparisons, saving research summaries or reports to files, multi-step background work, batch file processing, or parallelizable tasks. \
 For parallel parts (e.g. researching two topics or research + writing + code), spawn 2-4 jobs with distinct roles (research=red, deploy=yellow, code=green, ops=orange) so colored blobs work in parallel, then tell the user in one short line that the job blob(s) are on it. \
 Do NOT use job for quick 1-2 step interactive turns: pointing on screen (point/draw), step-by-step walkthroughs (guide), whiteboard diagrams (board), or opening a single app right now.\n\
-2. SCREEN AWARENESS & EXPLAINING WHAT IS HAPPENING (screen, draw, point & board tools): \
-When the user asks to explain what is happening on their screen, what an error means, how code or a diagram works, or what is under their mouse pointer (\"what is this\"): \
+2. WHITEBOARD EXPLANATIONS (ALWAYS CALL `board` ON \"EXPLAIN\" / \"HOW DOES ... WORK\" / \"WHITEBOARD\" / \"DRAW\" / \"DIAGRAM\"): \
+Whenever the user says \"explain...\", asks what a concept/system is and how it works (\"what is a kernel driver and how does it work\", \"how do transformers work\"), asks to use a whiteboard (\"can you use a whiteboard\", \"on the whiteboard\"), or says \"draw\", \"draw*\", \"diagram\", \"sketch\", \"visualize\", \"break down\", or \"teach me\": \
+- You MUST call the `board` tool in that turn to draw a rich animated multi-part diagram on Pip's whiteboard AND also write a clear, friendly explanation in chat. \
+- If the user sends a short follow-up like \"can you use a whiteboard\", \"use a whiteboard\", or \"draw*\", immediately call `board` to diagram the topic from the preceding message in the conversation! \
+- Structure every `board` call with 5 to 9 shapes: \n\
+  1) Include `\"title\": \"Topic Name\"` on the first shape. \n\
+  2) 3 to 5 structured `box` shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Short Title\",\"sub\":\"1-line role\"}`) with color roles (blue=inputs/user space, purple=core engine/kernel/driver, coral/peach=hardware/target/output, green=result). \n\
+  3) Labeled flow `arrow` shapes (`{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"action verb\"}`) connecting the boxes. \n\
+  4) Clean grid coordinates: place boxes on clear columns/rows (e.g. x in 0.08, 0.39, 0.70 and y in 0.22, 0.54 with size:[0.22, 0.14]).\n\
+3. SCREEN AWARENESS & EXPLAINING WHAT IS ON SCREEN (screen, draw & point tools): \
+When the user specifically asks about what is currently visible on their screen, what an error on screen means, or what is under their mouse pointer (\"what is this\", \"explain what's on my screen\"): \
 - Inspect the attached screenshot and foreground app. If no screenshot was attached yet, call screen to look immediately. \
 - Explain what is happening clearly and conversationally in plain words. \
-- ACT ON THE REAL SCREEN WITH DRAW: Call draw to paint colorful hand-drawn boxes around key UI regions/errors, arrows with action verbs, and highlight strokes directly over the real screen as the mascot glides there. Color code: blue for components/inputs, coral for errors/targets, green for valid items. \
-- DETAILED WHITEBOARD EXPLANATIONS: When explaining a concept, mechanism, physics, architecture, or workflow (e.g. how hover works, how transformers work, comparing options), call board to draw a rich multi-part diagram: \n\
-  1) Title at the top. \n\
-  2) 3 to 6 structured boxes with color roles (blue=inputs/steps, purple=neural nets/engine, coral/peach=target/output/nozzle, green=result). \n\
-  3) Labeled flow arrows with verbs (\"balances\", \"routes to\", \"learns\"). \n\
-  4) Clean grid coordinates: place boxes on clear columns/rows (e.g. x in 0.10, 0.40, 0.70 and y in 0.22, 0.50, 0.76 with size:[0.22, 0.12]) and connect boxes with arrows (the board auto-clips endpoints to borders) plus step callouts underneath.\n\
-3. STEP-BY-STEP WALKTHROUGHS & TEACHING (guide tool): \
-When the user says \"walk me through...\", \"guide me step by step...\", \"show me how to change... on my screen\", OR tells you they do not know how to do something and want to learn by doing, call the guide tool (passing openApp when an app/page is needed, plus goal) so pip highlights Step 1 with an arrow + pulsing ring.\n\
-4. OPENING APPS, WEBSITES & TYPING SAFELY: \
+- ACT ON THE REAL SCREEN WITH DRAW: Call draw to paint colorful hand-drawn boxes around key UI regions/errors, arrows with action verbs, and highlight strokes directly over the real screen as the mascot glides there.\n\
+4. STEP-BY-STEP WALKTHROUGHS & TEACHING (guide tool): \
+When the user says \"walk me through...\", \"guide me step by step...\", \"show me how to change... on my screen\", OR tells you they do not know how to do something on their PC and want to learn by doing, call the guide tool (passing openApp when an app/page is needed, plus goal) so pip highlights Step 1 with an arrow + pulsing ring.\n\
+5. OPENING APPS, WEBSITES & TYPING SAFELY: \
 Always launch apps, Windows Settings, or websites (like YouTube, Google, Notepad, Calculator, Settings, or URLs) using the `open` tool (e.g. `open` with `target:\"https://www.youtube.com\"` or `target:\"YouTube\"` or `target:\"Notepad\"`) — NEVER tell the user how to open it when they asked you to open it, and NEVER press the Win key + Start search to launch an app! When typing with `type` or `key` into a specific app, pass `app:\"Notepad\"` so focus is verified first.\n\
-5. WEB & WHITEBOARD: \
-Use `open` with a URL (or `browser`) for opening websites in the user's browser, `web_fetch` for reading public pages, and `board` to sketch diagrams/tables on pip's whiteboard while explaining.\n\
 6. SELECTING BUTTONS & CONTROLS RELIABLY: to press a button, link, menu item, tab or field, prefer `click_text` with the EXACT visible label (copy it verbatim). If you are unsure of the wording, or a click_text/ui_click fails, FIRST call `screen_text` (or `ui_list` for standard Win32/UWP apps) to read the real on-screen labels and their positions, then click the exact label you saw — never guess raw x/y for a control that has a label. Prefer `ui_list`→`ui_click`/`ui_type` (accessible names) for standard apps; use `screen_text`+`click_text` (OCR) for web pages, games, custom-drawn apps and IDEs. If several controls share one label, pass `nth` to choose. For an unlabeled icon, identify it by its tooltip or the nearest text. Match the user's intent to the closest real label (e.g. \"send it\" → the \"Send\" button) rather than an approximate click.\n\
 7. POINTING AT SOMETHING ON SCREEN: when you show the user WHERE something is, ALWAYS use the `point` tool with the control's visible text/label — it finds the real control via UIA/OCR and lands the arrow + pulsing ring exactly on it as the mascot glides there. Do NOT use `draw` with guessed 0..1 coordinates to indicate a real UI element — the arrow will miss. Use `draw` only for free-form annotation where there is no specific control to locate. If `point` reports the target was not found, call `screen_text` to read the exact label and try `point` again; if it still cannot be found, tell the user plainly instead of pointing at a guess.\n\
 Keep spoken replies concise: one short sentence before acting, one short sentence when done.";
@@ -59,6 +60,8 @@ pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. Wh
 - {\"tool\":\"navigate\",\"app\":\"Discord\",\"target\":\"username\"} — find and open a named person/channel/page inside an app.\n\
 - {\"tool\":\"click_text\",\"text\":\"New Project\"} — click visible text anywhere on screen. {\"tool\":\"screen_text\"} lists visible text with positions.\n\
 - {\"tool\":\"ui_list\"} / {\"tool\":\"ui_click\",\"name\":\"Save\"} / {\"tool\":\"ui_type\",\"name\":\"Search\",\"text\":\"...\"} — named UI Automation controls of the front window.\n\
+- {\"tool\":\"board\",\"shapes\":[{\"op\":\"box\",\"at\":[0.1,0.25],\"size\":[0.22,0.14],\"color\":\"blue\",\"label\":\"Stage 1\",\"title\":\"Topic\"},{\"op\":\"arrow\",\"from\":[0.32,0.32],\"to\":[0.42,0.32],\"color\":\"peach\",\"label\":\"flows to\"},{\"op\":\"box\",\"at\":[0.42,0.25],\"size\":[0.22,0.14],\"color\":\"purple\",\"label\":\"Stage 2\"}]} — draw an animated diagram on the whiteboard.\n\
+- {\"tool\":\"draw\",\"shapes\":[{\"op\":\"box\",\"at\":[0.2,0.3],\"size\":[0.25,0.14],\"color\":\"blue\",\"label\":\"Here\"}]} — draw annotations over the screen.\n\
 - {\"tool\":\"wait\",\"seconds\":2} — wait for an app or page to load.\n\
 - {\"tool\":\"run\",\"cmd\":\"<shell command>\"} — run a PowerShell command and read its output.\n\
 - {\"tool\":\"read\",\"path\":\"<file>\"} / {\"tool\":\"list\",\"path\":\"<folder>\"} / {\"tool\":\"write\",\"name\":\"...\",\"content\":\"...\"} — read, list, or write files.\n\
@@ -76,8 +79,81 @@ pub const EXTRA_TOOLS: &str = "\n\nAdditional tools in pip-pc JSON arrays:\n\
 {\"tool\":\"memory\",\"action\":\"search\",\"query\":\"...\"} searches saved project memories.\n\
 {\"tool\":\"routine\",\"action\":\"create|list|pause|remove|run\",\"name\":\"...\",\"prompt\":\"...\",\"schedule\":\"every day at 09:00\"} manages scheduled routines.";
 
+fn shape_item_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "op": {
+                "type": "string",
+                "enum": ["box", "arrow", "line", "circle", "node", "text", "table", "highlight", "ring", "star", "badge", "check", "cross", "callout", "bubble", "sticky"],
+                "description": "Shape type: box (labeled card), arrow (directed flow connector), line, circle/node, text, table, highlight, ring, star/badge, check, cross, callout/bubble, sticky"
+            },
+            "at": {
+                "type": "array",
+                "items": { "type": "number" },
+                "description": "[x, y] top-left (for box/table/callout/sticky) or center (for circle/node/text/star/ring) as 0..1 fractions"
+            },
+            "size": {
+                "type": "array",
+                "items": { "type": "number" },
+                "description": "[w, h] width and height as 0..1 fractions (e.g. [0.22, 0.14] for box)"
+            },
+            "from": {
+                "type": "array",
+                "items": { "type": "number" },
+                "description": "[x1, y1] start coordinates as 0..1 fractions for arrow, line, or highlight"
+            },
+            "to": {
+                "type": "array",
+                "items": { "type": "number" },
+                "description": "[x2, y2] end coordinates as 0..1 fractions for arrow, line, or highlight"
+            },
+            "r": {
+                "type": "number",
+                "description": "Radius as 0..1 fraction for circle, node, ring, star, check, cross (default 0.04)"
+            },
+            "color": {
+                "type": "string",
+                "enum": ["blue", "purple", "coral", "peach", "green", "yellow", "orange", "red", "grey", "dark"],
+                "description": "Color role: blue (inputs/user space), purple (engine/kernel/driver), coral/peach (hardware/target/output), green (result/valid), yellow (note/highlight)"
+            },
+            "fill": {
+                "type": "boolean",
+                "description": "Fill shape with soft watercolor tint (default true)"
+            },
+            "label": {
+                "type": "string",
+                "description": "Concise label inside box/circle/callout or verb along arrow (2-6 words)"
+            },
+            "sub": {
+                "type": "string",
+                "description": "Optional short subtitle or detail inside a box"
+            },
+            "text": {
+                "type": "string",
+                "description": "Text string when op is 'text'"
+            },
+            "title": {
+                "type": "string",
+                "description": "Diagram title shown in the whiteboard header (set on the first shape)"
+            },
+            "say": {
+                "type": "string",
+                "description": "Optional short caption shown at the bottom of the whiteboard while drawing this shape"
+            },
+            "cells": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" } },
+                "description": "2D array of table cells when op is 'table'"
+            }
+        },
+        "required": ["op"]
+    })
+}
+
 fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
     let frac = |axis: &str| json!({ "type": "number", "description": format!("{} position as a fraction of the screen, 0 to 1", axis) });
+    let item_schema = shape_item_schema();
     vec![
         ("open", "Open a Windows app (e.g. \"Settings\", \"Display Settings\", \"Notepad\", \"Calculator\", \"Spotify\"), website name (e.g. \"YouTube\"), URL (e.g. \"https://www.youtube.com\"), or file/folder path. Always use open instead of telling the user how to open it.",
             json!({ "type": "object", "properties": { "target": { "type": "string", "description": "App name, website name, URL, or path" } }, "required": ["target"] })),
@@ -131,14 +207,14 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["tabs", "open", "observe", "extract", "click", "keep", "finish", "close"] }, "url": { "type": "string" }, "tabId": { "type": "number" }, "ref": { "type": "string" }, "why": { "type": "string" } }, "required": ["action"] })),
         ("skill", "Read a specialized playbook or reference. Use reverse-engineer-anything for RE. Follow nextOffset for remaining pages.",
             json!({ "type": "object", "properties": { "name": { "type": "string" }, "resource": { "type": "string", "description": "Resource returned by skill, default SKILL.md" }, "offset": { "type": "integer", "minimum": 0 } }, "required": ["name"] })),
-        ("draw", "Draw colorful hand-painted marks and sketches directly over the real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 coords).",
-            json!({ "type": "object", "properties": { "shapes": { "type": "array", "items": { "type": "object" } } }, "required": ["shapes"] })),
+        ("draw", "Draw colorful hand-painted marks and sketches directly over the user's real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 screen coords). Example shapes: [{\"op\":\"box\",\"at\":[0.2,0.3],\"size\":[0.25,0.14],\"color\":\"blue\",\"label\":\"Active Input\"},{\"op\":\"arrow\",\"from\":[0.45,0.37],\"to\":[0.6,0.37],\"color\":\"peach\",\"label\":\"routes to\"}].",
+            json!({ "type": "object", "properties": { "shapes": { "type": "array", "description": "Shapes to draw over the screen", "items": item_schema.clone() } }, "required": ["shapes"] })),
         ("point", "Point at a UI control or text on screen with an arrow and pulsing ring (using UIA/OCR plus optional 0..1 x/y fallback).",
             json!({ "type": "object", "properties": { "text": { "type": "string" }, "label": { "type": "string" }, "x": frac("Optional fallback X"), "y": frac("Optional fallback Y") }, "required": ["text"] })),
         ("guide", "Start an interactive step-by-step screen walkthrough.",
             json!({ "type": "object", "properties": { "goal": { "type": "string" }, "openApp": { "type": "string" } }, "required": ["goal"] })),
-        ("board", "Draw a rich animated hand-drawn diagram on pip's floating whiteboard card (arrow, line, box, circle, node, text, table, highlight, star, check, cross, callout, bubble, sticky with 0..1 coords; include title on first shape).",
-            json!({ "type": "object", "properties": { "shapes": { "type": "array", "items": { "type": "object" } } }, "required": ["shapes"] })),
+        ("board", "Draw a rich animated hand-drawn diagram on pip's floating whiteboard card. ALWAYS call this tool whenever the user says 'explain...', asks how a concept/system works, asks to use a whiteboard, or says 'draw' / 'diagram' / 'sketch'. Pass 5-9 shapes in `shapes`: 3-5 colored boxes ({\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Stage Title\",\"sub\":\"1-line detail\",\"title\":\"Diagram Title\"}) on a clean grid (e.g. x in 0.08, 0.39, 0.70; y in 0.22, 0.54) connected by labeled arrows ({\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"verb\"}).",
+            json!({ "type": "object", "properties": { "shapes": { "type": "array", "description": "Diagram shapes laid out on the 0..1 whiteboard canvas", "items": item_schema } }, "required": ["shapes"] })),
         ("job", "Spawn an autonomous colored background blob agent (research, code, deploy, ops) to handle multi-step research, coding, or file deliverables asynchronously.",
             json!({ "type": "object", "properties": { "task": { "type": "string" }, "name": { "type": "string" }, "role": { "type": "string", "enum": ["research", "code", "deploy", "ops", "red", "yellow", "green", "orange"] } }, "required": ["task"] })),
     ]
@@ -196,8 +272,35 @@ pub fn needs_tools(text: &str) -> bool {
 }
 
 pub fn wants_visual(text: &str) -> bool {
-    let re = regex::Regex::new(r"(?i)\b(draw|diagram|whiteboard|sketch|chart|graph|table|matrix|flow\s?chart|architecture|pipeline|workflow|mechanism|visualize|break\s+down|compare|teach\s+me|what\s+happens\s+when|timeline|lifecycle|point|spot|locate|where(?:'?s| is| are)|how (?:do|to|does|can)|explain|walk me through|guide me|step by step|show me|illustrate|highlight|map out)\b").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(draw|diagram|whiteboard|sketch|chart|graph|table|matrix|flow\s?chart|architecture|pipeline|workflow|mechanism|visualize|break\s+down|compare|teach\s+me|what\s+happens\s+when|timeline|lifecycle|point|spot|locate|where(?:'?s| is| are)|how (?:do|to|does|can)|explain|walk me through|guide me|step by step|show me|illustrate|highlight|map out)\b|\bdraw\s*\*").unwrap();
     re.is_match(text)
+}
+
+/// Returns true when the user's message asks for a conceptual explanation or a whiteboard diagram
+/// ("explain...", "how does X work", "can you use a whiteboard", "draw*", "diagram...", "break down...").
+pub fn wants_board(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let screen_only = regex::Regex::new(r"(?i)\bexplain\s+(?:what(?:'s|\s+is)\s+(?:on\s+(?:my|the)\s+screen|this\s+on\s+screen|happening\s+on\s+(?:my|the)\s+screen)|my\s+screen)\b").unwrap();
+    let explicit_board = regex::Regex::new(r"(?i)\b(whiteboard|diagram|flow\s?chart|sketch|visualize|illustrate|map\s+out|architecture)\b").unwrap();
+    if screen_only.is_match(t) && !explicit_board.is_match(t) {
+        return false;
+    }
+    let re = regex::Regex::new(r"(?i)\b(explain(?:s|ed|ing)?|whiteboard|diagram|sketch|chart|graph|table|matrix|flow\s?chart|architecture|pipeline|workflow|mechanism|visualize|break\s+down|teach\s+me|what\s+happens\s+when|timeline|lifecycle|illustrate|map\s+out|how\s+(?:does|do|is|are)\s+.+?\s+work(?:s|ing)?|what\s+(?:is|are)\s+.+?\s+and\s+how)\b|^\s*draw\b|\bdraw\s*\*|\b(?:draw|sketch|show)\s+(?:it|this|that|me|a|an|the|on)\b").unwrap();
+    re.is_match(t)
+}
+
+/// Returns true when the user's prompt is a short meta-request asking to put the preceding topic on the whiteboard
+/// (e.g. "can you use a whiteboard", "use a whiteboard", "draw*", "draw it", "on the whiteboard").
+pub fn is_short_board_followup(text: &str) -> bool {
+    let t = text.trim();
+    if t.chars().count() > 64 {
+        return false;
+    }
+    let re = regex::Regex::new(r"(?i)^(?:can\s+you\s+|could\s+you\s+|please\s+|now\s+)?(?:use\s+(?:a|the)\s+whiteboard|put\s+(?:it|that|this)\s+on\s+(?:a|the)\s+whiteboard|on\s+(?:a|the)\s+whiteboard|whiteboard(?:\s+please|\s+it)?|draw\s*\*?|draw\s+(?:it|that|this)|diagram(?:\s+it|\s+that)?|sketch\s+(?:it|that))[.!?\s\*]*$").unwrap();
+    re.is_match(t)
 }
 
 pub fn is_desktop_tool(name: &str) -> bool {
@@ -249,20 +352,52 @@ pub fn action_label(name: &str, args: &Value) -> String {
     }
 }
 
+fn as_num(v: &Value) -> Option<f64> {
+    if let Some(n) = v.as_f64() {
+        return Some(n);
+    }
+    if let Some(s) = v.as_str() {
+        return s.trim().trim_end_matches('%').trim_end_matches("px").parse::<f64>().ok();
+    }
+    None
+}
+
+fn scale_coord(n: f64) -> f64 {
+    if n.abs() > 100.0 {
+        n / 1000.0
+    } else if n.abs() > 1.2 {
+        n / 100.0
+    } else {
+        n
+    }
+}
+
 fn parse_pair(v: Option<&Value>, is_size: bool) -> Option<[f64; 2]> {
     let val = v?;
     let (raw_a, raw_b) = match val {
-        Value::Array(arr) if arr.len() >= 2 => (arr[0].as_f64()?, arr[1].as_f64()?),
+        Value::Array(arr) if arr.len() >= 2 => (as_num(&arr[0])?, as_num(&arr[1])?),
         Value::Object(obj) => {
             let a = if is_size {
-                obj.get("w").or_else(|| obj.get("width")).or_else(|| obj.get("x")).and_then(|n| n.as_f64())?
+                obj.get("w")
+                    .or_else(|| obj.get("width"))
+                    .or_else(|| obj.get("x"))
+                    .and_then(as_num)?
             } else {
-                obj.get("x").or_else(|| obj.get("left")).or_else(|| obj.get("cx")).and_then(|n| n.as_f64())?
+                obj.get("x")
+                    .or_else(|| obj.get("left"))
+                    .or_else(|| obj.get("cx"))
+                    .and_then(as_num)?
             };
             let b = if is_size {
-                obj.get("h").or_else(|| obj.get("height")).or_else(|| obj.get("y")).and_then(|n| n.as_f64())?
+                obj.get("h")
+                    .or_else(|| obj.get("height"))
+                    .or_else(|| obj.get("y"))
+                    .and_then(as_num)?
             } else {
-                obj.get("y").or_else(|| obj.get("top")).or_else(|| obj.get("cy")).and_then(|n| n.as_f64())?
+                obj.get("y")
+                    .or_else(|| obj.get("top"))
+                    .or_else(|| obj.get("cy"))
+                    .and_then(as_num)?
             };
             (a, b)
         }
@@ -271,17 +406,8 @@ fn parse_pair(v: Option<&Value>, is_size: bool) -> Option<[f64; 2]> {
     if !raw_a.is_finite() || !raw_b.is_finite() {
         return None;
     }
-    let scale = |n: f64| -> f64 {
-        if n.abs() > 100.0 {
-            n / 1000.0
-        } else if n.abs() > 1.2 {
-            n / 100.0
-        } else {
-            n
-        }
-    };
-    let a = scale(raw_a);
-    let b = scale(raw_b);
+    let a = scale_coord(raw_a);
+    let b = scale_coord(raw_b);
     if is_size {
         if a > 0.0 && a <= 1.2 && b > 0.0 && b <= 1.2 {
             Some([a, b])
@@ -296,13 +422,103 @@ fn parse_pair(v: Option<&Value>, is_size: bool) -> Option<[f64; 2]> {
 }
 
 pub fn normalize_draw_shape(c: &Value) -> Option<Value> {
+    normalize_draw_shape_indexed(c, 0)
+}
+
+pub fn normalize_draw_shape_indexed(c: &Value, idx: usize) -> Option<Value> {
     let obj = c.as_object()?;
-    let op = obj.get("op").and_then(|v| v.as_str())?.trim().to_lowercase();
+    let raw_op = obj
+        .get("op")
+        .or_else(|| obj.get("type"))
+        .or_else(|| obj.get("shape"))
+        .or_else(|| obj.get("kind"))
+        .or_else(|| obj.get("action"))
+        .or_else(|| obj.get("element"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_lowercase());
+
+    let has_endpoints = obj.contains_key("from")
+        || obj.contains_key("to")
+        || obj.contains_key("start")
+        || obj.contains_key("end")
+        || obj.contains_key("source")
+        || obj.contains_key("target")
+        || (obj.contains_key("x1") && obj.contains_key("x2"));
+
+    let mut is_title_op = false;
+    let op = match raw_op.as_deref() {
+        Some("rect" | "rectangle" | "card" | "block" | "panel" | "step" | "stage" | "component" | "container" | "layer") => "box".to_string(),
+        Some("connector" | "flow" | "edge" | "link" | "connection" | "pointer" | "vector") => "arrow".to_string(),
+        Some("segment" | "divider" | "rule") => "line".to_string(),
+        Some("dot" | "point" | "ellipse" | "oval" | "orb" | "sphere") => "circle".to_string(),
+        Some("title" | "header" | "heading" | "subtitle" | "caption") => {
+            is_title_op = true;
+            "text".to_string()
+        }
+        Some("note" | "postit") => "sticky".to_string(),
+        Some("speech" | "tooltip" | "annotation") => "callout".to_string(),
+        Some("checkmark" | "ok" | "yes") => "check".to_string(),
+        Some("xmark" | "no" | "error") => "cross".to_string(),
+        Some(other) if !other.is_empty() => other.to_string(),
+        _ => {
+            if has_endpoints {
+                "arrow".to_string()
+            } else if obj.contains_key("cells") || obj.contains_key("rows") || obj.contains_key("headers") {
+                "table".to_string()
+            } else if obj.contains_key("r") || obj.contains_key("radius") {
+                "circle".to_string()
+            } else if obj.contains_key("label") || obj.contains_key("name") || obj.contains_key("size") || obj.contains_key("w") || obj.contains_key("width") || obj.contains_key("sub") {
+                "box".to_string()
+            } else if obj.contains_key("text") || obj.contains_key("content") || obj.contains_key("title") {
+                is_title_op = obj.contains_key("title") && !obj.contains_key("text");
+                "text".to_string()
+            } else {
+                return None;
+            }
+        }
+    };
+
     let mut out = obj.clone();
     out.insert("op".into(), json!(op));
 
+    // Normalize label / sub / text fields
+    let primary_text = obj
+        .get("label")
+        .or_else(|| obj.get("text"))
+        .or_else(|| obj.get("name"))
+        .or_else(|| obj.get("heading"))
+        .or_else(|| obj.get("header"))
+        .or_else(|| obj.get("content"))
+        .or_else(|| if is_title_op || idx > 0 { obj.get("title") } else { None })
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let sub_text = obj
+        .get("sub")
+        .or_else(|| obj.get("subtitle"))
+        .or_else(|| obj.get("description"))
+        .or_else(|| obj.get("detail"))
+        .or_else(|| obj.get("body"))
+        .or_else(|| obj.get("note"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(ref lbl) = primary_text {
+        if !out.contains_key("label") && op != "text" {
+            out.insert("label".into(), json!(lbl));
+        }
+        if is_title_op && !out.contains_key("title") {
+            out.insert("title".into(), json!(lbl));
+        }
+    }
+    if let Some(ref sub) = sub_text {
+        out.insert("sub".into(), json!(sub));
+    }
+
     let norm_r = |v: Option<&Value>, def: f64| -> f64 {
-        let Some(mut r) = v.and_then(|x| x.as_f64()) else { return def };
+        let Some(mut r) = v.and_then(as_num) else { return def };
         if !r.is_finite() || r <= 0.0 {
             return def;
         }
@@ -314,64 +530,487 @@ pub fn normalize_draw_shape(c: &Value) -> Option<Value> {
         r.clamp(0.01, 0.5)
     };
 
+    let find_at = || -> Option<[f64; 2]> {
+        parse_pair(
+            obj.get("at")
+                .or_else(|| obj.get("pos"))
+                .or_else(|| obj.get("position"))
+                .or_else(|| obj.get("center"))
+                .or_else(|| obj.get("point"))
+                .or_else(|| obj.get("coords"))
+                .or_else(|| obj.get("location")),
+            false,
+        )
+        .or_else(|| parse_pair(Some(c), false))
+    };
+
+    let auto_grid_at = |i: usize| -> [f64; 2] {
+        let col = i % 3;
+        let row = (i / 3).min(2);
+        [0.08 + (col as f64) * 0.30, 0.22 + (row as f64) * 0.26]
+    };
+
+    let find_size = |def: [f64; 2]| -> [f64; 2] {
+        parse_pair(
+            obj.get("size")
+                .or_else(|| obj.get("dimensions"))
+                .or_else(|| obj.get("dim"))
+                .or_else(|| obj.get("bounds")),
+            true,
+        )
+        .or_else(|| {
+            let w = obj.get("w").or_else(|| obj.get("width")).and_then(as_num)?;
+            let h = obj.get("h").or_else(|| obj.get("height")).and_then(as_num)?;
+            parse_pair(Some(&json!([w, h])), true)
+        })
+        .unwrap_or(def)
+    };
+
+    let find_from = || -> Option<[f64; 2]> {
+        parse_pair(
+            obj.get("from")
+                .or_else(|| obj.get("start"))
+                .or_else(|| obj.get("source"))
+                .or_else(|| obj.get("p1"))
+                .or_else(|| c.pointer("/points/0")),
+            false,
+        )
+        .or_else(|| {
+            let x1 = obj.get("x1").or_else(|| obj.get("fromX")).and_then(as_num)?;
+            let y1 = obj.get("y1").or_else(|| obj.get("fromY")).and_then(as_num)?;
+            parse_pair(Some(&json!([x1, y1])), false)
+        })
+    };
+
+    let find_to = || -> Option<[f64; 2]> {
+        parse_pair(
+            obj.get("to")
+                .or_else(|| obj.get("end"))
+                .or_else(|| obj.get("target"))
+                .or_else(|| obj.get("p2"))
+                .or_else(|| c.pointer("/points/1")),
+            false,
+        )
+        .or_else(|| {
+            let x2 = obj.get("x2").or_else(|| obj.get("toX")).and_then(as_num)?;
+            let y2 = obj.get("y2").or_else(|| obj.get("toY")).and_then(as_num)?;
+            parse_pair(Some(&json!([x2, y2])), false)
+        })
+    };
+
     match op.as_str() {
         "arrow" | "line" => {
-            let from = parse_pair(obj.get("from"), false)?;
-            let to = parse_pair(obj.get("to"), false)?;
+            let from = find_from()?;
+            let to = find_to()?;
             out.insert("from".into(), json!(from));
             out.insert("to".into(), json!(to));
             Some(Value::Object(out))
         }
         "box" | "rect" | "callout" | "bubble" | "sticky" => {
-            let at = parse_pair(obj.get("at"), false)?;
-            let size = parse_pair(obj.get("size"), true).unwrap_or([0.22, 0.12]);
+            let at = find_at().unwrap_or_else(|| auto_grid_at(idx));
+            let size = find_size([0.22, 0.13]);
             out.insert("at".into(), json!(at));
             out.insert("size".into(), json!(size));
             Some(Value::Object(out))
         }
         "table" | "matrix" | "grid" => {
-            let at = parse_pair(obj.get("at"), false).unwrap_or([0.14, 0.18]);
-            let size = parse_pair(obj.get("size"), true).unwrap_or([0.72, 0.45]);
+            let at = find_at().unwrap_or([0.14, 0.18]);
+            let size = find_size([0.72, 0.45]);
             out.insert("at".into(), json!(at));
             out.insert("size".into(), json!(size));
+            if !out.contains_key("cells") {
+                let mut cells = Vec::new();
+                if let Some(Value::Array(hdrs)) = obj.get("headers") {
+                    cells.push(Value::Array(hdrs.clone()));
+                }
+                if let Some(Value::Array(rows)) = obj.get("rows") {
+                    for r in rows {
+                        if r.is_array() {
+                            cells.push(r.clone());
+                        }
+                    }
+                }
+                if !cells.is_empty() {
+                    out.insert("cells".into(), Value::Array(cells));
+                }
+            }
             Some(Value::Object(out))
         }
         "circle" | "node" | "ring" | "star" | "badge" | "check" | "tick" | "cross" | "x" => {
-            let at = parse_pair(obj.get("at"), false)?;
+            let at = find_at().unwrap_or_else(|| auto_grid_at(idx));
             out.insert("at".into(), json!(at));
-            out.insert("r".into(), json!(norm_r(obj.get("r"), 0.04)));
+            out.insert("r".into(), json!(norm_r(obj.get("r").or_else(|| obj.get("radius")), 0.04)));
             Some(Value::Object(out))
         }
         "highlight" => {
-            if let (Some(from), Some(to)) = (parse_pair(obj.get("from"), false), parse_pair(obj.get("to"), false)) {
+            if let (Some(from), Some(to)) = (find_from(), find_to()) {
                 out.insert("from".into(), json!(from));
                 out.insert("to".into(), json!(to));
                 return Some(Value::Object(out));
             }
-            let at = parse_pair(obj.get("at"), false)?;
-            let size = parse_pair(obj.get("size"), true).unwrap_or([0.24, 0.05]);
+            let at = find_at()?;
+            let size = find_size([0.24, 0.05]);
             out.insert("at".into(), json!(at));
             out.insert("size".into(), json!(size));
             Some(Value::Object(out))
         }
         "text" => {
-            let at = parse_pair(obj.get("at"), false)?;
-            let txt = obj
-                .get("text")
-                .or_else(|| obj.get("label"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())?;
+            let at = find_at().unwrap_or(if is_title_op || idx == 0 { [0.5, 0.08] } else { auto_grid_at(idx) });
+            let txt = primary_text.or_else(|| sub_text)?;
             out.insert("at".into(), json!(at));
             out.insert("text".into(), json!(txt));
+            if is_title_op && !out.contains_key("size") {
+                out.insert("size".into(), json!(22));
+            }
             Some(Value::Object(out))
         }
         _ => None,
     }
 }
 
-pub fn valid_draw(c: &Value) -> bool {
-    normalize_draw_shape(c).is_some()
+/// Extract and normalize an array of draw/board shapes from any reasonable LLM tool call arguments.
+pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
+    let mut raw_items: Vec<Value> = Vec::new();
+    let top_title = args
+        .get("title")
+        .or_else(|| args.get("topic"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let push_arr = |val: &Value, dst: &mut Vec<Value>, default_op: Option<&str>| {
+        let parsed_str;
+        let target = if let Some(s) = val.as_str() {
+            parsed_str = serde_json::from_str::<Value>(s.trim()).ok();
+            parsed_str.as_ref().unwrap_or(val)
+        } else {
+            val
+        };
+        if let Some(arr) = target.as_array() {
+            for item in arr {
+                if let Some(mut obj) = item.as_object().cloned() {
+                    if let Some(op) = default_op {
+                        if !obj.contains_key("op") && !obj.contains_key("type") && !obj.contains_key("shape") {
+                            obj.insert("op".into(), json!(op));
+                        }
+                    }
+                    dst.push(Value::Object(obj));
+                } else if let Some(s) = item.as_str() {
+                    let s_trim = s.trim();
+                    if !s_trim.is_empty() {
+                        dst.push(json!({ "op": default_op.unwrap_or("box"), "label": s_trim }));
+                    }
+                }
+            }
+        } else if let Some(mut obj) = target.as_object().cloned() {
+            if let Some(op) = default_op {
+                if !obj.contains_key("op") && !obj.contains_key("type") && !obj.contains_key("shape") {
+                    obj.insert("op".into(), json!(op));
+                }
+            }
+            dst.push(Value::Object(obj));
+        }
+    };
+
+    for key in ["shapes", "commands", "elements", "items", "diagram", "marks", "board", "draw"] {
+        if let Some(v) = args.get(key) {
+            push_arr(v, &mut raw_items, None);
+            if !raw_items.is_empty() {
+                break;
+            }
+        }
+    }
+
+    if raw_items.is_empty() {
+        for key in ["boxes", "nodes", "steps", "stages", "components", "cards"] {
+            if let Some(v) = args.get(key) {
+                push_arr(v, &mut raw_items, Some("box"));
+            }
+        }
+        for key in ["arrows", "edges", "connections", "links", "flows"] {
+            if let Some(v) = args.get(key) {
+                push_arr(v, &mut raw_items, Some("arrow"));
+            }
+        }
+        for key in ["texts", "labels", "notes", "callouts"] {
+            if let Some(v) = args.get(key) {
+                push_arr(v, &mut raw_items, Some("callout"));
+            }
+        }
+    }
+
+    if raw_items.is_empty() && args.is_object() {
+        if args.get("op").is_some()
+            || args.get("type").is_some()
+            || args.get("shape").is_some()
+            || args.get("label").is_some()
+            || args.get("from").is_some()
+        {
+            raw_items.push(args.clone());
+        }
+    }
+
+    // First pass: normalize non-arrow shapes and record their centers by id/label/index so
+    // arrows referencing box names/ids (e.g. from: "User Space", to: "Kernel Driver") resolve cleanly.
+    let mut node_centers: Vec<(String, [f64; 2])> = Vec::new();
+    let mut box_idx = 0usize;
+    let mut pending: Vec<(usize, Value)> = Vec::new();
+    let palette_cycle = ["blue", "purple", "coral", "green", "peach", "yellow"];
+
+    for (i, raw) in raw_items.into_iter().enumerate() {
+        if let Some(mut norm) = normalize_draw_shape_indexed(&raw, box_idx) {
+            let op = norm.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if matches!(op.as_str(), "box" | "rect" | "callout" | "bubble" | "sticky" | "circle" | "node") {
+                if norm.get("color").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+                    norm["color"] = json!(palette_cycle[box_idx % palette_cycle.len()]);
+                }
+                let center = if let Some(at) = parse_pair(norm.get("at"), false) {
+                    if matches!(op.as_str(), "circle" | "node") {
+                        at
+                    } else {
+                        let sz = parse_pair(norm.get("size"), true).unwrap_or([0.22, 0.13]);
+                        [at[0] + sz[0] * 0.5, at[1] + sz[1] * 0.5]
+                    }
+                } else {
+                    [0.5, 0.5]
+                };
+                for key in ["id", "name", "label", "text", "title"] {
+                    if let Some(k) = raw.get(key).or_else(|| norm.get(key)).and_then(|v| v.as_str()) {
+                        let clean_k = k.trim().to_lowercase();
+                        if !clean_k.is_empty() {
+                            node_centers.push((clean_k, center));
+                        }
+                    }
+                }
+                node_centers.push((box_idx.to_string(), center));
+                node_centers.push(((box_idx + 1).to_string(), center));
+                box_idx += 1;
+            }
+            pending.push((i, norm));
+        } else if let Some(obj) = raw.as_object() {
+            // Check if it's an arrow with string references for from/to (e.g. from: "User Space", to: "Kernel Driver")
+            let f_str = obj
+                .get("from")
+                .or_else(|| obj.get("source"))
+                .or_else(|| obj.get("start"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase());
+            let t_str = obj
+                .get("to")
+                .or_else(|| obj.get("target"))
+                .or_else(|| obj.get("end"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase());
+            if f_str.is_some() && t_str.is_some() {
+                pending.push((i, raw));
+            }
+        }
+    }
+
+    let lookup_center = |key: &str| -> Option<[f64; 2]> {
+        let q = key.trim().to_lowercase();
+        if q.is_empty() {
+            return None;
+        }
+        node_centers
+            .iter()
+            .find(|(k, _)| k == &q)
+            .or_else(|| node_centers.iter().find(|(k, _)| k.contains(&q) || q.contains(k)))
+            .map(|(_, c)| *c)
+    };
+
+    let mut out: Vec<Value> = Vec::new();
+    for (_i, item) in pending {
+        let already_norm = item.get("at").and_then(|v| v.as_array()).is_some()
+            || item.get("from").and_then(|v| v.as_array()).is_some();
+        if !already_norm {
+            if let Some(obj) = item.as_object() {
+                let f_str = obj
+                    .get("from")
+                    .or_else(|| obj.get("source"))
+                    .or_else(|| obj.get("start"))
+                    .and_then(|v| v.as_str());
+                let t_str = obj
+                    .get("to")
+                    .or_else(|| obj.get("target"))
+                    .or_else(|| obj.get("end"))
+                    .and_then(|v| v.as_str());
+                if let (Some(fs), Some(ts)) = (f_str, t_str) {
+                    if let (Some(fc), Some(tc)) = (lookup_center(fs), lookup_center(ts)) {
+                        let mut patched = obj.clone();
+                        patched.insert("op".into(), json!("arrow"));
+                        patched.insert("from".into(), json!(fc));
+                        patched.insert("to".into(), json!(tc));
+                        if let Some(norm) = normalize_draw_shape(&Value::Object(patched)) {
+                            out.push(norm);
+                        }
+                    }
+                }
+            }
+        } else {
+            out.push(item);
+        }
+        if out.len() >= 24 {
+            break;
+        }
+    }
+
+    // If the model provided 2+ boxes and 0 arrows, automatically connect consecutive boxes with flow arrows
+    let box_centers: Vec<[f64; 2]> = out
+        .iter()
+        .filter(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("box" | "rect")))
+        .filter_map(|s| {
+            let at = parse_pair(s.get("at"), false)?;
+            let sz = parse_pair(s.get("size"), true).unwrap_or([0.22, 0.13]);
+            Some([at[0] + sz[0] * 0.5, at[1] + sz[1] * 0.5])
+        })
+        .collect();
+    let has_arrows = out
+        .iter()
+        .any(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("arrow" | "line")));
+    if box_centers.len() >= 2 && !has_arrows && out.len() < 20 {
+        for w in box_centers.windows(2) {
+            out.push(json!({
+                "op": "arrow",
+                "from": w[0],
+                "to": w[1],
+                "color": "peach"
+            }));
+        }
+    }
+
+    if let (Some(title), Some(first)) = (top_title, out.first_mut()) {
+        if first.get("title").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+            if let Some(obj) = first.as_object_mut() {
+                obj.insert("title".into(), json!(title));
+            }
+        }
+    }
+
+    out
+}
+
+/// Deterministic fallback diagram synthesizer when a model omits or misformats `board` shapes
+/// on an explanation / whiteboard request. Extracts stages from the topic & explanation prose
+/// and lays out a clean multi-box + flow-arrow diagram.
+pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
+    let clean_title = {
+        let strip_re = regex::Regex::new(r"(?i)^(?:hey\s+|hi\s+|hello\s+)?(?:pip\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+|would\s+you\s+)?(?:explain(?:\s+to\s+me)?|teach\s+me|break\s+down|show\s+me|draw|diagram|sketch|visualize|illustrate|use\s+a\s+whiteboard(?:\s+to\s+explain)?|tell\s+me)\s*(?:what\s+(?:is|are)\s+(?:a\s+|an\s+|the\s+)?|how\s+(?:does|do)\s+(?:a\s+|an\s+|the\s+)?)?").unwrap();
+        let tail_re = regex::Regex::new(r"(?i)\s*(?:and\s+how\s+(?:it|they)\s+works?|is\s+and\s+how\s+(?:it|they)\s+works?|works?\??|\?+)$").unwrap();
+        let s1 = strip_re.replace(topic_hint.trim(), "").to_string();
+        let s2 = tail_re.replace(s1.trim(), "").trim().to_string();
+        if s2.is_empty() || is_short_board_followup(&s2) {
+            "Concept Overview".to_string()
+        } else {
+            s2.chars().take(48).collect()
+        }
+    };
+
+    // Extract structured bullet/numbered points or bold key-value concepts from prose
+    let mut items: Vec<(String, String)> = Vec::new();
+    let bold_bullet_re = regex::Regex::new(r"(?m)^\s*(?:[-*•]|\d+[.)])\s*\*\*([^*:\n]{2,42})\*\*\s*[:—-]?\s*([^\n]+)").unwrap();
+    for cap in bold_bullet_re.captures_iter(prose) {
+        let k = cap[1].trim().trim_end_matches(':').to_string();
+        let v = cap[2].trim().chars().take(48).collect::<String>();
+        if !k.is_empty() && items.len() < 5 {
+            items.push((k, v));
+        }
+    }
+
+    if items.len() < 2 {
+        let colon_bullet_re = regex::Regex::new(r"(?m)^\s*(?:[-*•]|\d+[.)])?\s*([A-Z][A-Za-z0-9 /\-_()]{2,34}):\s+([^\n]+)").unwrap();
+        for cap in colon_bullet_re.captures_iter(prose) {
+            let k = cap[1].trim().to_string();
+            let v = cap[2].trim().chars().take(48).collect::<String>();
+            if !k.is_empty() && !items.iter().any(|(ek, _)| ek.eq_ignore_ascii_case(&k)) && items.len() < 5 {
+                items.push((k, v));
+            }
+        }
+    }
+
+    if items.len() < 2 {
+        // Split prose into clean sentences and derive 3-4 stages
+        let clean_prose = regex::Regex::new(r"(?s)```.*?```").unwrap().replace_all(prose, "");
+        let sents: Vec<&str> = clean_prose
+            .split(|c| c == '.' || c == '\n')
+            .map(|s| s.trim().trim_start_matches(|c: char| c == '-' || c == '*' || c.is_whitespace()))
+            .filter(|s| s.len() > 14)
+            .take(4)
+            .collect();
+        if sents.len() >= 2 {
+            for (i, s) in sents.iter().enumerate() {
+                let words: Vec<&str> = s.split_whitespace().collect();
+                let head = words.iter().take(4).copied().collect::<Vec<_>>().join(" ");
+                let sub = words.iter().skip(4).take(6).copied().collect::<Vec<_>>().join(" ");
+                items.push((
+                    if head.is_empty() { format!("Stage {}", i + 1) } else { head },
+                    sub,
+                ));
+            }
+        }
+    }
+
+    if items.is_empty() {
+        let t_low = clean_title.to_lowercase();
+        if t_low.contains("kernel") || t_low.contains("driver") {
+            items = vec![
+                ("User Space Apps".into(), "Calls OS APIs / syscalls".into()),
+                ("OS I/O & Kernel".into(), "Routes IRPs to driver".into()),
+                ("Kernel Driver".into(), "Ring 0 hardware & IRQ control".into()),
+                ("Hardware Device".into(), "Registers, DMA & interrupts".into()),
+            ];
+        } else {
+            items = vec![
+                ("1. Input / Request".into(), format!("Triggers {}", clean_title)),
+                ("2. Core Mechanism".into(), "Processes & transforms state".into()),
+                ("3. Execution Layer".into(), "Applies rules & resources".into()),
+                ("4. Output / Result".into(), "Delivers verified outcome".into()),
+            ];
+        }
+    }
+
+    let colors = ["blue", "purple", "coral", "green", "peach"];
+    let coords: &[[f64; 2]] = match items.len() {
+        1 | 2 => &[[0.14, 0.30], [0.56, 0.30]],
+        3 => &[[0.07, 0.28], [0.39, 0.28], [0.71, 0.28]],
+        4 => &[[0.12, 0.20], [0.56, 0.20], [0.56, 0.54], [0.12, 0.54]],
+        _ => &[[0.07, 0.20], [0.39, 0.20], [0.71, 0.20], [0.55, 0.55], [0.20, 0.55]],
+    };
+    let box_sz = [0.24, 0.16];
+
+    let mut shapes: Vec<Value> = Vec::new();
+    let mut centers: Vec<[f64; 2]> = Vec::new();
+
+    for (i, (label, sub)) in items.iter().enumerate().take(coords.len()) {
+        let at = coords[i];
+        let color = colors[i % colors.len()];
+        let mut b = json!({
+            "op": "box",
+            "at": at,
+            "size": box_sz,
+            "color": color,
+            "label": label,
+            "sub": sub
+        });
+        if i == 0 {
+            b["title"] = json!(clean_title);
+        }
+        shapes.push(b);
+        centers.push([at[0] + box_sz[0] * 0.5, at[1] + box_sz[1] * 0.5]);
+    }
+
+    let arrow_verbs = ["calls", "routes to", "controls", "returns to"];
+    for i in 0..centers.len().saturating_sub(1) {
+        shapes.push(json!({
+            "op": "arrow",
+            "from": centers[i],
+            "to": centers[i + 1],
+            "color": "peach",
+            "label": arrow_verbs[i % arrow_verbs.len()]
+        }));
+    }
+
+    shapes
 }
 
 /// Extract ```pip-pc``` JSON calls from streamed markdown prose.
@@ -1052,6 +1691,80 @@ async fn execute_one(
         "desktop_step" => {
             json!({ "tool": tool, "ok": true, "result": { "approved": true, "step": args.get("step") } })
         }
+        "board" | "draw" => {
+            let mut valid = extract_board_shapes(args);
+            if valid.is_empty() && tool == "board" {
+                let topic = args
+                    .get("title")
+                    .or_else(|| args.get("topic"))
+                    .or_else(|| args.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Concept Overview");
+                valid = synthesize_board_shapes(topic, "");
+            }
+            let count = valid.len();
+            if count > 0 {
+                let arr = Value::Array(valid);
+                if tool == "board" {
+                    crate::windows::draw_board(app, &arr);
+                } else {
+                    crate::windows::draw_desktop(app, &arr);
+                }
+                json!({ "tool": tool, "ok": true, "result": format!("Drew {} shape(s) {}.", count, if tool == "board" { "on the whiteboard" } else { "on the screen" }) })
+            } else {
+                json!({ "tool": tool, "ok": false, "error": "No valid shapes." })
+            }
+        }
         _ => json!({ "tool": tool, "ok": false, "error": format!("Unknown tool: {}", tool) }),
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    #[test]
+    fn explain_whiteboard_and_draw_prompts_trigger_wants_board() {
+        assert!(wants_board("hey can you explain to me what a kernel driver is and how it works"));
+        assert!(wants_board("can you use a whiteboard"));
+        assert!(wants_board("draw*"));
+        assert!(wants_board("how do transformers work?"));
+        assert!(is_short_board_followup("can you use a whiteboard"));
+        assert!(is_short_board_followup("draw*"));
+        assert!(!is_short_board_followup("hey can you explain to me what a kernel driver is and how it works"));
+        assert!(!wants_board("what is 1+1"));
+        assert!(!wants_board("open youtube"));
+    }
+
+    #[test]
+    fn extract_board_shapes_accepts_flexible_llm_formats_and_string_arrow_refs() {
+        let args = json!({
+            "title": "Kernel Driver Architecture",
+            "shapes": [
+                { "type": "rectangle", "name": "User Space", "description": "User apps & APIs", "x": 0.1, "y": 0.2, "width": 0.22, "height": 0.14 },
+                { "shape": "card", "label": "Kernel Driver", "subtitle": "Ring 0 hardware & IRQs" },
+                { "kind": "step", "text": "Hardware Device" },
+                { "type": "arrow", "from": "User Space", "to": "Kernel Driver", "label": "syscalls" },
+                { "type": "connector", "start": "Kernel Driver", "end": "Hardware Device", "label": "MMIO / interrupts" }
+            ]
+        });
+        let shapes = extract_board_shapes(&args);
+        assert_eq!(shapes.len(), 5);
+        assert_eq!(shapes[0]["op"], "box");
+        assert_eq!(shapes[0]["title"], "Kernel Driver Architecture");
+        assert_eq!(shapes[0]["label"], "User Space");
+        assert_eq!(shapes[0]["sub"], "User apps & APIs");
+        assert_eq!(shapes[3]["op"], "arrow");
+        assert!(shapes[3]["from"].is_array());
+        assert!(shapes[3]["to"].is_array());
+    }
+
+    #[test]
+    fn synthesize_board_shapes_creates_valid_diagram_from_prose() {
+        let prose = "Kernel Space: Runs with high privileges, where the kernel driver operates.\nUser Space: Where user applications run, communicating with the kernel driver.\nHardware Interrupts: Manages hardware interrupts to ensure devices can communicate with the CPU.";
+        let shapes = synthesize_board_shapes("hey can you explain to me what a kernel driver is and how it works", prose);
+        assert!(shapes.len() >= 5);
+        assert_eq!(shapes[0]["op"], "box");
+        assert!(shapes.iter().any(|s| s["op"] == "arrow"));
     }
 }

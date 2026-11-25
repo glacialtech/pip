@@ -1,4 +1,4 @@
-# Prepare the local brain and natural speech, then launch Pip.
+# Prepare the local brain and natural speech, then launch the Rust Pip binary.
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $ownedOllama = $null
@@ -15,11 +15,24 @@ try {
     $ownedOllama = Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden -PassThru
     Start-Sleep -Seconds 2
   }
-  $modelName = & node -p "require('./src/main/store').DEFAULTS.api.local.model"
+  $modelName = 'qwen2.5vl:7b'
+  $cfgFile = Join-Path $env:APPDATA 'pip\config.json'
+  if (Test-Path -LiteralPath $cfgFile) {
+    try {
+      $cfg = Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json
+      if ($cfg.api.local.model) { $modelName = [string]$cfg.api.local.model }
+    } catch {}
+  }
   Write-Host "Preparing the local model: $modelName" -ForegroundColor Green
   & ollama pull $modelName
   if ($LASTEXITCODE -ne 0) { throw 'The local model could not be downloaded.' }
-  & npm start
+
+  $relExe = Join-Path $projectRoot 'src-tauri\target\release\pip.exe'
+  if (Test-Path -LiteralPath $relExe) {
+    & $relExe
+  } else {
+    & cargo run --release --manifest-path src-tauri/Cargo.toml
+  }
 } finally {
   if ($ownedOllama -and -not $ownedOllama.HasExited) {
     Stop-Process -Id $ownedOllama.Id -ErrorAction SilentlyContinue

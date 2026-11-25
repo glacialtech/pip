@@ -670,20 +670,28 @@ pub async fn stream_chat_tools(
                 on_delta(d);
             }
         }
-        if let Some(tcs) = j.pointer("/choices/0/delta/tool_calls").and_then(|v| v.as_array()) {
+        if let Some(tcs) = j
+            .pointer("/choices/0/delta/tool_calls")
+            .or_else(|| j.pointer("/choices/0/message/tool_calls"))
+            .and_then(|v| v.as_array())
+        {
             for tc in tcs {
                 let idx = tc.get("index").and_then(|v| v.as_i64()).unwrap_or(acc.len() as i64);
                 let slot = acc
                     .entry(idx)
                     .or_insert_with(|| (String::new(), String::new(), String::new()));
-                if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                if let Some(id) = tc.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                     slot.0 = id.to_string();
                 }
                 if let Some(name) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
                     slot.1.push_str(name);
                 }
-                if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
-                    slot.2.push_str(args);
+                if let Some(args_val) = tc.pointer("/function/arguments") {
+                    if let Some(args_str) = args_val.as_str() {
+                        slot.2.push_str(args_str);
+                    } else if args_val.is_object() {
+                        slot.2 = args_val.to_string();
+                    }
                 }
             }
         }

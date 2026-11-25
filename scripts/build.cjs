@@ -1,107 +1,92 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const BUILD = path.join(ROOT, 'build');
 const r = (...p) => path.join(ROOT, ...p);
 
-const RUNTIME_FILES = [
+const RUNTIME_SCRIPTS = [
   'voice-input.py',
   'whisper-server/server.py',
   'whisper-server/requirements.txt',
   'audio/setup.py',
   'audio/tts_server.py',
   'audio/requirements.txt',
+  'audio/encode_webm.py',
 ];
 
-function stageRuntime(platform) {
-  const out = path.join(BUILD, 'runtime', 'scripts');
-  fs.rmSync(path.join(BUILD, 'runtime'), { recursive: true, force: true });
-  const files = [...RUNTIME_FILES];
-  const nativeName = platform === 'win32' ? 'pip-native.exe' : 'pip-native';
-  if (fs.existsSync(r('scripts', nativeName))) files.push(nativeName);
+function run(cmd, args, cwd = ROOT) {
+  execFileSync(cmd, args, { stdio: 'inherit', cwd });
+}
+
+function copyDir(src, dst) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dst, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, entry.name);
+    const d = path.join(dst, entry.name);
+    if (entry.isDirectory()) copyDir(s, d);
+    else fs.copyFileSync(s, d);
+  }
+}
+
+function main() {
+  const isWin = process.platform === 'win32';
+  const nativeBin = isWin ? 'pip-native.exe' : 'pip-native';
+  const appBin = isWin ? 'pip.exe' : 'pip';
+  const outRoot = process.env.PIP_BUILD_OUT ? path.resolve(process.env.PIP_BUILD_OUT) : r('dist');
+  const stageDir = path.join(outRoot, isWin ? 'pip-win32-x64' : 'pip-linux-x64');
+
+  console.log('1/3 Building native UIA/OCR helper (rust/pip-native)...');
+  if (isWin) {
+    try {
+      execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Process pip, pip-native -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 150'], { stdio: 'ignore' });
+    } catch {}
+  }
+  run('cargo', ['build', '--release', '--manifest-path', r('rust', 'pip-native', 'Cargo.toml')]);
+  const builtNative = r('rust', 'pip-native', 'target', 'release', nativeBin);
+  if (fs.existsSync(builtNative)) {
+    fs.copyFileSync(builtNative, r('scripts', nativeBin));
+  }
+
+  console.log('2/3 Building Pip Tauri application (src-tauri)...');
+  run('cargo', ['build', '--release', '--manifest-path', r('src-tauri', 'Cargo.toml')]);
+  const builtApp = r('src-tauri', 'target', 'release', appBin);
+  if (!fs.existsSync(builtApp)) {
+    throw new Error(`Expected release binary not found at ${builtApp}`);
+  }
+
+  console.log('3/3 Staging portable release directory...');
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+  fs.copyFileSync(builtApp, path.join(stageDir, appBin));
+
+  const scriptsOut = path.join(stageDir, 'scripts');
+  const files = [...RUNTIME_SCRIPTS];
+  if (fs.existsSync(r('scripts', nativeBin))) files.push(nativeBin);
   for (const f of files) {
-    fs.mkdirSync(path.dirname(path.join(out, f)), { recursive: true });
-    fs.copyFileSync(r('scripts', f), path.join(out, f));
+    const srcFile = r('scripts', f);
+    if (!fs.existsSync(srcFile)) continue;
+    const dstFile = path.join(scriptsOut, f);
+    fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+    fs.copyFileSync(srcFile, dstFile);
   }
-  fs.writeFileSync(path.join(BUILD, 'runtime', '.stamp'), 'rust-v2\n');
-  console.log('staged runtime helpers:', files.length, 'files');
-}
 
-function windowsIcon() {
-  const ico = path.join(BUILD, 'pip.ico');
-  const electron = require('electron');
-  execFileSync(electron, [path.join(__dirname, 'make-icon.cjs'), r('assets', 'mascot', 'expr', 'neutral.svg'), ico], { stdio: 'inherit' });
-  if (!fs.existsSync(ico)) throw new Error('icon was not created');
-  return ico;
-}
-
-function linuxIcon() {
-  const candidates = [r('assets', 'mascot', 'expr', 'neutral.png')];
-  return candidates.find((p) => fs.existsSync(p));
-}
-
-const KEEP = new Set(['package.json', 'src', 'assets', 'node_modules']);
-
-async function buildFor(platform) {
-  stageRuntime(platform);
-  const { packager } = require('@electron/packager');
-  const windows = platform === 'win32';
-  const opts = {
-    dir: ROOT,
-    out: process.env.PIP_BUILD_OUT ? path.resolve(process.env.PIP_BUILD_OUT) : r('dist'),
-    overwrite: true,
-    prune: true,
-    name: 'pip',
-    executableName: 'pip',
-    platform,
-    arch: 'x64',
-    ignore: (p) => {
-      if (!p) return false;
-      if (p === '/scripts' || p === '/scripts/pip-native.exe' || p === '/scripts/pip-native') return false;
-      return !KEEP.has(p.split('/')[1]);
-    },
-    asar: { unpack: '**/node_modules/pdfjs-dist/**' },
-    extraResource: [path.join(BUILD, 'runtime'), r('browser-extension')],
-    appCopyright: 'pip',
-  };
-  if (windows) {
-    opts.icon = windowsIcon();
-    opts.win32metadata = {
-      ProductName: 'pip',
-      FileDescription: 'pip desktop companion',
-      CompanyName: 'pip',
-      InternalName: 'pip',
-      OriginalFilename: 'pip.exe',
-    };
-  } else {
-    const icon = linuxIcon();
-    if (icon) opts.icon = icon;
+  copyDir(r('browser-extension'), path.join(stageDir, 'browser-extension'));
+  for (const doc of ['LICENSE', 'README.md', 'VERSION']) {
+    if (fs.existsSync(r(doc))) fs.copyFileSync(r(doc), path.join(stageDir, doc));
   }
-  const [appPath] = await packager(opts);
-  if (!windows) {
-    const icon = linuxIcon();
-    if (icon) fs.copyFileSync(icon, path.join(appPath, 'pip.png'));
+  if (!isWin && fs.existsSync(r('src-tauri', 'icons', '128x128.png'))) {
+    fs.copyFileSync(r('src-tauri', 'icons', '128x128.png'), path.join(stageDir, 'pip.png'));
   }
-  console.log('built:', path.join(appPath, windows ? 'pip.exe' : 'pip'));
-  return appPath;
+
+  console.log('Built portable Rust release:', path.join(stageDir, appBin));
 }
 
-async function main() {
-  fs.mkdirSync(BUILD, { recursive: true });
-  const target = (process.argv[2] || 'win32').toLowerCase();
-  const platforms = target === 'both' ? ['win32', 'linux'] : [target];
-  for (const platform of platforms) {
-    if (platform !== 'win32' && platform !== 'linux') {
-      throw new Error(`unknown target "${platform}" (use win32, linux, or both)`);
-    }
-    await buildFor(platform);
-  }
-}
-
-main().catch((err) => {
-  console.error('build failed:', err.message);
+try {
+  main();
+} catch (err) {
+  console.error('Build failed:', err.message);
   process.exit(1);
-});
+}

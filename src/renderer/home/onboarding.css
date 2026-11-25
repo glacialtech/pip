@@ -4,14 +4,14 @@
    reads over the desktop; ring is drawn on the real element so it always lines up. */
 #pip-tour-scrim {
   position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
-  background: radial-gradient(130% 120% at 50% 12%, rgba(19,19,24,.52), rgba(8,8,11,.9));
-  backdrop-filter: blur(3px);
+  background: transparent;
+  backdrop-filter: none;
   opacity: 0; transition: opacity var(--m3-dur-med) var(--m3-ease-emph);
 }
 #pip-tour-scrim.in { opacity: 1; }
 
 /* Lift the real island above the scrim with an M3 focus glow. */
-.island.pip-tour-focus { z-index: 2147483001 !important; box-shadow: var(--m3-elev-4), 0 0 0 2px color-mix(in srgb, var(--m3-primary) 30%, transparent) !important; }
+.island.pip-tour-focus { z-index: 2147483001 !important; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--m3-primary) 35%, transparent) !important; }
 
 /* Real controls that "load in" as they're explained. */
 .pip-tour-anim { transition: opacity var(--m3-dur-med) var(--m3-ease-emph), transform var(--m3-dur-long) var(--m3-ease-spring) !important; }

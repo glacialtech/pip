@@ -29,11 +29,44 @@ impl Default for BridgeState {
 static BRIDGE_STATE: Lazy<Mutex<BridgeState>> = Lazy::new(|| Mutex::new(BridgeState::default()));
 
 pub fn get_extension_path() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for cand in [
+                dir.join("browser-extension"),
+                dir.join("resources").join("browser-extension"),
+            ] {
+                if cand.exists() {
+                    return cand;
+                }
+            }
+            let mut anc = dir.parent();
+            for _ in 0..4 {
+                if let Some(p) = anc {
+                    let cand = p.join("browser-extension");
+                    if cand.exists() {
+                        return cand;
+                    }
+                    anc = p.parent();
+                }
+            }
+        }
+    }
     let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     if cur.join("browser-extension").exists() {
         return cur.join("browser-extension");
     }
-    PathBuf::from(r"C:\Users\rinfy\Documents\glacial\browser-extension")
+    if let Some(p) = cur.parent() {
+        if p.join("browser-extension").exists() {
+            return p.join("browser-extension");
+        }
+    }
+    if let Some(manifest_root) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        let cand = manifest_root.join("browser-extension");
+        if cand.exists() {
+            return cand;
+        }
+    }
+    cur.join("browser-extension")
 }
 
 pub fn get_status() -> Value {
@@ -52,8 +85,4 @@ pub fn get_pairing() -> Value {
         "port": b.port,
         "extensionPath": get_extension_path().to_string_lossy()
     })
-}
-
-pub fn set_active_tab(tab: Value) {
-    BRIDGE_STATE.lock().active_tab = Some(tab);
 }

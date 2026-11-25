@@ -26,6 +26,22 @@
       "icons/128x128@2x.png",
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "resources": {
+      "../scripts/pip-native.exe": "scripts/pip-native.exe",
+      "../scripts/voice-input.py": "scripts/voice-input.py",
+      "../scripts/audio/setup.py": "scripts/audio/setup.py",
+      "../scripts/audio/tts_server.py": "scripts/audio/tts_server.py",
+      "../scripts/audio/requirements.txt": "scripts/audio/requirements.txt",
+      "../scripts/audio/encode_webm.py": "scripts/audio/encode_webm.py",
+      "../scripts/whisper-server/server.py": "scripts/whisper-server/server.py",
+      "../scripts/whisper-server/requirements.txt": "scripts/whisper-server/requirements.txt",
+      "../browser-extension/manifest.json": "browser-extension/manifest.json",
+      "../browser-extension/worker.js": "browser-extension/worker.js",
+      "../browser-extension/popup.html": "browser-extension/popup.html",
+      "../browser-extension/popup.js": "browser-extension/popup.js",
+      "../browser-extension/popup.css": "browser-extension/popup.css",
+      "../browser-extension/README.md": "browser-extension/README.md"
+    }
   }
 }

@@ -39,4 +39,4 @@ Pip reads untrusted content — web pages, on-screen text (OCR), files, and tool
 
 ## Hardening notes for packagers
 
-Before distributing a build, consider: encrypting the stored config with Electron `safeStorage`, enabling the renderer `sandbox` and build fuses, requiring confirmation for `power`/`run`/send actions, and signing the binary (an unsigned Windows build trips SmartScreen).
+Before distributing a build, consider: encrypting sensitive secrets with Windows DPAPI / Credential Manager, restricting Tauri capability scopes to the minimum required commands, requiring confirmation for `power`/`run`/send actions, and code-signing `pip.exe` and `pip-native.exe` (an unsigned Windows build trips SmartScreen).

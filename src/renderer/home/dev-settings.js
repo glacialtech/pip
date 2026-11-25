@@ -81,15 +81,18 @@
   function versions() {
     const ua = navigator.userAgent;
     const pick = (re) => (ua.match(re) || [])[1] || '?';
-    return { electron: pick(/Electron\/([\d.]+)/), chrome: pick(/Chrome\/([\d.]+)/) };
+    return {
+      runtime: window.__TAURI__ ? 'Tauri 2 (Rust)' : 'WebView',
+      chrome: pick(/(?:Edg|Chrome)\/([\d.]+)/)
+    };
   }
 
   function renderDiag() {
     const el = $('devDiag'); if (!el) return;
     const v = versions();
     const rows = [
-      ['Electron', v.electron],
-      ['Chromium', v.chrome],
+      ['Runtime', v.runtime],
+      ['WebView2', v.chrome],
       ['Platform', navigator.platform],
       ['Screen', `${screen.width}×${screen.height} @ ${window.devicePixelRatio}x`],
       ['Language', navigator.language]
@@ -109,7 +112,7 @@
     try { const s = await g?.getSettings?.(); if (s) st = redact(s); } catch { /* ignore */ }
     return [
       'pip diagnostics',
-      `Electron ${v.electron} · Chromium ${v.chrome}`,
+      `${v.runtime} · WebView2 ${v.chrome}`,
       `Platform ${navigator.platform} · ${screen.width}x${screen.height}@${window.devicePixelRatio}x · ${navigator.language}`,
       `UA ${navigator.userAgent}`,
       '',

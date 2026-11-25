@@ -71,14 +71,14 @@ try {
   if (-not $IncludeOllama) {
     $cfg['manageOllama'] = $false
     if (-not $cfg.ContainsKey('api') -or $null -eq $cfg['api']) {
-      $cfg['api'] = @{ provider = 'pipcloud' }
+      $cfg['api'] = @{ provider = 'openai' }
     } elseif ($cfg['api'] -is [PSCustomObject]) {
       if (-not $cfg['api'].provider -or $cfg['api'].provider -eq 'local') {
-        $cfg['api'] | Add-Member -NotePropertyName provider -NotePropertyValue 'pipcloud' -Force
+        $cfg['api'] | Add-Member -NotePropertyName provider -NotePropertyValue 'openai' -Force
       }
     } elseif ($cfg['api'] -is [hashtable]) {
       if (-not $cfg['api']['provider'] -or $cfg['api']['provider'] -eq 'local') {
-        $cfg['api']['provider'] = 'pipcloud'
+        $cfg['api']['provider'] = 'openai'
       }
     }
   } elseif (-not $cfg.ContainsKey('manageOllama')) {

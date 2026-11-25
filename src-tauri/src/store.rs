@@ -36,7 +36,6 @@ static DEFAULTS: Lazy<Value> = Lazy::new(|| {
         "configVersion": 2,
         "assistantName": "pip",
         "api": api,
-        "account": { "server": "", "email": "" },
         "vision": { "mode": "auto", "localModel": "qwen2.5vl:7b" },
         "awareness": { "mode": "voice", "hideFromCapture": true },
         "stt": { "mode": "api", "baseUrl": "http://127.0.0.1:8123", "apiKey": "", "model": "whisper-1", "transcribePath": "/v1/audio/transcriptions", "language": "en", "partials": true },
@@ -110,6 +109,19 @@ impl ConfigStore {
             }
         }
         let mut data = deep_merge(&DEFAULTS, &valid);
+        if let Some(obj) = data.as_object_mut() {
+            obj.remove("account");
+        }
+        let ollama_ok = crate::ollama::is_available(&data);
+        if let Some(api_obj) = data.get_mut("api").and_then(|v| v.as_object_mut()) {
+            api_obj.remove("pipcloud");
+            if api_obj.get("provider").and_then(|v| v.as_str()) == Some("pipcloud") {
+                api_obj.insert("provider".into(), json!(if ollama_ok { "local" } else { "openai" }));
+            }
+            if api_obj.get("fallback").and_then(|v| v.as_str()) == Some("pipcloud") {
+                api_obj.insert("fallback".into(), json!(""));
+            }
+        }
         // configVersion < 2: reset local-only stt/tts blocks to defaults.
         let version = valid.get("configVersion").and_then(|v| v.as_i64()).unwrap_or(0);
         if version < 2 {

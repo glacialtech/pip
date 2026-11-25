@@ -98,7 +98,7 @@ if not inc:
     cfg['manageOllama'] = False
     api = cfg.get('api') if isinstance(cfg.get('api'), dict) else {}
     if not api.get('provider') or api.get('provider') == 'local':
-        api['provider'] = 'pipcloud'
+        api['provider'] = 'openai'
     cfg['api'] = api
 elif 'manageOllama' not in cfg:
     cfg['manageOllama'] = False

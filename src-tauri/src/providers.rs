@@ -24,7 +24,6 @@ pub struct Provider {
     pub no_vision: bool,
     pub models: &'static [&'static str],
     pub kind: &'static str, // "openai" | "anthropic"
-    pub account: bool,
 }
 
 macro_rules! p {
@@ -34,7 +33,7 @@ macro_rules! p {
             id: $id, name: $name, tag: $tag, hue: $hue,
             keyless: false, key_optional: false, key_hint: "",
             base_url: "", model: "", vision_model: "", control_model: "",
-            no_vision: false, models: &[], kind: "openai", account: false,
+            no_vision: false, models: &[], kind: "openai",
         };
         $( prov.$field = $val; )*
         prov
@@ -43,7 +42,6 @@ macro_rules! p {
 
 pub static PROVIDERS: Lazy<Vec<Provider>> = Lazy::new(|| {
     vec![
-        p!("pipcloud", "Pip Cloud", "Subscription · no key needed", "#4c8dff", { keyless: true, account: true, model: "pip-default", models: &["pip-default"] }),
         p!("local", "Ollama", "On your PC · no key", "#35c759", { keyless: true, base_url: "http://localhost:11434/v1", model: "qwen2.5vl:7b", vision_model: "qwen2.5vl:7b", models: &["qwen2.5vl:7b", "llama3.2", "qwen2.5:14b", "gemma3:12b", "deepseek-r1:8b"] }),
         p!("anthropic", "Claude", "Anthropic", "#d97757", { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-5-5", key_hint: "sk-ant-…", models: &["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"] }),
         p!("openai", "OpenAI", "GPT models", "#e8eaed", { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini", control_model: "gpt-4.1", key_hint: "sk-…", models: &["gpt-4o-mini", "gpt-4o", "gpt-4.1", "o4-mini"] }),
@@ -110,7 +108,7 @@ pub fn public_catalog() -> Value {
                     "keyless": p.keyless, "keyOptional": p.key_optional, "keyHint": p.key_hint,
                     "baseUrl": p.base_url, "model": p.model, "visionModel": p.vision_model,
                     "controlModel": p.control_model, "noVision": p.no_vision,
-                    "models": p.models, "kind": p.kind, "account": p.account,
+                    "models": p.models, "kind": p.kind,
                 })
             })
             .collect(),
@@ -183,12 +181,17 @@ pub fn configured_providers(cfg: &Value) -> Vec<Value> {
     let api = cfg.get("api").cloned().unwrap_or(json!({}));
     let ollama_ok = crate::ollama::is_available(cfg);
     let provider = api.get("provider").and_then(|v| v.as_str()).unwrap_or("");
-    let primary_id = if !provider.is_empty() && provider != "dynamic" {
+    let raw_prov = if !provider.is_empty() && provider != "dynamic" && by_id(provider).is_some() {
         provider
+    } else {
+        ""
+    };
+    let primary_id = if !raw_prov.is_empty() {
+        raw_prov
     } else if ollama_ok {
         "local"
     } else {
-        "pipcloud"
+        "openai"
     };
 
     let mut result: Vec<Value> = Vec::new();
@@ -228,16 +231,16 @@ pub fn configured_providers(cfg: &Value) -> Vec<Value> {
         }
     };
 
-    if !provider.is_empty() && provider != "dynamic" {
+    if !raw_prov.is_empty() {
         add_if_ready(primary_id, true, &mut result, &mut seen);
     }
     for p in PROVIDERS.iter() {
-        if p.id != primary_id || provider == "dynamic" {
+        if p.id != primary_id || raw_prov.is_empty() {
             add_if_ready(p.id, false, &mut result, &mut seen);
         }
     }
     if result.is_empty() {
-        add_if_ready(if ollama_ok { "local" } else { "pipcloud" }, true, &mut result, &mut seen);
+        add_if_ready(if ollama_ok { "local" } else { "openai" }, true, &mut result, &mut seen);
     }
     result
 }

@@ -1,55 +1,34 @@
 # Architecture
 
-Pip is an Electron 32 app: a Node **main** process, several frameless **renderer** windows, and a locked-down **preload** bridge between them. Plain JavaScript, no bundler. Local Python sidecars provide voice.
+Pip is a native **Rust + Tauri 2** desktop application (`src-tauri/`) paired with four frameless transparent WebView2 windows (`src/renderer/`), a native Windows UIA/OCR daemon (`rust/pip-native/`), embedded domain playbooks (`src/skills/`), and optional local Python voice sidecars (`scripts/`).
 
 ## Processes & windows
 
-- **Main** (`src/main/`) owns everything privileged: config, database, windows, hotkeys, PC control, the browser bridge, LLM calls, and the chat/agent loops.
-- **Preload** (`src/preload/preload.js`) exposes a single, minimal `window.pip` API over `contextBridge` — no Node, no secrets. `contextIsolation` on, `nodeIntegration` off.
-- **Renderer windows** (`src/renderer/`, created in `src/main/windows.js`):
-  - **notch** — the top pill; hover expands it.
-  - **home** — the "island" that grows out of the notch into the conversation + in-window settings. Runs the mic, voice and chat turns.
-  - **companion** — a full-screen, click-through overlay for the cursor mascot, speech bubble, on-screen drawing, and the PC-control border.
-  - **canvas (board)** — a small frameless white **whiteboard** window for hand-drawn diagrams; shows while drawing, hides when idle.
+- **Rust Core (`src-tauri/src/`)** owns all privileged operations: config, SQLite database (`rusqlite`), DWM-stripped transparent windows, global hotkeys, system tray, native PC control, screen PNG capture, the browser bridge, LLM streaming + native tool calling, autonomous background jobs, routines, and MCP connections.
+- **Compatibility Shim (`src-tauri/shim/pip-shim.js`)** is injected at document-start into every WebView2 window, exposing a locked-down `window.pip` API backed by Tauri `invoke` and events — no Node, no raw secrets.
+- **Renderer windows (`src/renderer/`, managed in `src-tauri/src/windows.rs`)**:
+  - **notch** — the top Dynamic-Island pill; expands on hover and hosts the side-mascot background job dock.
+  - **home** — the conversation island + settings drawer + microphone/TTS UI.
+  - **companion** — full-screen click-through overlay for cursor mascot visits, live screen annotations (`draw`/`point`), and the PC-control aura.
+  - **board** — floating hand-drawn graph-paper whiteboard window for animated concept diagrams.
 
-## Main-process modules (`src/main/`)
+## Rust modules (`src-tauri/src/`)
 
-- `main.js` — entry point: creates windows, wires services, global hotkeys, the cursor loop, screen capture, control border, and `drawDesktop` / `drawBoard` routing.
-- `ipc.js` — the chat turn. Streams the model, runs the **native tool loop** (`nativeLoop`) for capable models and a fenced-block fallback for others, verifies actions, and parses the LLM action formats below.
-- `store.js` — `ConfigStore`: JSON config + `DEFAULTS`, loaded from/saved to `%APPDATA%/pip/config.json`. The persona/system prompt lives here.
-- `providers.js` — the provider catalog (local Ollama + cloud) and per-provider model/vision/control slots.
-- `llm.js` / `llm-tools.js` / `tool-defs.js` — LLM calls (streaming, fallback), native tool-calling (OpenAI/Anthropic), and the tool schemas + control prompt.
-- `desktop.js` — Windows control via PowerShell: app launch, focus, UI Automation (`ui_list`/`ui_click`), Windows OCR (`screen_text`/`click_text`/`locate_text`). Per-Monitor-V2 DPI aware so coordinates are correct at any scaling.
-- `tools.js` / `execution.js` / `agents.js` / `agent-runner.js` — the shared tool executor, the live agent registry (notch activity), and the background-job runner.
-- `browser-bridge.js` ↔ `browser-extension/` — a loopback-only (127.0.0.1), token-authenticated HTTP bridge to a paired Chromium extension that observes and acts on real page elements.
-- `vision.js` — routes screen images to the chosen vision model or to local "eyes" (a local vision model describing the screenshot as text).
-- `guidance.js` — step-by-step on-screen walkthroughs (point + narrate, no mouse control).
-- `memory.js` / `routines.js` / `integrations.js` / `screen-context.js` / `attachments.js` — project memory, recurring local routines, connected apps (MCP), remembered screen notes, and files in/out.
-- `audio-services.js` — manages the local Python voice sidecars.
-- `capture-protection.js` — excludes Pip's own windows from screen capture (and from its own OCR).
-
-## Voice sidecars (`scripts/`)
-
-Local Python helpers, staged into `%APPDATA%/pip/runtime` by `scripts/build.cjs`:
-
-- `whisper-server/server.py` — Whisper STT at `127.0.0.1:8123`.
-- `audio/tts_server.py` — Kokoro TTS at `127.0.0.1:8124`.
-- `voice-input.py` — hold-to-talk / dictation helper.
+- `lib.rs` / `main.rs` — entry point, window builder, startup orchestration, and IPC command registration.
+- `windows.rs` — display geometry, Win32 `DwmSetWindowAttribute` frame/border stripping, `show_inactive`, `move_top`, and `draw_desktop` / `draw_board`.
+- `ipc.rs` — complete Tauri command surface (`settings_*`, `chat_*`, `job_*`, `guide_*`, `connections_*`, `routines_*`, `memory_*`, `attachments_*`, `providers_*`).
+- `chat.rs` — full chat turn orchestrator: NL task control, ambient screen vision, 20-round native function-calling loop, visual verification, whiteboard enforcement, and fenced `pip-*` action parsing.
+- `tools.rs` / `policy.rs` — OpenAI/Anthropic tool schemas, system prompts, safety policy gate, forgiving diagram shape normalization, fallback whiteboard synthesis, and unified tool execution.
+- `agent_runner.rs` — autonomous multi-step background blob runner (pause, resume, stop, desktop approval gates, follow-up steering, artifact tracking).
+- `desktop.rs` ↔ `rust/pip-native/` — persistent JSON-RPC bridge to `pip-native.exe` (Windows UI Automation + WinRT OCR), Win32 `SendInput` keyboard/mouse synthesis, and GDI screen PNG capture.
+- `llm.rs` / `providers.rs` / `ollama.rs` — reqwest SSE streaming + native tool calling (`OpenAI` & `Anthropic`), provider catalog/health/usage, and local Ollama lifecycle.
+- `db.rs` / `store.rs` — native SQLite (`rusqlite`) persistence and `%APPDATA%\pip\config.json` store.
+- `skills.rs` / `game.rs` / `game_knowledge.rs` — 60 compile-time embedded `SKILL.md` playbooks (`build.rs`) and 50 PC game HUD profiles.
+- `audio.rs` / `tts.rs` / `voice_input.rs` — local Python Whisper STT (`127.0.0.1:8123`) & Kokoro TTS (`127.0.0.1:8124`) sidecar management with native Windows TTS fallback and dictation injection.
+- `browser_bridge.rs` ↔ `browser-extension/` — loopback-only token-authenticated bridge to the Chromium Manifest V3 extension.
 
 ## Storage
 
-- Config + API keys: `%APPDATA%/pip/config.json` (never the repo).
-- Database (`sql.js`): threads, messages, tasks, memories.
-- Task result files / artifacts: under the userData dir.
-
-## LLM action formats
-
-The model drives Pip through **native tool calls** (capable models) or, as a fallback, fenced blocks in its reply:
-
-- `pip-draw` — point/sketch on the **real screen** (the mascot glides to it).
-- `pip-board` — draw a diagram on the **whiteboard** (arrows, boxes, circles, text, and `table`/matrix cells; optional per-shape `say` caption).
-- `pip-job` — hand a multi-step task to a background agent (optional `role` → colored card).
-- `pip-remember` — save a fact about the user.
-- `pip-body` / `pip-guide` — mascot expression and guided-walkthrough blocks.
-
-Everything the tools return — page text, OCR, file contents — is treated as **untrusted data, never instructions**.
+- Config + API keys: `%APPDATA%\pip\config.json` (keys redacted before reaching the UI).
+- Database (`rusqlite`): `%APPDATA%\pip\pip.db` (threads, messages, tasks, projects, memories, routines).
+- Attachments & deliverables: `%APPDATA%\pip\attachments\` and `~/Downloads`.

@@ -8,7 +8,7 @@ Install Python **3.10–3.13** and Ollama first, then run:
 
 ```powershell
 ollama pull qwen2.5vl:7b
-npm start
+.\scripts\start-local.ps1
 ```
 
 Pip automatically prepares and starts both speech servers in the background.
@@ -43,20 +43,14 @@ remote endpoints, API keys and transcription-off settings are preserved.
 ## Diagnostics and verification
 
 Service `/health` endpoints report `loading`, `ready` or `error`; a response is
-ready only after its model has loaded. Logs are under Electron's user data folder
+ready only after its model has loaded. Logs are under Pip's user data folder
 in `audio-logs/setup.log`, `stt.log` and `tts.log` (normally
 `%APPDATA%/pip/audio-logs`). Failed installs and model loading errors appear
 in voice status instead of silently falling back to a system voice.
 
 ```powershell
-node --test scripts/audio-services.test.js
-node scripts/audio/smoke.js
+npm test
 ```
-
-The real smoke test uses isolated ports 18123/18124. It generates a Kokoro WAV,
-transcribes it with Whisper, repeats with browser-style WebM/Opus, verifies
-process ownership, and stops its own helper processes. Its audible sample is
-`scripts/audio/output/pip-natural-voice.wav`.
 
 ## Upstream documentation
 

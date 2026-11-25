@@ -18,7 +18,7 @@
       body: "Hold these two keys together and say something. Go on, try it now — I light up the moment I hear you." },
     { sel: '#modeBadge', reveal: '#modeBadge', expr: 'curious',
       title: 'Your brain, your rules',
-      body: "Run a model free on your own PC, or sign in to Pip Cloud and skip the setup. Flip between them whenever." },
+      body: "Run a model free on your own PC with Ollama, or plug in an API key for Claude, OpenAI, Gemini, Groq, and more. Flip between them whenever." },
     { sel: '#openSettings', reveal: '#openSettings', expr: 'proud',
       title: 'Let me really help',
       body: "Flip one switch in Settings and I can see your screen and use your computer — files, apps, clicks and all. You stay in charge." },

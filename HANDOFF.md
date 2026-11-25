@@ -1,6 +1,6 @@
 # Pip — handoff for the next coding agent
 
-> **Latest addition, 2026-11-21 — see §20 for Roblox/Luau expansion, Roblox/Minecraft understanding and 50 PC game profiles (69 playbooks total), §19 for game development, §18 for the 50-skill pack, and §16–§17 for REA/game observation.** The current backend is Rust/Tauri, as described in §14–§15.
+> **Latest addition, 2026-11-24 — see §21 for release-readiness hardening and complete removal of Pip Cloud (`pipcloud` provider, account login/billing UI, IPC, and `server/`), §20 for Roblox/Luau expansion, Roblox/Minecraft understanding and 50 PC game profiles (69 playbooks total), §19 for game development, §18 for the 50-skill pack, and §16–§17 for REA/game observation.** The current backend is Rust/Tauri, as described in §14–§15.
 
 Written 2026-10-27 at the end of a long Claude Code session; **updated later the same day** after the behaviour
 layer (agents, voice, local eyes, browser bridge, files, routines, MCP) was added and wired — see **§9** first.
@@ -973,3 +973,32 @@ understanding and understanding for the top 50 PC games.
 
 Post-build verification: the release build completed successfully. The executable
 is 10,368,512 bytes, an increase of 65,536 bytes from the preceding release.
+
+## 21. Session 2026-11-24 — Release Readiness Hardening & Complete Removal of Pip Cloud
+
+- **Removed Pip Cloud (`pipcloud`) End-to-End**:
+  - Deleted the `server/` directory (`pip-cloud` subscription proxy service).
+  - Removed the `pipcloud` provider entry and `account` field from `src/main/providers.js` and `src-tauri/src/providers.rs`. When Ollama is not installed/included (`ollamaIncluded: false`), `configuredProviders` now defaults to `openai` instead of `pipcloud`.
+  - Added automatic migration in `src/main/store.js` and `src-tauri/src/store.rs` so any existing `config.json` with `api.provider: "pipcloud"` or `api.fallback: "pipcloud"` upgrades cleanly to `"local"` (if Ollama is available) or `"openai"`, and strips `api.pipcloud` and `account`.
+  - Removed the `#pvAccount` login/subscription panel from `src/renderer/home/index.html`, `.acct*` rules from `src/renderer/home/settings.css`, account handlers from `src/renderer/home/home.js`, `account:*` IPC from `src/main/ipc.js`, `src/preload/preload.js`, `src-tauri/src/ipc.rs`, `src-tauri/src/lib.rs`, and `src-tauri/shim/pip-shim.js`, and updated onboarding/bootstrapper/installer copy (`src/renderer/home/onboarding.js`, `src/bootstrapper/index.html`, `src/bootstrapper/main.js`, `install.ps1`, `install.sh`).
+- **Replaced Remaining Tauri IPC Stubs (`src-tauri/src/ipc.rs`)**:
+  - Removed `macro_rules! stub` completely.
+  - Implemented persistent screen walkthrough handlers (`guide_get`, `guide_start`, `guide_continue`, `guide_stop` backed by `<userData>/walkthroughs.json`, screen capture, vision LLM step parsing, and `windows::draw_desktop`).
+  - Implemented persistent MCP connection handlers (`connections_list`, `connections_save`, `connections_remove`, `connections_connect` backed by `<userData>/connections.json` with URL validation, token redaction, and JSON-RPC `tools/list` discovery).
+  - Wired `artifact_drag` to reveal the artifact file and wired `ollama::ensure_ollama_ready` into `providers_health` for `"local"`.
+- **Removed Hardcoded Developer Machine Paths & Fixed Slash Commands**:
+  - Updated `find_project_root` in `src-tauri/src/audio.rs` and `src-tauri/src/desktop.rs` and `get_extension_path` in `src-tauri/src/browser_bridge.rs` to resolve relative to `current_exe()`, `current_dir()`, and `CARGO_MANIFEST_DIR` with zero hardcoded `C:\Users\rinfy\...` paths.
+  - Fixed `/guide <goal>` in `src/renderer/home/home.js` to pass `(threadId, goal)` (creating a thread first when needed) and `/routine <task>` to call `saveRoutine` (plus added `createRoutine` alias in `preload.js` and `pip-shim.js`).
+- **Release Metadata & Zero-Warning Rust Compilation**:
+  - Filled `LICENSE` copyright (`rinfys and pip contributors`), aligned UI version badges to `pip 0.1.1`, updated `config.example.json` (`assistantName: "pip"`, `manageOllama: false`), and resolved all 7 Rust compiler warnings in `src-tauri`.
+
+## 22. Session 2026-11-25 — DWM Transparency, Whiteboard Reliability & Pure Rust-Only Cleanup
+
+- **Windows 11 DWM Frame Stripping & Transparent WebView2 Windows**:
+  - Added `strip_dwm_frame` via `DwmSetWindowAttribute` in `src-tauri/src/windows.rs`, `.background_color(Color(0, 0, 0, 0))` + `WEBVIEW2_DEFAULT_BACKGROUND_COLOR=0` in `src-tauri/src/lib.rs`, and replaced clipped outer CSS `box-shadow` halos with `inset` hairline borders across `notch.css`, `home.css`, `board.css`, and `onboarding.css`.
+- **Whiteboard Trigger, Rich Item Schema & Forgiving Normalization**:
+  - Added full `shape_item_schema()` properties (`op`, `at`, `size`, `from`, `to`, `r`, `color`, `fill`, `label`, `sub`, `text`, `title`, `say`, `cells`) to `board` and `draw` in `src-tauri/src/tools.rs`.
+  - Added `wants_board`, `is_short_board_followup`, `extract_board_shapes`, and `synthesize_board_shapes` (`src-tauri/src/tools.rs`, `src-tauri/src/chat.rs`, `src/renderer/board/board.js`) so `"explain..."`, `"how does ... work"`, `"can you use a whiteboard"`, and `"draw*"` reliably open and animate the whiteboard diagram alongside chat explanations.
+- **Removed Legacy Electron Build & Transitioned Repository to Pure Rust/Tauri 2**:
+  - Deleted legacy Electron directories and artifacts: `src/main/`, `src/preload/`, `src/bootstrapper/`, `src/renderer/canvas/`, `node_modules/`, `package-lock.json`, duplicate root `assets/`, `build/`, old Electron `dist/`, Electron-only scripts (`make-icon.cjs`, `verify-*.cjs`, old `src/main` test files), `.claude-flow/`, and stray 0-byte shell files.
+  - Updated `package.json` (zero npm dependencies), `src-tauri/tauri.conf.json` (`bundle.resources` for `pip-native.exe`, voice scripts, and `browser-extension`), `scripts/build.cjs`, `scripts/release.cjs`, `scripts/check.cjs`, `scripts/start-local.ps1`, `scripts/rust-readiness.test.js`, `src/renderer/home/dev-settings.js`, `README.md`, `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `.gitignore` for a self-contained Rust release workflow.

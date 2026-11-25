@@ -67,11 +67,6 @@
     listSpeechVoices: function (slot) { return inv('audio_voices', slot); },
     checkProvider: function (id) { return inv('providers_health', id); },
 
-    accountAuth: function (payload) { return inv('account_auth', payload); },
-    accountStatus: function () { return inv('account_status'); },
-    accountLogout: function () { return inv('account_logout'); },
-    accountCheckout: function (which) { return inv('account_checkout', which); },
-
     listThreads: function () { return inv('threads_list'); },
     createThread: function (title) { return inv('threads_create', title); },
     renameThread: function (id, title) { return inv('threads_rename', { id: id, title: title }); },
@@ -120,6 +115,7 @@
     connectConnection: function (id) { return inv('connections_connect', id); },
     listRoutines: function () { return inv('routines_list'); },
     saveRoutine: function (value) { return inv('routines_save', value); },
+    createRoutine: function (value) { return inv('routines_save', value); },
     deleteRoutine: function (id) { return inv('routines_remove', id); },
     pauseRoutine: function (id, paused) { return inv('routines_pause', { id: id, paused: paused }); },
     runRoutine: function (id) { return inv('routines_run', id); },

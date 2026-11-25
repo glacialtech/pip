@@ -1,7 +1,7 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
@@ -40,9 +40,6 @@ function nextVersion(current, kind) {
 function zipDir(srcDir, outZip) {
   fs.rmSync(outZip, { force: true });
   if (host === 'win32') {
-    // .NET ZipFile is more reliable than Compress-Archive on freshly-built trees
-    // (Compress-Archive's wildcard enumeration races AV scans and throws DirectoryNotFound).
-    // CreateFromDirectory writes entries relative to srcDir, so files land at the archive root.
     const ps = `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${srcDir.replace(/'/g, "''")}', '${outZip.replace(/'/g, "''")}')`;
     run('powershell', ['-NoProfile', '-Command', ps]);
   } else {
@@ -52,29 +49,49 @@ function zipDir(srcDir, outZip) {
 
 function tarDir(parent, dirName, outTar) {
   fs.rmSync(outTar, { force: true });
-  // Run from `parent` with a relative output name so a Windows drive letter (C:\...tar.gz)
-  // is never parsed by GNU tar as an scp-style "host:path".
   run('tar', ['-czf', path.basename(outTar), dirName], { cwd: parent });
+}
+
+function bumpAllVersions(version) {
+  fs.writeFileSync(path.join(ROOT, 'VERSION'), version + '\n');
+
+  const pkgPath = path.join(ROOT, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    pkg.version = version;
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+  }
+
+  const tauriConfPath = path.join(ROOT, 'src-tauri', 'tauri.conf.json');
+  if (fs.existsSync(tauriConfPath)) {
+    const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+    tauriConf.version = version;
+    fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n');
+  }
+
+  const cargoPath = path.join(ROOT, 'src-tauri', 'Cargo.toml');
+  if (fs.existsSync(cargoPath)) {
+    const cargo = fs.readFileSync(cargoPath, 'utf8').replace(
+      /(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m,
+      `$1${version}$2`
+    );
+    fs.writeFileSync(cargoPath, cargo);
+  }
 }
 
 function main() {
   const kind = process.argv[2] || 'patch';
   const repo = readRepo();
-  const pkgPath = path.join(ROOT, 'package.json');
-  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  const version = nextVersion(pkg.version, kind);
+  const current = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
+  const version = nextVersion(current, kind);
   const tag = `v${version}`;
 
-  console.log(`Pip release: ${pkg.version} -> ${version}  (repo ${repo})`);
+  console.log(`Pip Rust release: ${current} -> ${version}  (repo ${repo})`);
+  bumpAllVersions(version);
 
-  pkg.version = version;
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-  fs.writeFileSync(path.join(ROOT, 'VERSION'), version + '\n');
+  console.log('\nBuilding Rust release package...');
+  run(process.execPath, [path.join('scripts', 'build.cjs')]);
 
-  console.log('\nBuilding Windows + Linux packages...');
-  run('node', [path.join('scripts', 'build.cjs'), 'both']);
-
-  // electron-packager names the output <productName>-<platform>-<arch>; build.cjs uses name "pip".
   const winDir = path.join(DIST, 'pip-win32-x64');
   const linuxDir = path.join(DIST, 'pip-linux-x64');
   const winZip = path.join(DIST, 'Pip-windows-x64.zip');
@@ -82,16 +99,13 @@ function main() {
 
   console.log('\nArchiving...');
   if (fs.existsSync(winDir)) zipDir(winDir, winZip);
-  else console.log(`  (no ${path.relative(ROOT, winDir)} — Windows asset skipped)`);
   if (fs.existsSync(linuxDir)) tarDir(DIST, 'pip-linux-x64', linuxTar);
-  else console.log(`  (no ${path.relative(ROOT, linuxDir)} — Linux asset skipped)`);
 
   const assets = [winZip, linuxTar, path.join(ROOT, 'install.sh'), path.join(ROOT, 'install.ps1')].filter((p) => fs.existsSync(p));
 
-  const isGit = fs.existsSync(path.join(ROOT, '.git'));
-  if (isGit && has('git')) {
+  if (fs.existsSync(path.join(ROOT, '.git')) && has('git')) {
     try {
-      run('git', ['add', 'package.json', 'VERSION']);
+      run('git', ['add', 'VERSION', 'package.json', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json']);
       run('git', ['commit', '-m', `Release ${tag}`]);
       run('git', ['tag', tag]);
       run('git', ['push']);
@@ -103,7 +117,7 @@ function main() {
 
   if (has('gh')) {
     run('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--latest', '--title', `Pip ${tag}`, '--notes', `Pip ${version}`]);
-    console.log(`\nPublished ${tag}. Every bootstrapper reads releases/latest, so they now serve ${version}.`);
+    console.log(`\nPublished ${tag}.`);
   } else {
     console.log('\ngh CLI not found. Archives are built in dist/. Create the release manually:');
     console.log(`  gh release create ${tag} ${assets.map((p) => path.relative(ROOT, p)).join(' ')} --repo ${repo} --latest --title "Pip ${tag}"`);

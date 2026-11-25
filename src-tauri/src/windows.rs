@@ -70,11 +70,11 @@ pub fn set_notch_region(app: &AppHandle, _x: f64, _y: f64, w: f64, h: f64) {
         return;
     }
     let b = primary_bounds(app);
-    let pad_x = 14.0; // small margin so the pill's shadow isn't clipped
-    let new_w = (w + pad_x).clamp(100.0, b.w);
-    let new_h = (h + 8.0).clamp(40.0, (b.h - 20.0).max(60.0));
+    let new_w = w.clamp(100.0, b.w);
+    let new_h = h.clamp(11.0, (b.h - 20.0).max(60.0));
     let new_x = (b.x + (b.w - new_w) / 2.0).round();
     if let Some(notch) = app.get_webview_window("notch") {
+        strip_dwm_frame(&notch);
         place(&notch, Bounds { x: new_x, y: b.y, w: new_w, h: new_h });
     }
 }
@@ -109,6 +109,7 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
     match label {
         "home" => {
             if let Some(home) = app.get_webview_window("home") {
+                strip_dwm_frame(&home);
                 place(&home, island_bounds(b));
                 let _ = home.set_always_on_top(true);
                 let _ = home.set_content_protected(protect);
@@ -120,6 +121,7 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
         }
         "notch" => {
             if let Some(notch) = app.get_webview_window("notch") {
+                strip_dwm_frame(&notch);
                 place(&notch, notch_collapsed_bounds(b));
                 let _ = notch.set_always_on_top(true);
                 let _ = notch.set_ignore_cursor_events(false);
@@ -132,6 +134,7 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
         }
         "companion" => {
             if let Some(companion) = app.get_webview_window("companion") {
+                strip_dwm_frame(&companion);
                 place(&companion, b);
                 let _ = companion.set_always_on_top(true);
                 let _ = companion.set_ignore_cursor_events(true);
@@ -153,6 +156,7 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
         }
         "board" => {
             if let Some(board) = app.get_webview_window("board") {
+                strip_dwm_frame(&board);
                 place(&board, board_bounds(b));
                 let _ = board.set_always_on_top(true);
                 let _ = board.set_content_protected(protect);
@@ -178,6 +182,7 @@ pub fn open_island(app: &AppHandle) {
     let b = primary_bounds(app);
     if let Some(home) = app.get_webview_window("home") {
         place(&home, island_bounds(b));
+        strip_dwm_frame(&home);
         let _ = home.unminimize();
         let _ = home.show();
         let _ = home.set_ignore_cursor_events(false);
@@ -223,19 +228,31 @@ pub fn draw_desktop(app: &AppHandle, commands: &Value) {
 
 pub fn draw_board(app: &AppHandle, commands: &Value) {
     let b = primary_bounds(app);
+    let mut created_now = false;
     if app.get_webview_window("board").is_none() {
         let _ = crate::build_window(app, "board", "board/index.html");
         if let Some(s) = app.try_state::<crate::state::AppState>() {
             let cfg = s.config.lock().raw();
             configure_window(app, &cfg, "board");
         }
+        created_now = true;
     }
     if let Some(board) = app.get_webview_window("board") {
         place(&board, board_bounds(b));
         show_inactive(&board);
         move_top(&board);
     }
-    let _ = app.emit_to("board", "draw:commands", serde_json::json!({ "commands": commands }));
+    let payload = serde_json::json!({ "commands": commands });
+    let _ = app.emit_to("board", "draw:commands", payload.clone());
+    if created_now {
+        let app_c = app.clone();
+        std::thread::spawn(move || {
+            for delay_ms in [140u64, 340u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                let _ = app_c.emit_to("board", "draw:commands", payload.clone());
+            }
+        });
+    }
 }
 
 pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
@@ -272,10 +289,39 @@ fn hwnd_of(win: &WebviewWindow) -> Option<windows::Win32::Foundation::HWND> {
     }
 }
 
+#[cfg(windows)]
+pub fn strip_dwm_frame(win: &WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    if let Some(h) = hwnd_of(win) {
+        unsafe {
+            let ncrp_disabled: u32 = 1; // DWMNCRP_DISABLED
+            let corner_do_not_round: u32 = 1; // DWMWCP_DONOTROUND
+            let color_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+            let backdrop_none: u32 = 1; // DWMSBT_NONE
+            let sz = std::mem::size_of::<u32>() as u32;
+            let _ = DwmSetWindowAttribute(h.0, 2, &ncrp_disabled as *const _ as *const _, sz);
+            let _ = DwmSetWindowAttribute(h.0, 33, &corner_do_not_round as *const _ as *const _, sz);
+            let _ = DwmSetWindowAttribute(h.0, 34, &color_none as *const _ as *const _, sz);
+            let _ = DwmSetWindowAttribute(h.0, 38, &backdrop_none as *const _ as *const _, sz);
+        }
+    }
+}
+#[cfg(not(windows))]
+pub fn strip_dwm_frame(_win: &WebviewWindow) {}
+
 /// Show a window without activating it (Electron's win.showInactive()).
 #[cfg(windows)]
 pub fn show_inactive(win: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    strip_dwm_frame(win);
     let _ = win.show();
     if let Some(h) = hwnd_of(win) {
         unsafe { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }

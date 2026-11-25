@@ -330,7 +330,8 @@ pub async fn send(
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let native_ok = pc_on && (tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
+    let force_board = pc_on && tools::wants_board(&clean);
+    let native_ok = pc_on && (force_board || tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
 
     // Memory & system prompt assembly
     let memories_val = state.db.list_memories().unwrap_or(json!([]));
@@ -383,17 +384,33 @@ pub async fn send(
     };
 
     let mut convo: Vec<Value> = vec![json!({ "role": "system", "content": build_sys(native_ok) })];
+    let mut prior_user_topic = String::new();
+    let mut prior_explanation = String::new();
     if let Value::Array(prior) = state.db.list_messages(&tid, 16)? {
-        for m in prior {
+        let plen = prior.len();
+        for (idx, m) in prior.into_iter().enumerate() {
             let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("user");
             let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            if idx + 1 < plen {
+                if role == "user" && !tools::is_short_board_followup(content) && content.trim().len() > 4 {
+                    prior_user_topic = content.trim().to_string();
+                } else if role == "assistant" && content.trim().len() > 20 && !content.trim().eq_ignore_ascii_case("Done.") {
+                    prior_explanation = content.trim().to_string();
+                }
+            }
             convo.push(json!({ "role": role, "content": content }));
         }
     }
+    let topic_for_board = if tools::is_short_board_followup(&clean) && !prior_user_topic.is_empty() {
+        prior_user_topic.clone()
+    } else {
+        clean.clone()
+    };
 
     // Ambient screen awareness when user asks about what's on screen
     let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|what(?:'s| is) (?:this|happening|on my screen)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
-    if asks_screen_re.is_match(&clean) {
+    let is_screen_turn = asks_screen_re.is_match(&clean);
+    if is_screen_turn {
         let app_c = app.clone();
         if let Ok(Ok(shot)) =
             tokio::task::spawn_blocking(move || desktop::capture_screen_base64(Some(&app_c))).await
@@ -420,6 +437,23 @@ pub async fn send(
                 });
             }
             desktop::record_thread_screen_observation(&tid, fg_title, "Screen inspected during chat turn.");
+        }
+    } else if force_board {
+        let board_note = if tools::is_short_board_followup(&clean) && !prior_user_topic.is_empty() {
+            format!(
+                "\n\n[Whiteboard required: The user is asking you to draw the preceding topic (\"{}\") on the whiteboard. You MUST call the `board` tool in this turn with 5-8 shapes (`{{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Stage Title\",\"sub\":\"1-line detail\"}}` on a clean grid like x in 0.08, 0.39, 0.70 and y in 0.22, 0.54, connected by `{{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"verb\"}}`, with `\"title\"` on the first shape) AND provide a concise walkthrough of the diagram.]",
+                prior_user_topic
+            )
+        } else {
+            "\n\n[Whiteboard required: The user asked for an explanation or whiteboard diagram. You MUST call the `board` tool in this turn with 5-8 shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Stage Title\",\"sub\":\"1-line detail\"}` on a clean grid like x in 0.08, 0.39, 0.70 and y in 0.22, 0.54, connected by `{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"verb\"}`, with `\"title\"` on the first shape) AND also write a clear, friendly explanation in chat.]".to_string()
+        };
+        if let Some(last) = convo.last_mut() {
+            if let Some(prev_txt) = last.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                *last = json!({
+                    "role": "user",
+                    "content": format!("{}{}", prev_txt, board_note)
+                });
+            }
         }
     }
 
@@ -462,6 +496,7 @@ pub async fn send(
 
     let mut used_native = false;
     let mut native_failed_err: Option<String> = None;
+    let mut did_board = false;
 
     if native_ok {
         let (mut cur_prov, mut cur_model) = cands
@@ -470,6 +505,7 @@ pub async fn send(
             .unwrap_or_else(|| ("local".to_string(), None));
         let mut did_mutate = false;
         let mut verified_once = false;
+        let mut board_nudged = false;
         let mut need_gap = false;
         let mut seen_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut game_observations = 0usize;
@@ -490,6 +526,10 @@ pub async fn send(
                 let mut stream_err_no_tools = false;
                 let mut on_delta = |d: &str| {
                     if cancel_flag.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    // When nudging for a missing board call after text was already streamed, suppress duplicate prose
+                    if board_nudged && !did_board {
                         return;
                     }
                     if need_gap && !d.trim().is_empty() && !raw_streamed.is_empty() {
@@ -557,11 +597,20 @@ pub async fn send(
                 break 'rounds;
             };
 
-            if !turn.text.is_empty() {
+            if !turn.text.is_empty() && !board_nudged {
                 need_gap = true;
             }
 
             if turn.calls.is_empty() {
+                if force_board && !is_screen_turn && !did_board && !board_nudged {
+                    board_nudged = true;
+                    convo.push(json!({ "role": "assistant", "content": turn.text }));
+                    convo.push(json!({
+                        "role": "user",
+                        "content": "[System: Now call the `board` tool to draw the whiteboard diagram for the explanation above using `shapes` (3-5 colored `box` shapes with `op:\"box\"`, `at:[x,y]`, `size:[0.22,0.14]`, `color`, `label`, `sub`, connected by `arrow` shapes with `op:\"arrow\"`, `from:[x1,y1]`, `to:[x2,y2]`, `label`, plus `title` on the first shape). Call ONLY `board` without repeating your text explanation.]"
+                    }));
+                    continue 'rounds;
+                }
                 if did_mutate && !verified_once {
                     verified_once = true;
                     let app_c = app.clone();
@@ -585,6 +634,7 @@ pub async fn send(
             convo.push(llm::assistant_tool_message(&turn.text, &turn.calls));
             let mut want_look = false;
             let mut acted = false;
+            let mut finish_after_board_nudge = false;
             let mut tool_images = Vec::new();
 
             for c in &turn.calls {
@@ -610,34 +660,44 @@ pub async fn send(
                         convo.push(llm::tool_result_message(&c.id, "Screenshot attached in the next message."));
                     }
                     "draw" | "board" => {
-                        let valid_shapes: Vec<Value> = c
-                            .args
-                            .get("shapes")
-                            .and_then(|v| v.as_array())
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(tools::normalize_draw_shape)
-                                    .take(24)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let use_board = name == "board" || (force_board && !is_screen_turn);
+                        let mut valid_shapes = tools::extract_board_shapes(&c.args);
+                        if valid_shapes.is_empty() && use_board {
+                            let prose_ctx = if !raw_streamed.trim().is_empty() {
+                                raw_streamed.clone()
+                            } else {
+                                prior_explanation.clone()
+                            };
+                            valid_shapes = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
+                        }
                         let count = valid_shapes.len();
                         let arr_val = Value::Array(valid_shapes);
                         if count > 0 {
-                            if name == "board" {
+                            if use_board {
                                 windows::draw_board(&app, &arr_val);
+                                did_board = true;
+                                if board_nudged && !raw_streamed.trim().is_empty() {
+                                    finish_after_board_nudge = true;
+                                }
                             } else {
                                 windows::draw_desktop(&app, &arr_val);
                             }
                         }
                         let msg = if count > 0 {
-                            format!(
-                                "Drew {} shape(s) {}.",
-                                count,
-                                if name == "board" { "on the whiteboard" } else { "on the screen" }
-                            )
+                            if use_board && raw_streamed.trim().is_empty() {
+                                format!(
+                                    "Drew {} shape(s) on the whiteboard — the diagram is now live and animating on the user's whiteboard. Now write a concise, friendly 2-4 sentence explanation walking through the diagram (do NOT call board again).",
+                                    count
+                                )
+                            } else {
+                                format!(
+                                    "Drew {} shape(s) {}.",
+                                    count,
+                                    if use_board { "on the whiteboard" } else { "on the screen" }
+                                )
+                            }
                         } else {
-                            "No valid shapes — pass array shapes with 0..1 coordinates.".into()
+                            "No valid shapes — pass array shapes with op:'box'|'arrow' and 0..1 coordinates.".into()
                         };
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
                     }
@@ -724,6 +784,10 @@ pub async fn send(
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(r0.to_string())));
                     }
                 }
+            }
+
+            if finish_after_board_nudge {
+                break 'rounds;
             }
 
             if !tool_images.is_empty() && !cancel_flag.load(Ordering::Relaxed) {
@@ -856,21 +920,43 @@ pub async fn send(
     // Parse & dispatch fenced ```pip-*``` actions from the complete reply
     let (_, draws) = extract_blocks(&raw_streamed, "draw");
     for body_str in draws {
-        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&body_str) {
-            let valid: Vec<Value> = arr.iter().filter_map(tools::normalize_draw_shape).take(24).collect();
+        if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
+            let arg_obj = if v.is_array() { json!({ "shapes": v }) } else { v };
+            let valid = tools::extract_board_shapes(&arg_obj);
             if !valid.is_empty() {
-                windows::draw_desktop(&app, &Value::Array(valid));
+                if force_board && !is_screen_turn && !did_board {
+                    windows::draw_board(&app, &Value::Array(valid));
+                    did_board = true;
+                } else {
+                    windows::draw_desktop(&app, &Value::Array(valid));
+                }
             }
         }
     }
 
     let (_, boards) = extract_blocks(&raw_streamed, "board");
     for body_str in boards {
-        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&body_str) {
-            let valid: Vec<Value> = arr.iter().filter_map(tools::normalize_draw_shape).take(24).collect();
+        if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
+            let arg_obj = if v.is_array() { json!({ "shapes": v }) } else { v };
+            let valid = tools::extract_board_shapes(&arg_obj);
             if !valid.is_empty() {
                 windows::draw_board(&app, &Value::Array(valid));
+                did_board = true;
             }
+        }
+    }
+
+    // Guarantee the whiteboard opens whenever the user asked to explain / use a whiteboard / draw
+    if force_board && !is_screen_turn && !did_board && !cancel_flag.load(Ordering::Relaxed) {
+        let prose_ctx = if !raw_streamed.trim().is_empty() {
+            raw_streamed.clone()
+        } else {
+            prior_explanation.clone()
+        };
+        let synth = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
+        if !synth.is_empty() {
+            windows::draw_board(&app, &Value::Array(synth));
+            did_board = true;
         }
     }
 
@@ -928,8 +1014,19 @@ pub async fn send(
     if !saved_files.is_empty() {
         final_text.push_str(&format!("\n\nSaved: {}", saved_files.join(", ")));
     }
-    if final_text.is_empty() && used_native {
-        final_text = "Done.".into();
+    if final_text.is_empty() && (used_native || did_board) {
+        if did_board {
+            let fallback_line = if !prior_explanation.is_empty() && tools::is_short_board_followup(&clean) {
+                "I've sketched that breakdown out on the whiteboard for you.".to_string()
+            } else {
+                "I've drawn the diagram on the whiteboard for you.".to_string()
+            };
+            let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": fallback_line }));
+            let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": fallback_line }));
+            final_text = fallback_line;
+        } else {
+            final_text = "Done.".into();
+        }
     }
 
     if body_count == 0 {

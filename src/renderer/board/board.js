@@ -36,8 +36,10 @@ function resolvePalette(colorKey, defaultKey = 'blue') {
 function resize() {
   dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
-  const nextW = Math.max(100, Math.round(rect.width));
-  const nextH = Math.max(100, Math.round(rect.height));
+  const fbW = Math.max(400, window.innerWidth || 820);
+  const fbH = Math.max(300, (window.innerHeight || 560) - 52);
+  const nextW = Math.max(100, Math.round(rect.width > 120 ? rect.width : fbW));
+  const nextH = Math.max(100, Math.round(rect.height > 120 ? rect.height : fbH));
   const sizeChanged = nextW !== W || nextH !== H;
   W = nextW;
   H = nextH;
@@ -186,12 +188,17 @@ function buildShape(c, idx) {
     if (!Array.isArray(c.at) || !Array.isArray(c.size)) return null;
     const [x, y] = P(c.at), [w, h] = P(c.size);
     const boxMeta = handRectPts(x, y, w, h, 12);
+    const baseLbl = String(c.label || c.text || '').trim();
+    const subLbl = String(c.sub || '').trim();
+    const combinedLbl = (subLbl && !baseLbl.toLowerCase().includes(subLbl.toLowerCase()))
+      ? (baseLbl ? `${baseLbl} — ${subLbl}` : subLbl)
+      : baseLbl;
     return finish({
       type: 'box',
       pts: boxMeta.pts,
       box: boxMeta,
       palette,
-      label: c.label || c.text || '',
+      label: combinedLbl,
       fill: c.fill !== false,
       lineWidth: 2.4
     });
@@ -571,10 +578,11 @@ document.addEventListener('pointerleave', () => { isBoardHovered = false; });
 
 function runDraw(rawCmds) {
   if (!Array.isArray(rawCmds) || !rawCmds.length) return;
-  idleSent = false;
   clearHoldTimer();
+  resize();
 
   const cmds = normalizeDiagramCommands(rawCmds);
+  if (!cmds.length) return;
 
   // Set title if provided
   const titleCmd = cmds.find((c) => c.title || c.say);
@@ -583,6 +591,7 @@ function runDraw(rawCmds) {
     if (t) boardTitle.textContent = t.slice(0, 60).toLowerCase();
   }
 
+  const nextShapes = [];
   const t0 = now();
   let delay = 0;
   for (let i = 0; i < cmds.length; i++) {
@@ -592,13 +601,18 @@ function runDraw(rawCmds) {
     s.start = t0 + delay;
     s.drawDur = s.type === 'text' ? 320 : s.type === 'table' ? 850 : 460;
     delay += s.drawDur * 0.72 + 70;
-    shapes.push(s);
+    nextShapes.push(s);
   }
+  if (!nextShapes.length) return;
+
+  shapes.length = 0;
+  shapes.push(...nextShapes);
+  idleSent = false;
   seq += cmds.length;
 
   const last = shapes[shapes.length - 1];
   if (last) {
-    const holdUntil = Math.max(last.start + last.drawDur + 6500, isBoardHovered ? now() + 6500 : 0);
+    const holdUntil = Math.max(last.start + last.drawDur + 18000, isBoardHovered ? now() + 18000 : 0);
     for (const s of shapes) {
       s.holdUntil = holdUntil;
       s.fadeDur = 700;
