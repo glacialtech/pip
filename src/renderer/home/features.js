@@ -5,7 +5,7 @@
   let project = null, projects = [], page = null, guide = null, threadGeneration = 0, initialized = false;
   const drafts = new Map(), key = () => H.getThreadId() || '_draft';
   const selected = () => drafts.get(key()) || [];
-  const api = { init, hasAttachments: () => Boolean(selected().length), sendOptions: () => ({ attachmentIds: selected().map((a) => a.id), projectId: project }), sent, threadChanged, projectId: () => project, projects: () => projects, loadProjects, renderJobs, renderMemories: () => window.FeatureSettings.memories(), onCategory: (cat) => window.FeatureSettings.category(cat) };
+  const api = { init, hasAttachments: () => Boolean(selected().length), sendOptions: () => ({ attachmentIds: selected().map((a) => a.id), projectId: project }), sent, threadChanged, projectId: () => project, projects: () => projects, loadProjects, renderJobs, openGuideDrawer: (gVal) => { if (gVal) guide = gVal; showDrawer('guide', false); }, renderMemories: () => window.FeatureSettings.memories(), onCategory: (cat) => window.FeatureSettings.category(cat) };
   function button(text, fn, cls = 'cap-tool') { const b = el('button', cls, text); b.type = 'button'; b.onclick = async () => { try { await fn(); } catch (error) { H.announce(error.message, true); } }; return b; }
   function redrawFiles() {
     const list = $('attachmentChips'); if (!list) return; list.replaceChildren();
@@ -98,12 +98,12 @@
     } catch (error) { drawer.append(el('p', 'cap-status cap-error', error.message)); }
   }
   function renderGuide() {
-    const drawer = drawerHead('A step at a time'); const active = guide && !['done', 'stopped', 'cancelled'].includes(guide.status || guide.state);
+    const drawer = drawerHead('A step at a time'); const active = guide && !['done', 'complete', 'stopped', 'cancelled'].includes(guide.status || guide.state);
     if (active) {
       drawer.append(el('p', 'cap-status', guide.instruction || guide.currentStep?.instruction || guide.currentStep?.text || guide.message || guide.goal || 'Look at the highlighted control. Continue when you’re ready.'));
-      if (guide.stepIndex != null || guide.step != null) drawer.append(el('p', 'cap-muted', `Step ${Number(guide.stepIndex ?? guide.step) + 1}`));
+      if (guide.stepIndex != null || guide.step != null) drawer.append(el('p', 'cap-muted', `Step ${Number(guide.stepIndex ?? guide.step) + 1} · Pip is watching and will advance automatically when you do this step`));
       const input = el('input'); input.placeholder = 'What changed? (optional)'; input.setAttribute('aria-label', 'Walkthrough update'); drawer.append(input); const actions = el('div', 'cap-actions');
-      actions.append(button('I’ve done that', async () => { guide = await g.continueGuide(guide.id, input.value.trim()); renderGuide(); }, 'btn small'), button('Look again', async () => { guide = await g.continueGuide(guide.id, input.value.trim() || 'The screen changed. Recheck the current screen and point to the next control.'); renderGuide(); }, 'btn small'), button('Stop walkthrough', async () => { await g.stopGuide(guide.id); guide = null; renderGuide(); }, 'btn small')); drawer.append(actions);
+      actions.append(button('I’ve done that →', async () => { guide = await g.continueGuide(guide.id, input.value.trim()); renderGuide(); }, 'btn small primary'), button('Look again', async () => { guide = await g.continueGuide(guide.id, input.value.trim() || 'Recheck the current screen and point to the next control.'); renderGuide(); }, 'btn small'), button('Stop walkthrough', async () => { await g.stopGuide(guide.id); guide = null; renderGuide(); }, 'btn small')); drawer.append(actions);
     } else {
       drawer.append(el('p', 'cap-muted', 'Tell pip what you want to learn. It checks the screen, points to one control, and waits while you try it.'));
       const form = el('form', 'task-followup'), input = el('input'); input.placeholder = 'Show me how to…'; input.setAttribute('aria-label', 'Walkthrough goal'); const start = el('button', 'btn small', 'Start'); start.type = 'submit'; form.append(input, start); form.onsubmit = async (event) => { event.preventDefault(); const goal = input.value.trim(); if (!goal) return; start.disabled = true; try { let tid = H.getThreadId(); if (!tid) { const thread = await g.createThread(goal.slice(0, 50)); await H.renderThreads(); await H.selectThread(thread.id); tid = thread.id; } guide = await g.startGuide(tid, goal); renderGuide(); } catch (error) { H.announce(error.message, true); } finally { start.disabled = false; } }; drawer.append(form);

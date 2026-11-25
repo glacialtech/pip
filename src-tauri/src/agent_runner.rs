@@ -169,6 +169,23 @@ pub async fn start_job(
         .unwrap_or(&prov_id)
         .to_string();
     let prov_model = route.get("model").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let mut job_cands: Vec<(String, Option<String>)> = vec![(prov_id.clone(), prov_model.clone())];
+    if let Some(fbs) = route.get("fallbacks").and_then(|v| v.as_array()) {
+        for f in fbs {
+            if let Some(fid) = f.get("id").and_then(|v| v.as_str()) {
+                if !job_cands.iter().any(|(x, _)| x == fid) {
+                    job_cands.push((fid.to_string(), f.get("model").and_then(|v| v.as_str()).map(|s| s.to_string())));
+                }
+            }
+        }
+    }
+    for p in providers::configured_providers(&cfg) {
+        if let Some(pid) = p.get("id").and_then(|v| v.as_str()) {
+            if !job_cands.iter().any(|(x, _)| x == pid) {
+                job_cands.push((pid.to_string(), p.get("model").and_then(|v| v.as_str()).map(|s| s.to_string())));
+            }
+        }
+    }
 
     let id = uid();
     let t = now();
@@ -269,21 +286,36 @@ pub async fn start_job(
             json!({ "id": task_id, "thread_id": tid, "prompt": prompt_clean, "status": "running", "details": details }),
         );
 
-        let plan_sys = "Return ONLY a JSON array of 1 to 5 concrete steps for this task. Include a verification step for actions. Do NOT invent unrequested save/delete/close steps. To launch an app or website (like YouTube, Notepad, Settings), plan \"Open <target> with the open tool\".";
+        let mut active_prov = prov_id.clone();
+        let mut active_model = prov_model.clone();
+        let mut active_prov_name = prov_name.clone();
+
+        let plan_sys = "Return ONLY a JSON array of 1 to 4 concrete steps for this background task. For web research, comparisons, and reports, plan headless steps using `search_web`, `web_fetch`, and `write` (do NOT pop open desktop browser windows with `open` unless the user explicitly asked to open an app or website). Do NOT invent unrequested delete/close steps.";
         let plan_msgs = vec![
             json!({ "role": "system", "content": plan_sys }),
             json!({ "role": "user", "content": &prompt_clean }),
         ];
         let mut plan_raw = String::new();
-        let _ = llm::stream_chat(
-            &cfg,
-            &plan_msgs,
-            prov_model.as_deref(),
-            Some(&prov_id),
-            &cancel,
-            &mut |d| plan_raw.push_str(d),
-        )
-        .await;
+        for (cid, cmodel) in &job_cands {
+            plan_raw.clear();
+            if llm::stream_chat(
+                &cfg,
+                &plan_msgs,
+                cmodel.as_deref(),
+                Some(cid.as_str()),
+                &cancel,
+                &mut |d| plan_raw.push_str(d),
+            )
+            .await
+            .is_ok()
+            {
+                active_prov = cid.clone();
+                active_model = cmodel.clone();
+                active_prov_name = providers::by_id(&active_prov).map(|p| p.name.to_string()).unwrap_or_else(|| active_prov.clone());
+                details["activeProviderName"] = json!(&active_prov_name);
+                break;
+            }
+        }
 
         let mut plan: Vec<String> = Vec::new();
         if let Some(m) = regex::Regex::new(r"(?s)\[.*\]").unwrap().find(&plan_raw) {
@@ -351,7 +383,7 @@ pub async fn start_job(
                     "usingComputer": false,
                     "name": title,
                     "mascotName": mascot_name,
-                    "providerName": prov_name,
+                    "providerName": active_prov_name,
                     "blobColor": blob_color,
                     "color": hex,
                     "say": step_say,
@@ -362,13 +394,13 @@ pub async fn start_job(
 
             let raw_sys = cfg.get("systemPrompt").and_then(|v| v.as_str()).unwrap_or("");
             let mut sys_native = format!(
-                "{}\nUse your native tools directly to perform and verify work.\n{}\n{}\nYou are executing one background-job step. Rules:\n- Use `open` for apps/URLs.\n- Use `write` to save deliverables and verify results.\n- Never report an action completed without a successful tool result.",
+                "{}\nUse your native tools directly to perform and verify work.\n{}\n{}\nYou are executing one background-job step. Rules:\n- For web research and data gathering, use `search_web` and `web_fetch` silently in the background (only call `open` if the user explicitly asked to launch a desktop app or open a browser window).\n- Use `write` to save requested deliverable files (e.g. `~/Downloads/<filename>.md` or requested path) and verify results.\n- Never report an action completed without a successful tool result.",
                 raw_sys,
                 desktop::sysinfo_prompt_block(&cfg),
                 tools::NATIVE_PROMPT
             );
             let mut sys_fenced = format!(
-                "{}\n{}{}\n{}\nYou are executing one background-job step. Emit ```pip-pc``` JSON tool calls to act and verify.",
+                "{}\n{}{}\n{}\nYou are executing one background-job step. Emit ```pip-pc``` JSON tool calls (`search_web`, `web_fetch`, `write`, `run`, etc.) to act and verify.",
                 raw_sys,
                 tools::PC_TOOLS_PROMPT,
                 tools::EXTRA_TOOLS,
@@ -399,28 +431,53 @@ pub async fn start_job(
                 let mut text = String::new();
                 let mut native_calls: Vec<llm::ToolCall> = Vec::new();
 
+                let mut try_cands: Vec<(String, Option<String>)> = vec![(active_prov.clone(), active_model.clone())];
+                for cand in &job_cands {
+                    if !try_cands.iter().any(|(x, _)| x == &cand.0) {
+                        try_cands.push(cand.clone());
+                    }
+                }
+
                 if use_native {
-                    match llm::stream_chat_tools(
-                        &cfg,
-                        &step_msgs,
-                        prov_model.as_deref(),
-                        Some(&prov_id),
-                        true,
-                        &cancel,
-                        &mut |_| {},
-                    )
-                    .await
-                    {
-                        Ok(turn) => {
-                            text = turn.text;
-                            native_calls = turn.calls;
+                    let mut got_turn = false;
+                    let mut all_no_tools = true;
+                    let mut last_err = String::new();
+                    for (cid, cmodel) in &try_cands {
+                        match llm::stream_chat_tools(
+                            &cfg,
+                            &step_msgs,
+                            cmodel.as_deref(),
+                            Some(cid.as_str()),
+                            true,
+                            &cancel,
+                            &mut |_| {},
+                        )
+                        .await
+                        {
+                            Ok(turn) => {
+                                active_prov = cid.clone();
+                                active_model = cmodel.clone();
+                                active_prov_name = providers::by_id(&active_prov).map(|p| p.name.to_string()).unwrap_or_else(|| active_prov.clone());
+                                details["activeProviderName"] = json!(&active_prov_name);
+                                text = turn.text;
+                                native_calls = turn.calls;
+                                got_turn = true;
+                                break;
+                            }
+                            Err(e) => {
+                                if !e.starts_with("NO_TOOLS:") {
+                                    all_no_tools = false;
+                                }
+                                last_err = e;
+                            }
                         }
-                        Err(e) if e.starts_with("NO_TOOLS:") => {
+                    }
+                    if !got_turn {
+                        if all_no_tools || last_err.starts_with("NO_TOOLS:") {
                             use_native = false;
                             step_msgs = vec![json!({ "role": "system", "content": &sys_fenced }), user_init.clone()];
-                        }
-                        Err(e) => {
-                            step_final = format!("Error: {}", e);
+                        } else {
+                            step_final = format!("Error: {}", last_err);
                             break;
                         }
                     }
@@ -437,15 +494,24 @@ pub async fn start_job(
                         })
                         .collect()
                 } else {
-                    let _ = llm::stream_chat(
-                        &cfg,
-                        &step_msgs,
-                        prov_model.as_deref(),
-                        Some(&prov_id),
-                        &cancel,
-                        &mut |d| text.push_str(d),
-                    )
-                    .await;
+                    for (cid, cmodel) in &try_cands {
+                        text.clear();
+                        if llm::stream_chat(
+                            &cfg,
+                            &step_msgs,
+                            cmodel.as_deref(),
+                            Some(cid.as_str()),
+                            &cancel,
+                            &mut |d| text.push_str(d),
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            active_prov = cid.clone();
+                            active_model = cmodel.clone();
+                            break;
+                        }
+                    }
                     tools::parse_pc(&text).1
                 };
 
@@ -456,7 +522,7 @@ pub async fn start_job(
                         step_msgs.push(json!({ "role": "assistant", "content": text }));
                         step_msgs.push(json!({
                             "role": "user",
-                            "content": "You have not called any tool yet, so nothing happened. Call the appropriate tool now (open, run, write, web_fetch, browser, etc.) instead of describing it."
+                            "content": "You have not called any tool yet, so nothing happened. Call the appropriate tool now (search_web, web_fetch, write, run, open, etc.) instead of describing it."
                         }));
                         continue;
                     }
@@ -483,7 +549,7 @@ pub async fn start_job(
                         "usingComputer": tools::is_desktop_tool(action_sum),
                         "name": title,
                         "mascotName": mascot_name,
-                        "providerName": prov_name,
+                        "providerName": active_prov_name,
                         "blobColor": blob_color,
                         "color": hex,
                         "say": action_sum,
@@ -591,23 +657,44 @@ pub async fn start_job(
 
         let mut summary = String::new();
         let sum_msgs = vec![
-            json!({ "role": "system", "content": "Summarize ONLY the supplied actual task results and created files concisely. Do not invent actions." }),
+            json!({ "role": "system", "content": "Summarize ONLY the supplied actual task results and created files clearly and concisely using markdown. Include file names/paths of any saved deliverables. Do not invent actions." }),
             json!({ "role": "user", "content": json!({ "task": prompt_clean, "results": notes, "artifacts": artifacts }).to_string() }),
         ];
-        let _ = llm::stream_chat(
-            &cfg,
-            &sum_msgs,
-            prov_model.as_deref(),
-            Some(&prov_id),
-            &cancel,
-            &mut |d| summary.push_str(d),
-        )
-        .await;
-        let final_result = if summary.trim().is_empty() {
+        let mut sum_cands: Vec<(String, Option<String>)> = vec![(active_prov.clone(), active_model.clone())];
+        for cand in &job_cands {
+            if !sum_cands.iter().any(|(x, _)| x == &cand.0) {
+                sum_cands.push(cand.clone());
+            }
+        }
+        for (cid, cmodel) in &sum_cands {
+            summary.clear();
+            if llm::stream_chat(
+                &cfg,
+                &sum_msgs,
+                cmodel.as_deref(),
+                Some(cid.as_str()),
+                &cancel,
+                &mut |d| summary.push_str(d),
+            )
+            .await
+            .is_ok()
+                && !summary.trim().is_empty()
+            {
+                break;
+            }
+        }
+        let mut final_result = if summary.trim().is_empty() {
             format!("Completed task: {}", prompt_clean)
         } else {
             body::visible_text(&summary, true).trim().to_string()
         };
+        let saved_names: Vec<String> = artifacts
+            .iter()
+            .filter_map(|a| a.get("name").or_else(|| a.get("path")).and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .collect();
+        if !saved_names.is_empty() && !saved_names.iter().any(|n| final_result.contains(n)) {
+            final_result.push_str(&format!("\n\n**Saved:** {}", saved_names.join(", ")));
+        }
 
         details["phase"] = json!("done");
         details["currentAction"] = json!("");
@@ -662,9 +749,18 @@ pub fn pause_job(id: &str, state: &AppState, app: &AppHandle) -> Result<(), Stri
     if let Some(t) = ACTIVE_TASKS.lock().get(id) {
         t.paused.store(true, Ordering::Relaxed);
     }
-    let _ = state.db.update_task_status(id, "stopped");
+    let mut details = state
+        .db
+        .get_task(id)
+        .ok()
+        .and_then(|t| t.get("details").cloned())
+        .filter(|d| d.is_object())
+        .unwrap_or_else(|| json!({}));
+    details["phase"] = json!("paused");
+    details["mood"] = json!("paused");
+    let _ = state.db.update_task_details(id, &details.to_string(), "stopped");
     let _ = app.emit("agents:changed", list_agents());
-    let _ = app.emit("job:updated", json!({ "id": id, "status": "stopped", "details": { "phase": "paused", "mood": "paused" } }));
+    let _ = app.emit("job:updated", json!({ "id": id, "status": "stopped", "details": details }));
     Ok(())
 }
 
@@ -672,9 +768,18 @@ pub fn resume_job(id: &str, state: &AppState, app: &AppHandle) -> Result<(), Str
     if let Some(t) = ACTIVE_TASKS.lock().get(id) {
         t.paused.store(false, Ordering::Relaxed);
     }
-    let _ = state.db.update_task_status(id, "running");
+    let mut details = state
+        .db
+        .get_task(id)
+        .ok()
+        .and_then(|t| t.get("details").cloned())
+        .filter(|d| d.is_object())
+        .unwrap_or_else(|| json!({}));
+    details["phase"] = json!("working");
+    details["mood"] = json!("working");
+    let _ = state.db.update_task_details(id, &details.to_string(), "running");
     let _ = app.emit("agents:changed", list_agents());
-    let _ = app.emit("job:updated", json!({ "id": id, "status": "running", "details": { "phase": "working", "mood": "working" } }));
+    let _ = app.emit("job:updated", json!({ "id": id, "status": "running", "details": details }));
     Ok(())
 }
 

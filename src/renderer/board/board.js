@@ -97,6 +97,18 @@ function handLinePts(x1, y1, x2, y2, segments = 12) {
   return pts;
 }
 
+function handCurvePts(a, ctrl, b, segments = 20) {
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const mt = 1 - t;
+    const x = mt * mt * a[0] + 2 * mt * t * ctrl[0] + t * t * b[0];
+    const y = mt * mt * a[1] + 2 * mt * t * ctrl[1] + t * t * b[1];
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
 function handRectPts(x, y, w, h, r = 10) {
   const x0 = Math.min(x, x + w), y0 = Math.min(y, y + h);
   const ww = Math.abs(w), hh = Math.abs(h);
@@ -176,9 +188,14 @@ function buildShape(c, idx) {
   if (op === 'arrow' || op === 'line') {
     if (!Array.isArray(c.from) || !Array.isArray(c.to)) return null;
     const a = P(c.from), b = P(c.to);
-    const pts = handLinePts(a[0], a[1], b[0], b[1], 16);
+    const ctrl = Array.isArray(c._ctrl) ? P(c._ctrl) : null;
+    const pts = ctrl ? handCurvePts(a, ctrl, b, 20) : handLinePts(a[0], a[1], b[0], b[1], 16);
+    const tailRef = pts.length >= 3 ? pts[pts.length - 3] : a;
+    const midPt = ctrl
+      ? [0.25 * a[0] + 0.5 * ctrl[0] + 0.25 * b[0], 0.25 * a[1] + 0.5 * ctrl[1] + 0.25 * b[1]]
+      : [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
     return finish({
-      type: op, pts, a, b, palette,
+      type: op, pts, a, b, tailRef, midPt, palette,
       label: c.label || c.text || '',
       lineWidth: op === 'arrow' ? 2.6 : 2.2
     });
@@ -376,6 +393,11 @@ function normalizeDiagramCommands(rawCmds) {
 
   for (const c of cmds) {
     if (!c || typeof c !== 'object') continue;
+    const op = String(c.op || '').toLowerCase();
+    if ((op === 'table' || op === 'matrix' || op === 'grid')) {
+      if (!c.at) c.at = [0.10, 0.16];
+      if (!c.size) c.size = [0.80, 0.54];
+    }
     if (c.from) c.from = parsePt(c.from);
     if (c.to) c.to = parsePt(c.to);
     if (c.at) c.at = parsePt(c.at);
@@ -387,10 +409,80 @@ function normalizeDiagramCommands(rawCmds) {
     }
   }
 
-  // Nudge overlapping box-like shapes apart so labels never collide (skip containment >80%)
-  const BOX_OPS = new Set(['box', 'rect', 'callout', 'bubble', 'sticky']);
-  const boxItems = cmds.filter((c) => BOX_OPS.has(String(c.op || '').toLowerCase()) && c.at && c.size);
-  for (let pass = 0; pass < 3; pass++) {
+  const RECT_OPS = new Set(['box', 'rect', 'callout', 'bubble', 'sticky', 'table', 'matrix', 'grid']);
+  const CIRCLE_OPS = new Set(['circle', 'node']);
+  const TABLE_OPS = new Set(['table', 'matrix', 'grid']);
+
+  const getBounds = (sh, pad = 0) => {
+    if (!sh || typeof sh !== 'object') return null;
+    const sop = String(sh.op || '').toLowerCase();
+    if (RECT_OPS.has(sop) && sh.at && sh.size) {
+      const x0 = Math.min(sh.at[0], sh.at[0] + sh.size[0]) - pad;
+      const y0 = Math.min(sh.at[1], sh.at[1] + sh.size[1]) - pad;
+      const w = Math.abs(sh.size[0]) + pad * 2;
+      const h = Math.abs(sh.size[1]) + pad * 2;
+      return { kind: 'rect', op: sop, x0, y0, x1: x0 + w, y1: y0 + h, cx: x0 + w * 0.5, cy: y0 + h * 0.5, w, h };
+    }
+    if (CIRCLE_OPS.has(sop) && sh.at) {
+      const r = Math.abs(Number(sh.r) || 0.045) + pad;
+      return { kind: 'circle', op: sop, x0: sh.at[0] - r, y0: sh.at[1] - r, x1: sh.at[0] + r, y1: sh.at[1] + r, cx: sh.at[0], cy: sh.at[1], r, w: r * 2, h: r * 2 };
+    }
+    return null;
+  };
+
+  const pointInBounds = (pt, b) => {
+    if (!b) return false;
+    if (b.kind === 'circle') return Math.hypot(pt[0] - b.cx, pt[1] - b.cy) <= b.r;
+    return pt[0] >= b.x0 && pt[0] <= b.x1 && pt[1] >= b.y0 && pt[1] <= b.y1;
+  };
+
+  const distToBounds = (pt, b) => {
+    if (!b) return Infinity;
+    if (b.kind === 'circle') return Math.max(0, Math.hypot(pt[0] - b.cx, pt[1] - b.cy) - b.r);
+    const dx = pt[0] < b.x0 ? b.x0 - pt[0] : pt[0] > b.x1 ? pt[0] - b.x1 : 0;
+    const dy = pt[1] < b.y0 ? b.y0 - pt[1] : pt[1] > b.y1 ? pt[1] - b.y1 : 0;
+    return Math.hypot(dx, dy);
+  };
+
+  // Pre-nudge anchor binding: associate arrow endpoints with containers BEFORE nudging so
+  // moving boxes/tables never leaves arrows stranded or inside containers.
+  const findAnchor = (pt) => {
+    let bestIdx = -1, bestScore = Infinity;
+    for (let i = 0; i < cmds.length; i++) {
+      const b = getBounds(cmds[i], 0);
+      if (!b) continue;
+      const d = distToBounds(pt, b);
+      if (d <= 0.042) {
+        const centerDist = Math.hypot(pt[0] - b.cx, pt[1] - b.cy);
+        const score = d * 4 + centerDist * 0.25 + (TABLE_OPS.has(b.op) ? 0.08 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+    }
+    return bestIdx;
+  };
+
+  for (const c of cmds) {
+    const op = String(c?.op || '').toLowerCase();
+    if ((op === 'arrow' || op === 'line') && c.from && c.to) {
+      c._srcIdx = findAnchor(c.from);
+      c._dstIdx = findAnchor(c.to);
+      if (c._srcIdx >= 0) {
+        const sb = getBounds(cmds[c._srcIdx], 0);
+        if (sb) c._srcRel = [c.from[0] - sb.cx, c.from[1] - sb.cy];
+      }
+      if (c._dstIdx >= 0) {
+        const db = getBounds(cmds[c._dstIdx], 0);
+        if (db) c._dstRel = [c.to[0] - db.cx, c.to[1] - db.cy];
+      }
+    }
+  }
+
+  // Nudge overlapping box-like & table shapes apart so labels and cells never collide
+  const boxItems = cmds.filter((c) => RECT_OPS.has(String(c?.op || '').toLowerCase()) && c.at && c.size);
+  for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < boxItems.length; i++) {
       for (let j = i + 1; j < boxItems.length; j++) {
         const a = boxItems[i], b = boxItems[j];
@@ -399,15 +491,17 @@ function normalizeDiagramCommands(rawCmds) {
         const bx0 = Math.min(b.at[0], b.at[0] + b.size[0]), by0 = Math.min(b.at[1], b.at[1] + b.size[1]);
         const bw = Math.abs(b.size[0]), bh = Math.abs(b.size[1]);
 
-        const pad = 0.025;
+        const pad = 0.028;
         const ix = Math.min(ax0 + aw, bx0 + bw) - Math.max(ax0, bx0);
         const iy = Math.min(ay0 + ah, by0 + bh) - Math.max(ay0, by0);
         if (ix <= -pad || iy <= -pad) continue;
 
-        if (ix > 0 && iy > 0) {
+        const aIsTable = TABLE_OPS.has(String(a.op || '').toLowerCase());
+        const bIsTable = TABLE_OPS.has(String(b.op || '').toLowerCase());
+        if (!aIsTable && !bIsTable && ix > 0 && iy > 0) {
           const overlapArea = ix * iy;
           const minArea = Math.max(1e-6, Math.min(aw * ah, bw * bh));
-          if (overlapArea / minArea > 0.8) continue;
+          if (overlapArea / minArea > 0.85) continue;
         }
 
         const ox = Math.min(ax0 + aw + pad * 0.5, bx0 + bw + pad * 0.5) - Math.max(ax0 - pad * 0.5, bx0 - pad * 0.5);
@@ -416,75 +510,170 @@ function normalizeDiagramCommands(rawCmds) {
 
         const acx = ax0 + aw * 0.5, acy = ay0 + ah * 0.5;
         const bcx = bx0 + bw * 0.5, bcy = by0 + bh * 0.5;
+        // Keep tables stable and move smaller boxes clear of the table
+        const wA = aIsTable && !bIsTable ? 0.0 : (!aIsTable && bIsTable ? 1.0 : 0.5);
+        const wB = 1.0 - wA;
         if (ox <= oy) {
           const dir = acx <= bcx ? -1 : 1;
-          a.at[0] += dir * ox * 0.5;
-          b.at[0] -= dir * ox * 0.5;
+          a.at[0] += dir * ox * wA;
+          b.at[0] -= dir * ox * wB;
         } else {
           const dir = acy <= bcy ? -1 : 1;
-          a.at[1] += dir * oy * 0.5;
-          b.at[1] -= dir * oy * 0.5;
+          a.at[1] += dir * oy * wA;
+          b.at[1] -= dir * oy * wB;
         }
       }
     }
   }
 
-  // Clip arrow/line endpoints that start or end inside a box or circle/node onto its border
-  const CLIP_MARGIN = 0.008;
-  const clipPointOnShape = (pt, otherPt) => {
-    const dx = otherPt[0] - pt[0], dy = otherPt[1] - pt[1];
-    if (Math.hypot(dx, dy) < 1e-5) return pt;
+  // Ray-cast from interior point `insidePt` toward `outsidePt` onto shape border + margin
+  const rayExitBorder = (insidePt, outsidePt, b) => {
+    const dx = outsidePt[0] - insidePt[0], dy = outsidePt[1] - insidePt[1];
+    if (Math.hypot(dx, dy) < 1e-6) return insidePt;
+    if (b.kind === 'circle') {
+      const ox = insidePt[0] - b.cx, oy = insidePt[1] - b.cy;
+      const qa = dx * dx + dy * dy;
+      const qb = 2 * (ox * dx + oy * dy);
+      const qc = ox * ox + oy * oy - b.r * b.r;
+      const disc = qb * qb - 4 * qa * qc;
+      if (disc >= 0 && qa > 1e-9) {
+        const tHit = (-qb + Math.sqrt(disc)) / (2 * qa);
+        if (tHit > 0 && tHit <= 1.0) return [insidePt[0] + dx * tHit, insidePt[1] + dy * tHit];
+      }
+      return insidePt;
+    }
+    let tMin = Infinity;
+    if (dx > 1e-6) tMin = Math.min(tMin, (b.x1 - insidePt[0]) / dx);
+    else if (dx < -1e-6) tMin = Math.min(tMin, (b.x0 - insidePt[0]) / dx);
+    if (dy > 1e-6) tMin = Math.min(tMin, (b.y1 - insidePt[1]) / dy);
+    else if (dy < -1e-6) tMin = Math.min(tMin, (b.y0 - insidePt[1]) / dy);
+    if (tMin > 0 && tMin <= 1.0) {
+      return [insidePt[0] + dx * tMin, insidePt[1] + dy * tMin];
+    }
+    return insidePt;
+  };
 
-    for (const sh of cmds) {
-      if (!sh || typeof sh !== 'object') continue;
-      const sop = String(sh.op || '').toLowerCase();
+  const segmentHitsRect = (p1, p2, b) => {
+    if (!b) return false;
+    for (let s = 1; s <= 9; s++) {
+      const t = s / 10;
+      const px = p1[0] + (p2[0] - p1[0]) * t;
+      const py = p1[1] + (p2[1] - p1[1]) * t;
+      if (pointInBounds([px, py], b)) return true;
+    }
+    return false;
+  };
 
-      if (BOX_OPS.has(sop) && sh.at && sh.size) {
-        const x0 = Math.min(sh.at[0], sh.at[0] + sh.size[0]) - CLIP_MARGIN;
-        const y0 = Math.min(sh.at[1], sh.at[1] + sh.size[1]) - CLIP_MARGIN;
-        const x1 = x0 + Math.abs(sh.size[0]) + CLIP_MARGIN * 2;
-        const y1 = y0 + Math.abs(sh.size[1]) + CLIP_MARGIN * 2;
-        const ptInside = pt[0] >= x0 && pt[0] <= x1 && pt[1] >= y0 && pt[1] <= y1;
-        const otherInside = otherPt[0] >= x0 && otherPt[0] <= x1 && otherPt[1] >= y0 && otherPt[1] <= y1;
-        if (!ptInside || otherInside) continue;
+  // Re-anchor, rescue trapped interior arrows, clip to borders, and route around obstacles
+  const CLIP_MARGIN = 0.011;
+  for (let ci = cmds.length - 1; ci >= 0; ci--) {
+    const c = cmds[ci];
+    const op = String(c?.op || '').toLowerCase();
+    if ((op !== 'arrow' && op !== 'line') || !c.from || !c.to) continue;
 
-        let tMin = Infinity;
-        if (dx > 1e-6) tMin = Math.min(tMin, (x1 - pt[0]) / dx);
-        else if (dx < -1e-6) tMin = Math.min(tMin, (x0 - pt[0]) / dx);
-        if (dy > 1e-6) tMin = Math.min(tMin, (y1 - pt[1]) / dy);
-        else if (dy < -1e-6) tMin = Math.min(tMin, (y0 - pt[1]) / dy);
-        if (tMin > 0 && tMin < 0.95) {
-          return [pt[0] + dx * tMin, pt[1] + dy * tMin];
+    let srcIdx = c._srcIdx ?? -1;
+    let dstIdx = c._dstIdx ?? -1;
+
+    // Rescue arrows where BOTH endpoints landed inside the SAME container
+    if (srcIdx >= 0 && srcIdx === dstIdx) {
+      const b = getBounds(cmds[srcIdx], CLIP_MARGIN);
+      if (b) {
+        if (TABLE_OPS.has(b.op)) {
+          // Remove spurious arrows hallucinated inside a comparison table
+          cmds.splice(ci, 1);
+          continue;
         }
-      } else if ((sop === 'circle' || sop === 'node') && sh.at) {
-        const rad = (Math.abs(Number(sh.r) || 0.045)) + CLIP_MARGIN;
-        const dPt = Math.hypot(pt[0] - sh.at[0], pt[1] - sh.at[1]);
-        const dOther = Math.hypot(otherPt[0] - sh.at[0], otherPt[1] - sh.at[1]);
-        if (dPt >= rad || dOther <= rad) continue;
-        const ox = pt[0] - sh.at[0], oy = pt[1] - sh.at[1];
-        const a = dx * dx + dy * dy;
-        const b = 2 * (ox * dx + oy * dy);
-        const c = ox * ox + oy * oy - rad * rad;
-        const disc = b * b - 4 * a * c;
-        if (disc >= 0 && a > 1e-9) {
-          const tHit = (-b + Math.sqrt(disc)) / (2 * a);
-          if (tHit > 0 && tHit < 0.95) {
-            return [pt[0] + dx * tHit, pt[1] + dy * tHit];
+        // Lift `from` cleanly outside the nearest edge so the arrow points AT the container
+        const dLeft = Math.abs(c.to[0] - b.x0), dRight = Math.abs(b.x1 - c.to[0]);
+        const dTop = Math.abs(c.to[1] - b.y0), dBot = Math.abs(b.y1 - c.to[1]);
+        const minSide = Math.min(dLeft, dRight, dTop, dBot);
+        if (minSide === dTop) {
+          c.to = [b.cx, b.y0];
+          c.from = [b.cx, Math.max(0.06, b.y0 - 0.11)];
+        } else if (minSide === dBot) {
+          c.to = [b.cx, b.y1];
+          c.from = [b.cx, Math.min(0.92, b.y1 + 0.11)];
+        } else if (minSide === dLeft) {
+          c.to = [b.x0, b.cy];
+          c.from = [Math.max(0.05, b.x0 - 0.12), b.cy];
+        } else {
+          c.to = [b.x1, b.cy];
+          c.from = [Math.min(0.95, b.x1 + 0.12), b.cy];
+        }
+        srcIdx = -1;
+      }
+    } else {
+      // Connect cleanly between the post-nudge centers of bound source & target containers
+      if (srcIdx >= 0 && dstIdx >= 0) {
+        const sb = getBounds(cmds[srcIdx], CLIP_MARGIN);
+        const db = getBounds(cmds[dstIdx], CLIP_MARGIN);
+        if (sb && db) {
+          c.from = rayExitBorder([sb.cx, sb.cy], [db.cx, db.cy], sb);
+          c.to = rayExitBorder([db.cx, db.cy], [sb.cx, sb.cy], db);
+        }
+      } else if (dstIdx >= 0) {
+        const db = getBounds(cmds[dstIdx], CLIP_MARGIN);
+        if (db) {
+          // If free `from` was pushed inside `db` by nudging, lift it outside first
+          if (pointInBounds(c.from, db)) {
+            c.from = [db.cx, Math.max(0.06, db.y0 - 0.11)];
           }
+          c.to = rayExitBorder([db.cx, db.cy], c.from, db);
+        }
+      } else if (srcIdx >= 0) {
+        const sb = getBounds(cmds[srcIdx], CLIP_MARGIN);
+        if (sb) {
+          if (pointInBounds(c.to, sb)) {
+            c.to = [Math.min(0.94, sb.x1 + 0.12), sb.cy];
+          }
+          c.from = rayExitBorder([sb.cx, sb.cy], c.to, sb);
         }
       }
     }
-    return pt;
-  };
 
-  for (const c of cmds) {
-    const op = String(c.op || '').toLowerCase();
-    if ((op === 'arrow' || op === 'line') && c.from && c.to) {
-      const origFrom = [c.from[0], c.from[1]];
-      const origTo = [c.to[0], c.to[1]];
-      c.from = clipPointOnShape(origFrom, origTo);
-      c.to = clipPointOnShape(origTo, c.from);
+    // Final safety clip against ALL containers (including tables) so no endpoint stays inside any box/table
+    for (let si = 0; si < cmds.length; si++) {
+      const b = getBounds(cmds[si], CLIP_MARGIN);
+      if (!b) continue;
+      const fromIn = pointInBounds(c.from, b);
+      const toIn = pointInBounds(c.to, b);
+      if (fromIn && toIn) {
+        if (TABLE_OPS.has(b.op)) {
+          cmds.splice(ci, 1);
+          break;
+        }
+        c.to = [b.cx, b.y0];
+        c.from = [b.cx, Math.max(0.06, b.y0 - 0.11)];
+      } else if (fromIn && !toIn) {
+        c.from = rayExitBorder(c.from, c.to, b);
+      } else if (toIn && !fromIn) {
+        c.to = rayExitBorder(c.to, c.from, b);
+      }
     }
+    if (cmds[ci] !== c) continue;
+
+    // Curve around any intermediate container blocking the straight arrow shaft
+    delete c._ctrl;
+    for (let si = 0; si < cmds.length; si++) {
+      if (si === srcIdx || si === dstIdx) continue;
+      const ob = getBounds(cmds[si], 0.015);
+      if (!ob || !segmentHitsRect(c.from, c.to, ob)) continue;
+      const mx = (c.from[0] + c.to[0]) * 0.5, my = (c.from[1] + c.to[1]) * 0.5;
+      const dx = c.to[0] - c.from[0], dy = c.to[1] - c.from[1];
+      const len = Math.hypot(dx, dy) || 1;
+      let nx = -dy / len, ny = dx / len;
+      // Bend away from the obstacle's center toward whichever side has more room
+      const toObX = ob.cx - mx, toObY = ob.cy - my;
+      if (nx * toObX + ny * toObY > 0) { nx = -nx; ny = -ny; }
+      const clearance = Math.max(ob.w, ob.h) * 0.72 + 0.06;
+      c._ctrl = [
+        Math.max(0.04, Math.min(0.96, mx + nx * clearance)),
+        Math.max(0.08, Math.min(0.92, my + ny * clearance))
+      ];
+      break;
+    }
+
+    delete c._srcIdx; delete c._dstIdx; delete c._srcRel; delete c._dstRel;
   }
 
   // Calculate diagram bounding box across all shapes
@@ -496,6 +685,12 @@ function normalizeDiagramCommands(rawCmds) {
       minY = Math.min(minY, c.from[1], c.to[1]);
       maxX = Math.max(maxX, c.from[0], c.to[0]);
       maxY = Math.max(maxY, c.from[1], c.to[1]);
+      if (Array.isArray(c._ctrl)) {
+        const midCx = 0.25 * c.from[0] + 0.5 * c._ctrl[0] + 0.25 * c.to[0];
+        const midCy = 0.25 * c.from[1] + 0.5 * c._ctrl[1] + 0.25 * c.to[1];
+        minX = Math.min(minX, midCx); minY = Math.min(minY, midCy);
+        maxX = Math.max(maxX, midCx); maxY = Math.max(maxY, midCy);
+      }
     }
     if (c.at && c.size) {
       minX = Math.min(minX, c.at[0]);
@@ -543,6 +738,7 @@ function normalizeDiagramCommands(rawCmds) {
     for (const c of cmds) {
       if (c.from) { c.from[0] = tx(c.from[0]); c.from[1] = ty(c.from[1]); }
       if (c.to) { c.to[0] = tx(c.to[0]); c.to[1] = ty(c.to[1]); }
+      if (Array.isArray(c._ctrl)) { c._ctrl[0] = tx(c._ctrl[0]); c._ctrl[1] = ty(c._ctrl[1]); }
       if (c.at) { c.at[0] = tx(c.at[0]); c.at[1] = ty(c.at[1]); }
       if (c.size) { c.size[0] = c.size[0] * scale; c.size[1] = c.size[1] * scale; }
       if (c.r != null) { c.r = c.r * scale; }
@@ -1004,13 +1200,14 @@ function draw() {
       if (s.type === 'arrow' || s.type === 'line') {
         const tip = strokePath(s.pts, drawP, s.lineWidth, s.palette.stroke, effA, s.geo);
         if (s.type === 'arrow') {
-          drawArrowhead(s.a, s.b, s.palette.stroke, effA, drawP);
+          drawArrowhead(s.tailRef || s.a, s.b, s.palette.stroke, effA, drawP);
         }
         if (isDrawing) activeTip = tip;
 
         if (s.label && drawP > 0.5) {
           const textA = effA * Math.min(1, (drawP - 0.5) / 0.5);
-          const midX = (s.a[0] + s.b[0]) / 2, midY = (s.a[1] + s.b[1]) / 2;
+          const midX = s.midPt ? s.midPt[0] : (s.a[0] + s.b[0]) / 2;
+          const midY = s.midPt ? s.midPt[1] : (s.a[1] + s.b[1]) / 2;
           const ang = Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
           drawArrowLabel(s.label, midX, midY, ang, s.palette, textA, s);
         }

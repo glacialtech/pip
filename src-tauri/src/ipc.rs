@@ -299,16 +299,99 @@ fn write_json_vec(file: &Path, items: &[Value]) -> Result<(), String> {
     fs::write(file, text).map_err(|e| e.to_string())
 }
 
+static ACTIVE_GUIDE_WATCHER: once_cell::sync::Lazy<parking_lot::Mutex<Option<(String, std::sync::Arc<AtomicBool>)>>> =
+    once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(None));
+
+fn infer_walkthrough_target(goal: &str, explicit_app: &str) -> Option<(String, String, String)> {
+    let exp = explicit_app.trim();
+    if !exp.is_empty() {
+        return Some((exp.to_string(), exp.to_string(), exp.to_string()));
+    }
+    let g = goal.to_lowercase();
+    if g.contains("night light") || g.contains("display scale") || g.contains("resolution") || g.contains("brightness") || g.contains("display setting") {
+        return Some(("ms-settings:display".into(), "Settings".into(), "Display Settings".into()));
+    }
+    if g.contains("dark mode") || g.contains("light mode") || g.contains("wallpaper") || g.contains("theme") || g.contains("accent color") || g.contains("personalization") {
+        return Some(("ms-settings:personalization-colors".into(), "Settings".into(), "Windows Personalization Settings".into()));
+    }
+    if g.contains("bluetooth") {
+        return Some(("ms-settings:bluetooth".into(), "Settings".into(), "Bluetooth Settings".into()));
+    }
+    if g.contains("wi-fi") || g.contains("wifi") || g.contains("network setting") {
+        return Some(("ms-settings:network".into(), "Settings".into(), "Network Settings".into()));
+    }
+    if g.contains("sound") || g.contains("microphone") || g.contains("audio") || g.contains("volume") {
+        return Some(("ms-settings:sound".into(), "Settings".into(), "Sound Settings".into()));
+    }
+    if g.contains("windows update") {
+        return Some(("ms-settings:windowsupdate".into(), "Settings".into(), "Windows Update".into()));
+    }
+    if g.contains("settings") || g.contains("windows setting") {
+        return Some(("ms-settings:".into(), "Settings".into(), "Windows Settings".into()));
+    }
+    if g.contains("calculator") {
+        return Some(("calc.exe".into(), "Calculator".into(), "Calculator".into()));
+    }
+    if g.contains("notepad") {
+        return Some(("notepad.exe".into(), "Notepad".into(), "Notepad".into()));
+    }
+    if g.contains("task manager") {
+        return Some(("taskmgr.exe".into(), "Task Manager".into(), "Task Manager".into()));
+    }
+    if g.contains("file explorer") || g.contains("explorer") {
+        return Some(("explorer.exe".into(), "Explorer".into(), "File Explorer".into()));
+    }
+    None
+}
+
+async fn stream_vision_guide_json(cfg: &Value, system: &str, user_msg: Value) -> String {
+    let cancel = AtomicBool::new(false);
+    let mut cands: Vec<(String, Option<String>)> = Vec::new();
+    for p in crate::providers::configured_providers(cfg) {
+        let Some(id) = p.get("id").and_then(|v| v.as_str()) else { continue };
+        let model = p.get("model").and_then(|v| v.as_str()).unwrap_or("");
+        if crate::providers::vision_model_for(cfg, id, model).is_ok() {
+            cands.push((id.to_string(), if model.is_empty() { None } else { Some(model.to_string()) }));
+        }
+    }
+    if cands.is_empty() {
+        cands.push(("openai".into(), None));
+    }
+    let msgs = [json!({ "role": "system", "content": system }), user_msg];
+    for (cid, cmodel) in cands {
+        let mut raw = String::new();
+        if crate::llm::stream_chat(
+            cfg,
+            &msgs,
+            cmodel.as_deref(),
+            Some(cid.as_str()),
+            &cancel,
+            &mut |d| raw.push_str(d),
+        )
+        .await
+        .is_ok()
+            && !raw.trim().is_empty()
+        {
+            return raw;
+        }
+    }
+    String::new()
+}
+
 async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str) -> Value {
     let state = app.state::<AppState>();
     let cfg = state.config.lock().raw();
     let app_c = app.clone();
-    let shot_res = tokio::task::spawn_blocking(move || crate::desktop::capture_screen_base64(Some(&app_c)))
-        .await
-        .ok()
-        .and_then(Result::ok);
+    let (shot_opt, fg_info, ui_controls) = tokio::task::spawn_blocking(move || {
+        let fg = crate::desktop::get_foreground_info();
+        let ui = crate::desktop::ui_list("");
+        let shot = crate::desktop::capture_screen_base64(Some(&app_c)).ok();
+        (shot, fg, ui)
+    })
+    .await
+    .unwrap_or((None, json!({}), String::new()));
 
-    let Some(shot) = shot_res else {
+    let Some(shot) = shot_opt else {
         guide["status"] = json!("paused");
         guide["error"] = json!("Could not capture the screen.");
         guide["instruction"] = json!("Walkthrough paused: Could not capture the screen.");
@@ -319,72 +402,109 @@ async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str)
     let prev_inst = guide.get("instruction").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let expected = guide.get("expected").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let history = guide.get("history").cloned().unwrap_or(json!([]));
+    let opened_label = guide.get("openedApp").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let cur_step = guide.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
+    let fg_title = fg_info.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let fg_proc = fg_info.get("process").and_then(|v| v.as_str()).unwrap_or("");
 
-    let system = "You guide a person through the visible desktop, one step at a time. Only use the supplied current screenshot. \
-        Do not click or operate the PC. Return ONLY JSON {\"instruction\":\"...\",\"expected\":\"...\",\"target\":{\"x\":0.5,\"y\":0.5,\"label\":\"...\"}|null,\"completedPrevious\":boolean,\"done\":boolean,\"observation\":\"...\"}. \
-        x/y are screen fractions (0..1). Point at the exact visible control the user should click or adjust next. If the app/page is not visible yet, target:null and explain what to open.";
+    let opened_ctx = if cur_step == 0 && !opened_label.is_empty() {
+        format!(
+            "IMPORTANT: Pip ALREADY opened {} for the user and it is open on screen right now (foreground: \"{}\" / {}). Do NOT tell the user to open the Start menu or launch Settings! Start your instruction with \"Opened {} for you — \" and guide them directly to the first visible control inside this window.",
+            opened_label, fg_title, fg_proc, opened_label
+        )
+    } else {
+        format!("Foreground window right now: \"{}\" ({}).", fg_title, fg_proc)
+    };
+
+    let system = "You guide a user interactively through their live Windows desktop, ONE single action at a time, waiting for them after each step. \
+        Do not click for them — tell them what single control to click/toggle next and point at it. \
+        Return ONLY valid JSON: {\"instruction\":\"...\",\"expected\":\"...\",\"targetText\":\"exact control text from UI list\",\"target\":{\"x\":0.5,\"y\":0.5,\"label\":\"...\"}|null,\"completedPrevious\":boolean,\"done\":boolean,\"observation\":\"...\"}. \
+        Rules:\n\
+        - Never tell the user to open an app from the Start menu if that app/settings window is already open in the screenshot or UI list.\n\
+        - Copy `targetText` verbatim from the supplied UI Automation controls list when possible so Pip snaps the arrow onto the exact button/toggle.\n\
+        - If `Previous step` was already completed on screen, set `completedPrevious`: true and give the NEXT step (or `done`: true if the overall goal is achieved).";
+    let ui_clip: String = ui_controls.chars().take(2800).collect();
     let user_msg = json!({
         "role": "user",
         "content": [
-            { "type": "text", "text": format!("Goal: {}\nVerified steps: {}\nPrevious step: {}\nExpected: {}\nUser note: {}\nCurrent screenshot:", goal, history, prev_inst, expected, if note.is_empty() { "(none)" } else { note }) },
+            { "type": "text", "text": format!("Goal: {}\n{}\nUI Automation controls in front window:\n{}\nVerified history: {}\nPrevious step: {}\nExpected change: {}\nUpdate note: {}\nCurrent screenshot:", goal, opened_ctx, ui_clip, history, prev_inst, expected, if note.is_empty() { "(initial)" } else { note }) },
             { "type": "image_url", "image_url": { "url": shot } }
         ]
     });
 
-    let mut raw = String::new();
-    let cancel = AtomicBool::new(false);
-    let _ = crate::llm::stream_chat(
-        &cfg,
-        &[json!({ "role": "system", "content": system }), user_msg],
-        None,
-        None,
-        &cancel,
-        &mut |d| raw.push_str(d),
-    )
-    .await;
-
+    let raw = stream_vision_guide_json(&cfg, system, user_msg).await;
     let parsed = regex::Regex::new(r"(?s)\{.*\}")
         .ok()
         .and_then(|re| re.find(&raw))
         .and_then(|m| serde_json::from_str::<Value>(m.as_str()).ok());
 
     if let Some(step_obj) = parsed {
-        let inst = step_obj
+        let mut inst = step_obj
             .get("instruction")
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Look at the highlighted area on screen and perform the next step.")
+            .unwrap_or("Click the highlighted control on screen, and I'll guide you to the next step.")
             .to_string();
+        if cur_step == 0
+            && !opened_label.is_empty()
+            && !inst.to_lowercase().contains("opened ")
+        {
+            inst = format!("Opened {} for you! {}", opened_label, inst);
+        }
         let exp = step_obj.get("expected").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let done = step_obj.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
         let completed_prev = step_obj.get("completedPrevious").and_then(|v| v.as_bool()).unwrap_or(false);
         let obs = step_obj.get("observation").and_then(|v| v.as_str()).unwrap_or(&inst).to_string();
+        let target_text = step_obj
+            .get("targetText")
+            .and_then(|v| v.as_str())
+            .or_else(|| step_obj.pointer("/target/label").and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim()
+            .to_string();
 
         if !expected.is_empty() && completed_prev {
             if let Some(arr) = guide.get_mut("history").and_then(|v| v.as_array_mut()) {
                 arr.push(json!({ "instruction": prev_inst, "observed": obs, "at": crate::db::now() }));
             }
-            let cur_step = guide.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
             guide["step"] = json!(cur_step + 1);
         }
 
-        let mut valid_target = Value::Null;
-        if let Some(t) = step_obj.get("target").and_then(|v| v.as_object()) {
-            if let (Some(x), Some(y)) = (t.get("x").and_then(|v| v.as_f64()), t.get("y").and_then(|v| v.as_f64())) {
-                if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
-                    let lbl = t.get("label").and_then(|v| v.as_str()).unwrap_or("Click here");
-                    valid_target = json!({ "x": x, "y": y, "label": lbl });
-                    if !done {
-                        let from_x = if x > 0.75 { x - 0.12 } else { x + 0.12 };
-                        let from_y = (y - 0.10).max(0.06);
-                        let marks = json!([
-                            { "op": "arrow", "from": [from_x, from_y], "to": [x, y] },
-                            { "op": "ring", "at": [x, y], "r": 0.028, "label": lbl }
-                        ]);
-                        crate::windows::draw_desktop(app, &marks);
+        let mut coords: Option<(f64, f64)> = None;
+        if !target_text.is_empty() && !done {
+            let tt = target_text.clone();
+            coords = tokio::task::spawn_blocking(move || crate::desktop::locate(&tt))
+                .await
+                .ok()
+                .flatten();
+        }
+        if coords.is_none() {
+            if let Some(t) = step_obj.get("target").and_then(|v| v.as_object()) {
+                if let (Some(x), Some(y)) = (t.get("x").and_then(|v| v.as_f64()), t.get("y").and_then(|v| v.as_f64())) {
+                    if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+                        coords = Some((x, y));
                     }
                 }
             }
+        }
+
+        let mut valid_target = Value::Null;
+        if done {
+            crate::windows::draw_desktop(app, &json!([]));
+        } else if let Some((x, y)) = coords {
+            let lbl = step_obj
+                .pointer("/target/label")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(if target_text.is_empty() { "Click here" } else { &target_text });
+            valid_target = json!({ "x": x, "y": y, "label": lbl });
+            let from_x = if x > 0.65 { x - 0.13 } else { x + 0.13 };
+            let from_y = if y < 0.16 { y + 0.11 } else { (y - 0.10).max(0.05) };
+            let marks = json!([
+                { "op": "arrow", "from": [from_x, from_y], "to": [x, y], "color": "peach", "clear": true, "holdMs": 45000 },
+                { "op": "ring", "at": [x, y], "r": 0.028, "color": "blue", "label": lbl, "holdMs": 45000 }
+            ]);
+            crate::windows::draw_desktop(app, &marks);
         }
 
         guide["instruction"] = json!(inst);
@@ -393,12 +513,240 @@ async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str)
         guide["status"] = json!(if done { "complete" } else { "waiting" });
         guide["error"] = Value::Null;
     } else {
-        guide["instruction"] = json!(format!("Step 1 for \"{}\": open the target window or control on screen, then click \"Look again\".", goal));
+        let prefix = if !opened_label.is_empty() {
+            format!("Opened {} for you! ", opened_label)
+        } else {
+            String::new()
+        };
+        guide["instruction"] = json!(format!("{}Look at the window on screen for \"{}\", perform the step, and I'll automatically follow along.", prefix, goal));
         guide["status"] = json!("waiting");
         guide["error"] = Value::Null;
     }
     guide["updatedAt"] = json!(crate::db::now());
     guide
+}
+
+fn stop_active_guide_watcher() {
+    if let Some((_, flag)) = ACTIVE_GUIDE_WATCHER.lock().take() {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn spawn_guide_watcher(app: AppHandle, guide_id: String) {
+    stop_active_guide_watcher();
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    *ACTIVE_GUIDE_WATCHER.lock() = Some((guide_id.clone(), cancel.clone()));
+
+    tauri::async_runtime::spawn(async move {
+        let started = std::time::Instant::now();
+        let mut baseline_sig = tokio::task::spawn_blocking(|| {
+            let fg = crate::desktop::get_foreground_info();
+            let ui = crate::desktop::ui_list("");
+            format!("{}|{}", fg.get("title").and_then(|v| v.as_str()).unwrap_or(""), ui.chars().take(1200).collect::<String>())
+        })
+        .await
+        .unwrap_or_default();
+
+        let mut prev_mouse_down = false;
+        let mut last_user_act: Option<std::time::Instant> = None;
+
+        while !cancel.load(std::sync::atomic::Ordering::Relaxed) && started.elapsed().as_secs() < 240 {
+            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+
+            #[cfg(windows)]
+            let interacted = unsafe {
+                use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                let lbtn = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
+                let enter = (GetAsyncKeyState(0x0D) as u16 & 0x8000) != 0;
+                let space = (GetAsyncKeyState(0x20) as u16 & 0x8000) != 0;
+                let edge = (lbtn && !prev_mouse_down) || enter || space;
+                prev_mouse_down = lbtn;
+                edge
+            };
+            #[cfg(not(windows))]
+            let interacted = { let _ = &mut prev_mouse_down; false };
+
+            if interacted {
+                let fg = crate::desktop::get_foreground_info();
+                if !fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    last_user_act = Some(std::time::Instant::now());
+                }
+            }
+
+            let Some(act_t) = last_user_act else { continue };
+            if act_t.elapsed().as_millis() < 950 {
+                continue;
+            }
+            last_user_act = None;
+
+            let cur_sig = tokio::task::spawn_blocking(|| {
+                let fg = crate::desktop::get_foreground_info();
+                if fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    return String::new();
+                }
+                let ui = crate::desktop::ui_list("");
+                format!("{}|{}", fg.get("title").and_then(|v| v.as_str()).unwrap_or(""), ui.chars().take(1200).collect::<String>())
+            })
+            .await
+            .unwrap_or_default();
+
+            if cur_sig.is_empty() || cur_sig == baseline_sig {
+                continue;
+            }
+            baseline_sig = cur_sig;
+
+            // Load current guide state and verify whether the user completed the step
+            let state = app.state::<AppState>();
+            let file = state.user_data_dir.join("walkthroughs.json");
+            let mut items = read_json_vec(&file);
+            let Some(pos) = items.iter().position(|g| g.get("id").and_then(|v| v.as_str()) == Some(&guide_id)) else {
+                break;
+            };
+            if items[pos].get("status").and_then(|v| v.as_str()) != Some("waiting") {
+                break;
+            }
+            let prev_step_num = items[pos].get("step").and_then(|v| v.as_i64()).unwrap_or(0);
+            let prev_inst = items[pos].get("instruction").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let tid = items[pos].get("threadId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+            let updated = observe_walkthrough_step(
+                &app,
+                items[pos].clone(),
+                "The user just interacted with the window. Check if the previous step succeeded and advance to the next step (or finish if done).",
+            )
+            .await;
+
+            let new_step_num = updated.get("step").and_then(|v| v.as_i64()).unwrap_or(0);
+            let new_status = updated.get("status").and_then(|v| v.as_str()).unwrap_or("waiting").to_string();
+            let new_inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+            items[pos] = updated.clone();
+            let _ = write_json_vec(&file, &items);
+            let _ = app.emit("guide:changed", &updated);
+
+            if new_status == "complete" || new_step_num > prev_step_num || new_inst != prev_inst {
+                let chat_line = if new_status == "complete" {
+                    format!("**Walkthrough complete!** {}", new_inst)
+                } else {
+                    format!("**Step {}:** {} *(waiting for you…)*", new_step_num + 1, new_inst)
+                };
+                if !tid.is_empty() {
+                    let _ = state.db.add_message(&tid, "assistant", &chat_line);
+                    let _ = app.emit("thread:updated", json!({ "threadId": tid }));
+                }
+                let _ = app.emit_to("companion", "bubble:done", json!({ "text": chat_line }));
+            }
+
+            if new_status == "complete" || new_status == "stopped" {
+                break;
+            }
+        }
+    });
+}
+
+pub(crate) async fn start_walkthrough_session(
+    app: &AppHandle,
+    tid_in: &str,
+    goal: &str,
+    explicit_app: &str,
+    post_to_thread: bool,
+) -> Result<Value, String> {
+    let clean_goal = goal.trim().to_string();
+    if clean_goal.is_empty() {
+        return Err("Describe what you want to learn.".into());
+    }
+    let state = app.state::<AppState>();
+    let mut tid = tid_in.trim().to_string();
+    if tid.is_empty() {
+        let title: String = clean_goal.chars().take(48).collect();
+        let thread = state.db.create_thread(Some(&title), None)?;
+        tid = thread.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    }
+
+    stop_active_guide_watcher();
+
+    // Auto-open the target app / Settings page if needed BEFORE observing Step 1
+    let mut opened_label = String::new();
+    if let Some((launch_target, focus_hint, nice_label)) = infer_walkthrough_target(&clean_goal, explicit_app) {
+        let fh = focus_hint.clone();
+        let lt = launch_target.clone();
+        let did_open = tokio::task::spawn_blocking(move || {
+            let fg = crate::desktop::get_foreground_info();
+            let fg_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let fg_proc = fg.get("process").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let already_front = !fh.is_empty()
+                && (fg_title.contains(&fh.to_lowercase()) || fg_proc.contains(&fh.to_lowercase()))
+                && !lt.starts_with("ms-settings:");
+            if !already_front {
+                let _ = crate::desktop::open_target(&lt);
+                std::thread::sleep(std::time::Duration::from_millis(950));
+                let _ = crate::desktop::focus_window(&fh);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                true
+            } else {
+                false
+            }
+        })
+        .await
+        .unwrap_or(false);
+        if did_open {
+            opened_label = nice_label;
+        }
+    }
+
+    // Fold unpinned chat island out of the way so the user can see and click the target window
+    let _ = app.emit_to("home", "island:close", json!({}));
+
+    let file = state.user_data_dir.join("walkthroughs.json");
+    let mut items = read_json_vec(&file);
+    for g in items.iter_mut() {
+        if g.get("status").and_then(|v| v.as_str()) == Some("waiting") {
+            g["status"] = json!("stopped");
+        }
+    }
+    let id = crate::db::uid();
+    let now_ts = crate::db::now();
+    let initial = json!({
+        "id": id,
+        "threadId": tid,
+        "goal": clean_goal,
+        "openedApp": opened_label,
+        "status": "observing",
+        "step": 0,
+        "instruction": "Looking at the screen…",
+        "expected": "",
+        "history": [],
+        "target": Value::Null,
+        "createdAt": now_ts,
+        "updatedAt": now_ts
+    });
+    let updated = observe_walkthrough_step(app, initial, "").await;
+    items.push(updated.clone());
+    if items.len() > 40 {
+        let drain = items.len() - 40;
+        items.drain(0..drain);
+    }
+    let _ = write_json_vec(&file, &items);
+    let _ = app.emit("guide:changed", &updated);
+
+    let inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("");
+    let status = updated.get("status").and_then(|v| v.as_str()).unwrap_or("waiting");
+    let step_line = format!("**Step 1:** {} *(do this step and I'll automatically guide you to the next one)*", inst);
+    let _ = app.emit_to("companion", "bubble:done", json!({ "text": step_line }));
+
+    if post_to_thread && !tid.is_empty() {
+        let _ = state.db.add_message(&tid, "assistant", &step_line);
+        let _ = app.emit("thread:updated", json!({ "threadId": tid }));
+    }
+
+    if status == "waiting" {
+        spawn_guide_watcher(app.clone(), id);
+    }
+
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -420,7 +768,7 @@ pub fn guide_get(payload: Value, state: State<AppState>) -> R {
 }
 
 #[tauri::command]
-pub async fn guide_start(payload: Value, state: State<'_, AppState>, app: AppHandle) -> R {
+pub async fn guide_start(payload: Value, app: AppHandle) -> R {
     let goal = payload
         .get("goal")
         .and_then(|v| v.as_str())
@@ -428,51 +776,23 @@ pub async fn guide_start(payload: Value, state: State<'_, AppState>, app: AppHan
         .unwrap_or("")
         .trim()
         .to_string();
-    let mut tid = payload
+    let tid = payload
         .get("threadId")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim()
         .to_string();
-    if goal.is_empty() {
-        return Err("Describe what you want to learn.".into());
+    let open_app = payload
+        .get("openApp")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !tid.is_empty() && !goal.is_empty() {
+        let state = app.state::<AppState>();
+        let _ = state.db.add_message(&tid, "user", &format!("/guide {}", goal));
     }
-    if tid.is_empty() {
-        let title: String = goal.chars().take(48).collect();
-        let thread = state.db.create_thread(Some(&title), None)?;
-        tid = thread.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    }
-    let file = state.user_data_dir.join("walkthroughs.json");
-    let mut items = read_json_vec(&file);
-    for g in items.iter_mut() {
-        if g.get("threadId").and_then(|v| v.as_str()) == Some(&tid) {
-            g["status"] = json!("stopped");
-        }
-    }
-    let id = crate::db::uid();
-    let now_ts = crate::db::now();
-    let initial = json!({
-        "id": id,
-        "threadId": tid,
-        "goal": goal,
-        "status": "observing",
-        "step": 0,
-        "instruction": "Looking at the screen…",
-        "expected": "",
-        "history": [],
-        "target": Value::Null,
-        "createdAt": now_ts,
-        "updatedAt": now_ts
-    });
-    let updated = observe_walkthrough_step(&app, initial, "").await;
-    items.push(updated.clone());
-    if items.len() > 40 {
-        let drain = items.len() - 40;
-        items.drain(0..drain);
-    }
-    let _ = write_json_vec(&file, &items);
-    let _ = app.emit("guide:changed", &updated);
-    Ok(updated)
+    start_walkthrough_session(&app, &tid, &goal, &open_app, true).await
 }
 
 #[tauri::command]
@@ -485,15 +805,37 @@ pub async fn guide_continue(payload: Value, state: State<'_, AppState>, app: App
         return Err("Walkthrough not found.".into());
     };
     let current = items[pos].clone();
-    let updated = observe_walkthrough_step(&app, current, &note).await;
+    let tid = current.get("threadId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let updated = observe_walkthrough_step(&app, current, if note.is_empty() { "The user says they completed the previous step." } else { &note }).await;
     items[pos] = updated.clone();
     let _ = write_json_vec(&file, &items);
     let _ = app.emit("guide:changed", &updated);
+
+    let inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("");
+    let st_str = updated.get("status").and_then(|v| v.as_str()).unwrap_or("waiting");
+    let step_n = updated.get("step").and_then(|v| v.as_i64()).unwrap_or(0) + 1;
+    let line = if st_str == "complete" {
+        format!("**Walkthrough complete!** {}", inst)
+    } else {
+        format!("**Step {}:** {} *(waiting for you…)*", step_n, inst)
+    };
+    let _ = app.emit_to("companion", "bubble:done", json!({ "text": line }));
+    if !tid.is_empty() {
+        let _ = state.db.add_message(&tid, "assistant", &line);
+        let _ = app.emit("thread:updated", json!({ "threadId": tid }));
+    }
+    if st_str == "waiting" {
+        spawn_guide_watcher(app, id);
+    } else {
+        stop_active_guide_watcher();
+    }
     Ok(updated)
 }
 
 #[tauri::command]
 pub fn guide_stop(payload: Value, state: State<AppState>, app: AppHandle) -> R {
+    stop_active_guide_watcher();
+    crate::windows::draw_desktop(&app, &json!([]));
     let id = payload
         .as_str()
         .or_else(|| payload.get("id").and_then(|v| v.as_str()))
@@ -502,7 +844,7 @@ pub fn guide_stop(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     let mut items = read_json_vec(&file);
     let mut stopped = Value::Null;
     for g in items.iter_mut() {
-        if g.get("id").and_then(|v| v.as_str()) == Some(id) {
+        if id.is_empty() || g.get("id").and_then(|v| v.as_str()) == Some(id) {
             g["status"] = json!("stopped");
             g["updatedAt"] = json!(crate::db::now());
             stopped = g.clone();

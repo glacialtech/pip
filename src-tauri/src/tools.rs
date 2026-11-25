@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const CAPABILITIES_PROMPT: &str = "\n\npip capabilities & visual output:\n\
 - Compact inline cards when useful (not read raw aloud): ::link[Label]{url=\"https://...\"}, ::status[Label]{state=ok|watch|bad note=\"...\"}, ::clip[Quote]{by=\"...\" source=\"...\"}. Always include [Label] and {attributes}.\n\
@@ -27,14 +27,15 @@ Proactively call the job tool WITHOUT requiring the user to type /job whenever t
 For parallel parts (e.g. researching two topics or research + writing + code), spawn 2-4 jobs with distinct roles (research=red, deploy=yellow, code=green, ops=orange) so colored blobs work in parallel, then tell the user in one short line that the job blob(s) are on it. \
 Do NOT use job for quick 1-2 step interactive turns: pointing on screen (point/draw), step-by-step walkthroughs (guide), whiteboard diagrams (board), or opening a single app right now.\n\
 2. WHITEBOARD EXPLANATIONS (ALWAYS CALL `board` ON \"EXPLAIN\" / \"HOW DOES ... WORK\" / \"WHITEBOARD\" / \"DRAW\" / \"DIAGRAM\"): \
-Whenever the user says \"explain...\", asks what a concept/system is and how it works (\"what is a kernel driver and how does it work\", \"how do transformers work\"), asks to use a whiteboard (\"can you use a whiteboard\", \"on the whiteboard\"), or says \"draw\", \"draw*\", \"diagram\", \"sketch\", \"visualize\", \"break down\", or \"teach me\": \
-- You MUST call the `board` tool in that turn to draw a rich animated multi-part diagram on Pip's whiteboard AND also write a clear, friendly explanation in chat. \
+Whenever the user says \"explain...\", asks what a concept/system is and how it works (\"what is a kernel driver and how does it work\", \"how do transformers work\"), asks to use a whiteboard (\"can you use a whiteboard\", \"on the whiteboard\"), or says \"draw\", \"draw*\", \"diagram\", \"sketch\", \"visualize\", \"break down\", \"structure of\", or \"teach me\": \
+- You MUST call the `board` tool in that turn to draw a rich animated multi-part diagram on Pip's whiteboard AND ALSO write a thorough, well-structured explanation in chat walking through each component, stage, formula/data flow, and why it works that way (use clear bullet points/sections — never just say \"I drew the diagram\"). \
 - If the user sends a short follow-up like \"can you use a whiteboard\", \"use a whiteboard\", or \"draw*\", immediately call `board` to diagram the topic from the preceding message in the conversation! \
-- Structure every `board` call with 5 to 9 shapes: \n\
+- For COMPARISON TABLES (\"comparison table\", \"compare X vs Y table\"): pass `{\"op\":\"table\",\"at\":[0.08,0.16],\"size\":[0.84,0.62],\"color\":\"blue\",\"title\":\"X vs Y Comparison\",\"cells\":[[\"Aspect\",\"X\",\"Y\"], ...]}` with 5-6 informative rows — do NOT place arrows inside or across a table! \
+- For ARCHITECTURE / MECHANISM / FLOW DIAGRAMS (e.g. HMAC, TLS, stack vs heap, kernel driver): pass 6 to 10 shapes: \n\
   1) Include `\"title\": \"Topic Name\"` on the first shape. \n\
-  2) 3 to 5 structured `box` shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Short Title\",\"sub\":\"1-line role\"}`) with color roles (blue=inputs/user space, purple=core engine/kernel/driver, coral/peach=hardware/target/output, green=result). \n\
-  3) Labeled flow `arrow` shapes (`{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"action verb\"}`) connecting the boxes. \n\
-  4) Clean grid coordinates: place boxes on clear columns/rows (e.g. x in 0.08, 0.39, 0.70 and y in 0.22, 0.54 with size:[0.22, 0.14]).\n\
+  2) 4 to 6 structured `box` shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component / Stage\",\"sub\":\"Concrete technical detail\"}`) with color roles (blue=inputs/keys/user space, purple=core transform/hash/kernel, coral/peach=outer pass/hardware/target, green=final output/tag). \n\
+  3) Labeled flow `arrow` shapes (`{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}`) connecting ONE box to ANOTHER box (never put an arrow's `from` and `to` inside the same box!). \n\
+  4) Clean grid coordinates: place boxes on clear columns/rows (e.g. x in 0.07, 0.38, 0.69 and y in 0.18, 0.54 with size:[0.23, 0.15]).\n\
 3. SCREEN AWARENESS & EXPLAINING WHAT IS ON SCREEN (screen, draw & point tools): \
 When the user specifically asks about what is currently visible on their screen, what an error on screen means, or what is under their mouse pointer (\"what is this\", \"explain what's on my screen\"): \
 - Inspect the attached screenshot and foreground app. If no screenshot was attached yet, call screen to look immediately. \
@@ -42,9 +43,9 @@ When the user specifically asks about what is currently visible on their screen,
 - ACT ON THE REAL SCREEN WITH DRAW: Call draw to paint colorful hand-drawn boxes around key UI regions/errors, arrows with action verbs, and highlight strokes directly over the real screen as the mascot glides there.\n\
 4. STEP-BY-STEP WALKTHROUGHS & TEACHING (guide tool): \
 When the user says \"walk me through...\", \"guide me step by step...\", \"show me how to change... on my screen\", OR tells you they do not know how to do something on their PC and want to learn by doing, call the guide tool (passing openApp when an app/page is needed, plus goal) so pip highlights Step 1 with an arrow + pulsing ring.\n\
-5. OPENING APPS, WEBSITES & TYPING SAFELY: \
-Always launch apps, Windows Settings, or websites (like YouTube, Google, Notepad, Calculator, Settings, or URLs) using the `open` tool (e.g. `open` with `target:\"https://www.youtube.com\"` or `target:\"YouTube\"` or `target:\"Notepad\"`) — NEVER tell the user how to open it when they asked you to open it, and NEVER press the Win key + Start search to launch an app! When typing with `type` or `key` into a specific app, pass `app:\"Notepad\"` so focus is verified first.\n\
-6. SELECTING BUTTONS & CONTROLS RELIABLY: to press a button, link, menu item, tab or field, prefer `click_text` with the EXACT visible label (copy it verbatim). If you are unsure of the wording, or a click_text/ui_click fails, FIRST call `screen_text` (or `ui_list` for standard Win32/UWP apps) to read the real on-screen labels and their positions, then click the exact label you saw — never guess raw x/y for a control that has a label. Prefer `ui_list`→`ui_click`/`ui_type` (accessible names) for standard apps; use `screen_text`+`click_text` (OCR) for web pages, games, custom-drawn apps and IDEs. If several controls share one label, pass `nth` to choose. For an unlabeled icon, identify it by its tooltip or the nearest text. Match the user's intent to the closest real label (e.g. \"send it\" → the \"Send\" button) rather than an approximate click.\n\
+5. OPENING APPS, WEBSITES, NOTEPAD & SAVING FILES SAFELY: \
+Always launch apps, Windows Settings, or websites (like YouTube, Google, Notepad, Calculator, Settings, or URLs) using the `open` tool (e.g. `open` with `target:\"Calculator\"`, `target:\"https://www.youtube.com\"`, or `target:\"Notepad\"`) — NEVER tell the user how to open it when they asked you to open it, and NEVER press the Win key + Start search to launch an app! When typing with `type` or `key` into a specific app, pass `app:\"Notepad\"` so focus is verified and a fresh blank tab is opened automatically. Whenever the user asks to save a note/list/file (either in the same request or a follow-up like \"save\" / \"save it\"), use the `write` tool (e.g. `{\"name\":\"grocery-list.txt\",\"path\":\"~/Documents/grocery-list.txt\",\"content\":\"...\"}`) to save the file cleanly to disk and register it in chat rather than getting stuck in modal Save As dialogs.\n\
+6. SELECTING BUTTONS & CONTROLS RELIABLY: to press a button, link, menu item, tab or field, prefer `ui_click` (for standard Windows apps like Calculator, Notepad, Settings, Explorer) or `click_text` with the EXACT visible label. For multi-button tasks (e.g. Calculator `7`, `*`, `8`, `=`), first `focus` (or `open`) Calculator, then call `ui_click` for each button (`\"7\"`, `\"*\"`, `\"8\"`, `\"=\"`), read the display via `ui_list` or screenshot, and state the calculated result clearly! If a click fails, call `ui_list` or `screen_text` first to read exact labels — never guess raw x/y for a labeled control.\n\
 7. POINTING AT SOMETHING ON SCREEN: when you show the user WHERE something is, ALWAYS use the `point` tool with the control's visible text/label — it finds the real control via UIA/OCR and lands the arrow + pulsing ring exactly on it as the mascot glides there. Do NOT use `draw` with guessed 0..1 coordinates to indicate a real UI element — the arrow will miss. Use `draw` only for free-form annotation where there is no specific control to locate. If `point` reports the target was not found, call `screen_text` to read the exact label and try `point` again; if it still cannot be found, tell the user plainly instead of pointing at a guess.\n\
 Keep spoken replies concise: one short sentence before acting, one short sentence when done.";
 
@@ -66,6 +67,7 @@ pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. Wh
 - {\"tool\":\"run\",\"cmd\":\"<shell command>\"} — run a PowerShell command and read its output.\n\
 - {\"tool\":\"read\",\"path\":\"<file>\"} / {\"tool\":\"list\",\"path\":\"<folder>\"} / {\"tool\":\"write\",\"name\":\"...\",\"content\":\"...\"} — read, list, or write files.\n\
 - {\"tool\":\"web_fetch\",\"url\":\"https://...\"} — fetch readable text and links from a public web page.\n\
+- {\"tool\":\"search_web\",\"query\":\"...\"} — search the web cleanly in the background and get top titles, URLs, and snippets.\n\
 - {\"tool\":\"power\",\"action\":\"shutdown|restart|sleep|lock|logoff\"} — PC power control.\n\
 Paths may start with ~ for home. Only do what the user actually asked; never anything destructive unless clearly asked.";
 
@@ -203,10 +205,16 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "name": { "type": "string" }, "path": { "type": "string" }, "content": { "type": "string" } }, "required": ["content"] })),
         ("web_fetch", "Fetch a public HTTP/HTTPS web page and extract its title, top links, and readable text.",
             json!({ "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] })),
+        ("search_web", "Search the web by query in the background (without opening a browser window) and return top result titles, URLs, and snippets.",
+            json!({ "type": "object", "properties": { "query": { "type": "string", "description": "Web search query" } }, "required": ["query"] })),
         ("browser", "Open, observe, extract, click links, keep, or close web pages.",
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["tabs", "open", "observe", "extract", "click", "keep", "finish", "close"] }, "url": { "type": "string" }, "tabId": { "type": "number" }, "ref": { "type": "string" }, "why": { "type": "string" } }, "required": ["action"] })),
         ("skill", "Read a specialized playbook or reference. Use reverse-engineer-anything for RE. Follow nextOffset for remaining pages.",
             json!({ "type": "object", "properties": { "name": { "type": "string" }, "resource": { "type": "string", "description": "Resource returned by skill, default SKILL.md" }, "offset": { "type": "integer", "minimum": 0 } }, "required": ["name"] })),
+        ("memory", "Save a fact/preference to persistent memory (`action: \"add\"`, `fact: \"...\"`) or search saved memories (`action: \"search\"`, `query: \"...\"`).",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["add", "save", "search", "list"] }, "fact": { "type": "string" }, "query": { "type": "string" } }, "required": [] })),
+        ("routine", "Create, list, pause, remove, or run a recurring local scheduled routine (`action: \"create\"`, `name`, `prompt`, `schedule` like \"every day at 08:30\").",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["create", "list", "pause", "remove", "run"] }, "id": { "type": "string" }, "name": { "type": "string" }, "prompt": { "type": "string" }, "schedule": { "type": "string" } }, "required": ["action"] })),
         ("draw", "Draw colorful hand-painted marks and sketches directly over the user's real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 screen coords). Example shapes: [{\"op\":\"box\",\"at\":[0.2,0.3],\"size\":[0.25,0.14],\"color\":\"blue\",\"label\":\"Active Input\"},{\"op\":\"arrow\",\"from\":[0.45,0.37],\"to\":[0.6,0.37],\"color\":\"peach\",\"label\":\"routes to\"}].",
             json!({ "type": "object", "properties": { "shapes": { "type": "array", "description": "Shapes to draw over the screen", "items": item_schema.clone() } }, "required": ["shapes"] })),
         ("point", "Point at a UI control or text on screen with an arrow and pulsing ring (using UIA/OCR plus optional 0..1 x/y fallback).",
@@ -226,10 +234,6 @@ fn agent_only_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] })),
         ("artifact", "Register an existing created file as a task deliverable.",
             json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] })),
-        ("memory", "Search saved project memories.",
-            json!({ "type": "object", "properties": { "action": { "type": "string" }, "query": { "type": "string" } }, "required": ["query"] })),
-        ("routine", "Create, list, pause, remove, or run a recurring local routine.",
-            json!({ "type": "object", "properties": { "action": { "type": "string" }, "id": { "type": "string" }, "name": { "type": "string" }, "prompt": { "type": "string" }, "schedule": { "type": "string" } }, "required": ["action"] })),
     ]
 }
 
@@ -267,7 +271,7 @@ pub fn anthropic_tools(is_agent: bool) -> Value {
 }
 
 pub fn needs_tools(text: &str) -> bool {
-    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculator|settings|notepad|explorer|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|click|type|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|mcp|look at|what'?s (?:on|this|happening)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|click|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
     re.is_match(text)
 }
 
@@ -855,7 +859,10 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
         }
     }
 
-    // If the model provided 2+ boxes and 0 arrows, automatically connect consecutive boxes with flow arrows
+    // If the model provided 2+ boxes and 0 arrows (and no table), automatically connect consecutive boxes with flow arrows
+    let has_table = out
+        .iter()
+        .any(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("table" | "matrix" | "grid")));
     let box_centers: Vec<[f64; 2]> = out
         .iter()
         .filter(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("box" | "rect")))
@@ -868,7 +875,7 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
     let has_arrows = out
         .iter()
         .any(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("arrow" | "line")));
-    if box_centers.len() >= 2 && !has_arrows && out.len() < 20 {
+    if !has_table && box_centers.len() >= 2 && !has_arrows && out.len() < 20 {
         for w in box_centers.windows(2) {
             out.push(json!({
                 "op": "arrow",
@@ -1013,6 +1020,52 @@ pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
     shapes
 }
 
+/// Build a structured markdown breakdown from whiteboard shapes when the model omits prose.
+pub fn describe_board_shapes(topic: &str, shapes: &[Value]) -> String {
+    let title = shapes
+        .iter()
+        .find_map(|s| s.get("title").and_then(|v| v.as_str()).filter(|t| !t.trim().is_empty()))
+        .unwrap_or(topic);
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!("### {}", title.trim()));
+
+    for s in shapes {
+        let op = s.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        if matches!(op, "table" | "matrix" | "grid") {
+            if let Some(cells) = s.get("cells").and_then(|v| v.as_array()) {
+                for (ri, row) in cells.iter().enumerate() {
+                    if let Some(cols) = row.as_array() {
+                        let vals: Vec<&str> = cols.iter().filter_map(|c| c.as_str()).collect();
+                        if !vals.is_empty() {
+                            if ri == 0 {
+                                lines.push(format!("**Columns:** {}", vals.join(" | ")));
+                            } else {
+                                lines.push(format!("- **{}**: {}", vals[0], vals[1..].join(" vs. ")));
+                            }
+                        }
+                    }
+                }
+            }
+        } else if matches!(op, "box" | "rect" | "callout" | "sticky" | "circle" | "node") {
+            let lbl = s.get("label").or_else(|| s.get("text")).and_then(|v| v.as_str()).unwrap_or("").trim();
+            let sub = s.get("sub").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if !lbl.is_empty() {
+                if !sub.is_empty() && !lbl.to_lowercase().contains(&sub.to_lowercase()) {
+                    lines.push(format!("- **{}** — {}", lbl, sub));
+                } else {
+                    lines.push(format!("- **{}**", lbl));
+                }
+            }
+        }
+    }
+
+    if lines.len() <= 1 {
+        format!("Here is the whiteboard breakdown for **{}**.", title.trim())
+    } else {
+        lines.join("\n")
+    }
+}
+
 /// Extract ```pip-pc``` JSON calls from streamed markdown prose.
 pub fn parse_pc(text: &str) -> (String, Vec<Value>) {
     let re = regex::Regex::new(r"(?si)```pip-pc\s*(.*?)```").unwrap();
@@ -1138,7 +1191,10 @@ async fn fetch_page_snapshot(raw_url: &str) -> Result<Value, String> {
         .map(|c| decode_html_entities(c[1].trim()))
         .unwrap_or_else(|| final_url.clone());
 
-    let strip_scripts = regex::Regex::new(r"(?is)<(script|style|noscript|svg|template)[^>]*>.*?</\1>|<!--.*?-->").unwrap();
+    let strip_scripts = regex::Regex::new(
+        r"(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|<noscript\b[^>]*>.*?</noscript>|<svg\b[^>]*>.*?</svg>|<template\b[^>]*>.*?</template>|<!--.*?-->",
+    )
+    .unwrap();
     let stripped = strip_scripts.replace_all(&body, " ");
 
     let link_re = regex::Regex::new(r#"(?is)<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
@@ -1181,6 +1237,125 @@ async fn fetch_page_snapshot(raw_url: &str) -> Result<Value, String> {
         "title": title,
         "elements": elements,
         "text": text
+    }))
+}
+
+fn decode_ddg_href(raw_href: &str) -> String {
+    let h = decode_html_entities(raw_href.trim());
+    let full = if let Some(rest) = h.strip_prefix("//") {
+        format!("https://{}", rest)
+    } else {
+        h
+    };
+    if let Ok(parsed) = reqwest::Url::parse(&full) {
+        for (k, v) in parsed.query_pairs() {
+            if k == "uddg" && (v.starts_with("http://") || v.starts_with("https://")) {
+                return v.into_owned();
+            }
+        }
+    }
+    full
+}
+
+async fn search_web_query(raw_query: &str) -> Result<Value, String> {
+    let q = raw_query.trim();
+    if q.is_empty() {
+        return Err("Provide a non-empty search query.".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(14))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let mut results: Vec<Value> = Vec::new();
+    let tag_re = regex::Regex::new(r"(?s)<[^>]+>").unwrap();
+
+    if let Ok(ddg_url) = reqwest::Url::parse_with_params("https://html.duckduckgo.com/html/", &[("q", q)]) {
+        if let Ok(res) = client.get(ddg_url).send().await {
+            if res.status().is_success() {
+                let html = res.text().await.unwrap_or_default();
+                let a_re = regex::Regex::new(r#"(?is)<a\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
+                let snip_re = regex::Regex::new(r#"(?is)<a\b[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</a>|<div\b[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</div>"#).unwrap();
+                let snippets: Vec<String> = snip_re
+                    .captures_iter(&html)
+                    .map(|c| {
+                        let raw_s = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str()).unwrap_or("");
+                        decode_html_entities(&tag_re.replace_all(raw_s, " "))
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+
+                for (i, cap) in a_re.captures_iter(&html).enumerate() {
+                    if results.len() >= 10 {
+                        break;
+                    }
+                    let url = decode_ddg_href(&cap[1]);
+                    let title = decode_html_entities(&tag_re.replace_all(&cap[2], " "))
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !title.is_empty() && (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("duckduckgo.com/y.js") {
+                        results.push(json!({
+                            "title": title,
+                            "url": url,
+                            "snippet": snippets.get(i).cloned().unwrap_or_default()
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to HN Algolia + Wikipedia OpenSearch JSON APIs if DDG HTML was rate-limited/empty
+    if results.is_empty() {
+        if let Ok(hn_url) = reqwest::Url::parse_with_params("https://hn.algolia.com/api/v1/search", &[("query", q), ("hitsPerPage", "6")]) {
+            if let Ok(res) = client.get(hn_url).send().await {
+                if let Ok(j) = res.json::<Value>().await {
+                    if let Some(hits) = j.get("hits").and_then(|v| v.as_array()) {
+                        for h in hits {
+                            let title = h.get("title").or_else(|| h.get("story_title")).and_then(|v| v.as_str()).unwrap_or("");
+                            let url = h.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                            if !title.is_empty() && !url.is_empty() {
+                                results.push(json!({
+                                    "title": title,
+                                    "url": url,
+                                    "snippet": format!("Points: {} · Comments: {}", h.get("points").and_then(|v| v.as_i64()).unwrap_or(0), h.get("num_comments").and_then(|v| v.as_i64()).unwrap_or(0))
+                                }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(wiki_url) = reqwest::Url::parse_with_params(
+            "https://en.wikipedia.org/w/api.php",
+            &[("action", "opensearch"), ("search", q), ("limit", "5"), ("namespace", "0"), ("format", "json")],
+        ) {
+            if let Ok(res) = client.get(wiki_url).send().await {
+                if let Ok(j) = res.json::<Value>().await {
+                    let titles = j.get(1).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let descs = j.get(2).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let urls = j.get(3).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    for idx in 0..titles.len() {
+                        let t = titles.get(idx).and_then(|v| v.as_str()).unwrap_or("");
+                        let u = urls.get(idx).and_then(|v| v.as_str()).unwrap_or("");
+                        let d = descs.get(idx).and_then(|v| v.as_str()).unwrap_or("");
+                        if !t.is_empty() && !u.is_empty() {
+                            results.push(json!({ "title": t, "url": u, "snippet": d }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(json!({
+        "query": q,
+        "count": results.len(),
+        "results": results
     }))
 }
 
@@ -1265,6 +1440,9 @@ async fn execute_one(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            if task_id.is_none() {
+                let _ = app.emit_to("home", "island:close", json!({}));
+            }
             let out = tokio::task::spawn_blocking(move || crate::desktop::open_target(&t))
                 .await
                 .unwrap_or_else(|e| format!("error: {}", e));
@@ -1279,6 +1457,9 @@ async fn execute_one(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            if task_id.is_none() {
+                let _ = app.emit_to("home", "island:close", json!({}));
+            }
             let out = tokio::task::spawn_blocking(move || crate::desktop::focus_window(&a))
                 .await
                 .unwrap_or_else(|e| format!("error: {}", e));
@@ -1388,9 +1569,18 @@ async fn execute_one(
         "ui_click" => {
             let name = args.get("name").or_else(|| args.get("text")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let ctype = args.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let out = tokio::task::spawn_blocking(move || crate::desktop::ui_click(&name, &ctype, None))
-                .await
-                .unwrap_or_else(|e| format!("error: {}", e));
+            let out = tokio::task::spawn_blocking(move || {
+                let first = crate::desktop::ui_click(&name, &ctype, None);
+                if first.starts_with("error:") && !name.trim().is_empty() {
+                    let ocr_fb = crate::desktop::click_text(&name, 1, "left", false);
+                    if !ocr_fb.starts_with("error:") {
+                        return ocr_fb;
+                    }
+                }
+                first
+            })
+            .await
+            .unwrap_or_else(|e| format!("error: {}", e));
             let ok = !out.starts_with("error:");
             json!({ "tool": tool, "ok": ok, "result": out })
         }
@@ -1408,18 +1598,31 @@ async fn execute_one(
             let a_clone = args.clone();
             let res = tokio::task::spawn_blocking(move || {
                 // If an explicit expected app is supplied for type/key, focus it first
+                let mut target_is_notepad = false;
                 if (t_name == "type" || t_name == "key") && a_clone.get("app").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) {
                     let app_hint = a_clone.get("app").and_then(|v| v.as_str()).unwrap_or("");
+                    if app_hint.to_ascii_lowercase().contains("notepad") {
+                        target_is_notepad = true;
+                    }
                     let f = crate::desktop::focus_window(app_hint);
                     if f.starts_with("error:") {
                         return Err(f);
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    std::thread::sleep(std::time::Duration::from_millis(140));
                 } else if t_name == "type" || t_name == "key" {
                     let fg = crate::desktop::get_foreground_info();
                     if fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false) {
                         return Err("Refused to type while Pip itself is focused. Call open or focus on the target app first.".into());
                     }
+                    if fg.get("process").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase().contains("notepad")
+                        || fg.get("title").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase().contains("notepad")
+                    {
+                        target_is_notepad = true;
+                    }
+                }
+                if t_name == "type" && target_is_notepad && crate::desktop::take_fresh_notepad_open() {
+                    let _ = crate::desktop::tap_key("ctrl+n");
+                    std::thread::sleep(std::time::Duration::from_millis(280));
                 }
                 crate::desktop::do_input(&t_name, &a_clone)
             })
@@ -1559,13 +1762,19 @@ async fn execute_one(
                 _ => json!({ "tool": tool, "ok": false, "error": "Failed to register artifact." }),
             }
         }
-        "web_fetch" | "search_web" => {
-            let url = if tool == "search_web" {
-                let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
-                format!("https://duckduckgo.com/html/?q={}", q.replace(' ', "+"))
-            } else {
-                args.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string()
-            };
+        "search_web" => {
+            let q = args
+                .get("query")
+                .or_else(|| args.get("q"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            match search_web_query(q).await {
+                Ok(res) => json!({ "tool": tool, "ok": true, "result": res }),
+                Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
+            }
+        }
+        "web_fetch" => {
+            let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
             match fetch_page_snapshot(&url).await {
                 Ok(snap) => json!({ "tool": tool, "ok": true, "result": snap }),
                 Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
@@ -1652,37 +1861,70 @@ async fn execute_one(
             }
         }
         "memory" => {
-            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-            let list = state.db.list_memories().unwrap_or(json!([]));
-            let matches: Vec<Value> = list
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter(|m| {
-                            q.is_empty()
-                                || m.get("content")
-                                    .and_then(|v| v.as_str())
-                                    .map(|c| c.to_lowercase().contains(&q))
-                                    .unwrap_or(false)
-                        })
-                        .take(12)
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            json!({ "tool": tool, "ok": true, "result": matches })
+            let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let fact = args
+                .get("fact")
+                .or_else(|| args.get("content"))
+                .or_else(|| args.get("note"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if matches!(act.as_str(), "add" | "save" | "remember") || (!fact.is_empty() && act != "search" && act != "list") {
+                if fact.is_empty() {
+                    return json!({ "tool": tool, "ok": false, "error": "Provide a `fact` string to save." });
+                }
+                match state.db.add_memory(fact, "note", None, &json!([])) {
+                    Ok(m) => json!({ "tool": tool, "ok": true, "result": { "saved": fact, "memory": m } }),
+                    Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
+                }
+            } else {
+                let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+                let list = state.db.list_memories().unwrap_or(json!([]));
+                let matches: Vec<Value> = list
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter(|m| {
+                                q.is_empty()
+                                    || m.get("content")
+                                        .and_then(|v| v.as_str())
+                                        .map(|c| c.to_lowercase().contains(&q))
+                                        .unwrap_or(false)
+                            })
+                            .take(12)
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                json!({ "tool": tool, "ok": true, "result": matches })
+            }
         }
         "routine" => {
             let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("list");
             match act {
                 "list" => json!({ "tool": tool, "ok": true, "result": state.db.list_routines().unwrap_or(json!([])) }),
                 "create" | "save" => match state.db.save_routine(args) {
-                    Ok(r) => json!({ "tool": tool, "ok": true, "result": r }),
+                    Ok(r) => {
+                        let _ = app.emit("routines:changed", state.db.list_routines().unwrap_or(json!([])));
+                        json!({ "tool": tool, "ok": true, "result": r })
+                    }
                     Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
                 },
+                "pause" => {
+                    let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let paused = args.get("paused").and_then(|v| v.as_bool()).unwrap_or(true);
+                    match state.db.save_routine(&json!({ "id": id, "enabled": !paused })) {
+                        Ok(r) => {
+                            let _ = app.emit("routines:changed", state.db.list_routines().unwrap_or(json!([])));
+                            json!({ "tool": tool, "ok": true, "result": r })
+                        }
+                        Err(e) => json!({ "tool": tool, "ok": false, "error": e }),
+                    }
+                }
                 "remove" => {
                     let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
                     let _ = state.db.delete_routine(id);
+                    let _ = app.emit("routines:changed", state.db.list_routines().unwrap_or(json!([])));
                     json!({ "tool": tool, "ok": true, "result": { "removed": id } })
                 }
                 _ => json!({ "tool": tool, "ok": true, "result": { "action": act, "taskId": task_id } }),
@@ -1766,5 +2008,41 @@ mod board_tests {
         assert!(shapes.len() >= 5);
         assert_eq!(shapes[0]["op"], "box");
         assert!(shapes.iter().any(|s| s["op"] == "arrow"));
+    }
+
+    #[test]
+    fn tables_do_not_inject_stray_arrows_and_describe_board_formats_markdown() {
+        let args = json!({
+            "shapes": [
+                { "op": "table", "title": "TCP vs UDP", "cells": [["Feature", "TCP", "UDP"], ["Reliability", "Ordered & Acked", "Best-effort"]], "at": [0.1, 0.16], "size": [0.8, 0.5] },
+                { "op": "box", "label": "Takeaway", "sub": "Pick TCP for accuracy, UDP for latency", "at": [0.1, 0.72], "size": [0.35, 0.14] },
+                { "op": "box", "label": "Use Cases", "sub": "HTTPS vs Gaming/VoIP", "at": [0.55, 0.72], "size": [0.35, 0.14] }
+            ]
+        });
+        let shapes = extract_board_shapes(&args);
+        assert!(!shapes.iter().any(|s| s["op"] == "arrow"));
+        let md = describe_board_shapes("TCP vs UDP", &shapes);
+        assert!(md.contains("TCP vs UDP"));
+        assert!(md.contains("Reliability"));
+    }
+
+    #[test]
+    fn html_strip_regex_and_search_web_schema_never_panic() {
+        let strip_scripts = regex::Regex::new(
+            r"(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|<noscript\b[^>]*>.*?</noscript>|<svg\b[^>]*>.*?</svg>|<template\b[^>]*>.*?</template>|<!--.*?-->",
+        )
+        .unwrap();
+        let html = "<html><script>alert(1)</script><style>body{}</style><!-- secret --><p>Hello Rust</p></html>";
+        let cleaned = strip_scripts.replace_all(html, " ");
+        assert!(cleaned.contains("Hello Rust"));
+        assert!(!cleaned.contains("alert(1)"));
+
+        let ddg = decode_ddg_href("//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.rust-lang.org%2F&rut=abc");
+        assert_eq!(ddg, "https://www.rust-lang.org/");
+
+        let defs = schema_defs();
+        assert!(defs.iter().any(|(n, _, _)| *n == "search_web"));
+        assert!(defs.iter().any(|(n, _, _)| *n == "memory"));
+        assert!(defs.iter().any(|(n, _, _)| *n == "routine"));
     }
 }

@@ -221,14 +221,32 @@ async function send(text, extra = {}) {
           await selectThread(thread.id);
           tid = thread.id;
         }
-        await g.startGuide(tid, arg.trim());
-        announce('Screen guide started');
+        announce('Starting live walkthrough…');
+        const guideRes = await g.startGuide(tid, arg.trim());
+        await reloadMessages(tid).catch(() => {});
+        window.Features?.openGuideDrawer?.(guideRes);
+        announce('Live walkthrough started — waiting for Step 1');
       } catch (error) { announce(error.message, true); }
       return;
     }
     if (command === 'routine') {
       if (!arg.trim()) { openSettingsView(); svSelectCat('routines'); return; }
-      try { await (g.saveRoutine || g.createRoutine)({ name: arg.trim().slice(0, 60), prompt: arg.trim(), schedule: 'every day at 09:00' }); announce('Routine scheduled (daily 9:00 AM)'); } catch (error) { announce(error.message, true); }
+      try {
+        let schedule = 'every day at 09:00', rPrompt = arg.trim();
+        if (arg.includes('|')) {
+          const [sPart, ...pParts] = arg.split('|');
+          if (sPart.trim() && pParts.join('|').trim()) {
+            schedule = sPart.trim();
+            rPrompt = pParts.join('|').trim();
+          }
+        }
+        const rName = rPrompt.slice(0, 60);
+        await (g.saveRoutine || g.createRoutine)({ name: rName, prompt: rPrompt, schedule });
+        addMsg('user', clean);
+        addMsg('assistant', `::status[ok:Routine scheduled] **${rName}** will run \`${schedule}\`.`);
+        scrollBottom(true);
+        announce(`Routine scheduled (${schedule})`);
+      } catch (error) { announce(error.message, true); }
       return;
     }
     if (command === 'screen') { sendOptions.forceScreen = true; promptText = arg.trim() ? `Look at my screen and answer: ${arg.trim()}` : 'Look at my screen and tell me what you see and what is most relevant.'; }

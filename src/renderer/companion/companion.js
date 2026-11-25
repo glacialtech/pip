@@ -388,13 +388,65 @@ function handCirclePts(cx, cy, rx, ry = rx) {
   return pts;
 }
 
-function runDraw(cmds) {
-  if (!Array.isArray(cmds) || !cmds.length) return;
+function clipScreenArrows(cmds) {
+  const copy = JSON.parse(JSON.stringify(cmds));
+  const boxes = copy
+    .filter((c) => c && (c.op === 'box' || c.op === 'rect') && c.at && c.size)
+    .map((c) => {
+      const [x, y] = P(c.at), [w, h] = parseSize(c.size);
+      const x0 = Math.min(x, x + w) - 6, y0 = Math.min(y, y + h) - 6;
+      const x1 = x0 + Math.abs(w) + 12, y1 = y0 + Math.abs(h) + 12;
+      return { x0, y0, x1, y1, cx: (x0 + x1) * 0.5, cy: (y0 + y1) * 0.5 };
+    });
+  const exitBox = (pt, other, b) => {
+    const dx = other[0] - pt[0], dy = other[1] - pt[1];
+    if (Math.hypot(dx, dy) < 1) return pt;
+    let tMin = Infinity;
+    if (dx > 1e-4) tMin = Math.min(tMin, (b.x1 - pt[0]) / dx);
+    else if (dx < -1e-4) tMin = Math.min(tMin, (b.x0 - pt[0]) / dx);
+    if (dy > 1e-4) tMin = Math.min(tMin, (b.y1 - pt[1]) / dy);
+    else if (dy < -1e-4) tMin = Math.min(tMin, (b.y0 - pt[1]) / dy);
+    return (tMin > 0 && tMin <= 1) ? [pt[0] + dx * tMin, pt[1] + dy * tMin] : pt;
+  };
+  const inside = (p, b) => p[0] >= b.x0 && p[0] <= b.x1 && p[1] >= b.y0 && p[1] <= b.y1;
+  for (const c of copy) {
+    if (!c || (c.op !== 'arrow' && c.op !== 'line') || !c.from || !c.to) continue;
+    let a = P(c.from), b = P(c.to);
+    for (const bx of boxes) {
+      const aIn = inside(a, bx), bIn = inside(b, bx);
+      if (aIn && bIn) {
+        b = [bx.cx, bx.y0];
+        a = [bx.cx, Math.max(24, bx.y0 - 80)];
+      } else if (aIn && !bIn) {
+        a = exitBox(a, b, bx);
+      } else if (bIn && !aIn) {
+        b = exitBox(b, a, bx);
+      }
+    }
+    c._pxFrom = a;
+    c._pxTo = b;
+  }
+  return copy;
+}
+
+function runDraw(rawCmds) {
+  if (!Array.isArray(rawCmds)) return;
+  if (!rawCmds.length) {
+    shapes.length = 0;
+    wake();
+    return;
+  }
+  if (rawCmds.some((c) => c && c.clear)) {
+    shapes.length = 0;
+  }
+  const cmds = clipScreenArrows(rawCmds);
   clearTimeout(dockTimer);
   Earcons?.play('sketch');
   const t0 = now();
   let delay = 0;
+  let customHoldMs = 0;
   cmds.forEach((c, i) => {
+    if (c && typeof c.holdMs === 'number' && c.holdMs > customHoldMs) customHoldMs = c.holdMs;
     const s = buildShape(c, drawSeq + i);
     if (!s) return;
     s.start = t0 + delay;
@@ -407,12 +459,13 @@ function runDraw(cmds) {
   wake();
   const last = shapes[shapes.length - 1];
   if (!last) return;
-  const holdUntil = last.start + last.drawDur + 6500;
+  const holdDuration = customHoldMs > 0 ? customHoldMs : 8500;
+  const holdUntil = last.start + last.drawDur + holdDuration;
   for (const s of shapes) { s.holdUntil = holdUntil; s.fadeDur = 750; }
-  scheduleMascotTour(cmds, t0);
+  scheduleMascotTour(cmds, t0, holdDuration);
 }
 
-function scheduleMascotTour(cmds, t0) {
+function scheduleMascotTour(cmds, t0, holdDuration = 8500) {
   let delay = 0;
   cmds.forEach((c) => {
     const focal = focalOf(c);
@@ -423,7 +476,7 @@ function scheduleMascotTour(cmds, t0) {
       if (compCfg.sounds !== false && Earcons) Earcons.play('sketch');
     }, Math.max(0, at - now()));
   });
-  setTimeout(() => { syncCursorPresence(); }, delay + 6500);
+  setTimeout(() => { syncCursorPresence(); }, delay + holdDuration);
 }
 
 function focalOf(c) {
@@ -446,7 +499,7 @@ function buildShape(c, idx) {
 
   if (op === 'arrow' || op === 'line') {
     if (!c.from || !c.to) return null;
-    const a = P(c.from), b = P(c.to);
+    const a = c._pxFrom || P(c.from), b = c._pxTo || P(c.to);
     return {
       type: 'arrow', head: op === 'arrow', a, b, pts: handLinePts(a[0], a[1], b[0], b[1], 16), palette,
       label: c.label || c.text || '',
@@ -458,12 +511,17 @@ function buildShape(c, idx) {
     if (!c.at || !c.size) return null;
     const [x, y] = P(c.at), [w, h] = parseSize(c.size);
     const boxMeta = handRectPts(x, y, w, h, 14);
+    const baseLbl = String(c.label || c.text || '').trim();
+    const subLbl = String(c.sub || '').trim();
+    const fullLbl = (subLbl && !baseLbl.toLowerCase().includes(subLbl.toLowerCase()))
+      ? (baseLbl ? `${baseLbl} · ${subLbl}` : subLbl)
+      : baseLbl;
     return {
       type: 'box',
       pts: boxMeta.pts,
       box: boxMeta,
       palette,
-      label: c.label || c.text || '',
+      label: fullLbl,
       fill: c.fill !== false,
       lineWidth: 3.2
     };
@@ -759,7 +817,10 @@ function draw() {
         if (s.label && drawP >= 0.6) {
           const la = a * Math.min(1, (drawP - 0.6) / 0.3);
           const cx = s.box.x0 + s.box.ww / 2;
-          const cy = s.box.y0 + s.box.hh / 2;
+          // Anchor region badge on the top border (or below if near top of screen) so UI inside stays unobstructed
+          const cy = s.box.hh > 70
+            ? (s.box.y0 > 34 ? s.box.y0 - 2 : Math.min(innerHeight - 24, s.box.y0 + s.box.hh + 14))
+            : (s.box.y0 + s.box.hh / 2);
           drawPillLabel(cx, cy, s.label, la, s.palette, 14);
         }
         continue;

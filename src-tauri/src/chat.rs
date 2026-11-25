@@ -96,6 +96,68 @@ fn extract_blocks(raw: &str, kind: &str) -> (String, Vec<String>) {
     (clean, items)
 }
 
+fn convo_has_images(convo: &[Value]) -> bool {
+    convo.iter().any(|m| {
+        m.get("content")
+            .and_then(|v| v.as_array())
+            .map(|parts| parts.iter().any(|p| p.get("type").and_then(|v| v.as_str()) == Some("image_url")))
+            .unwrap_or(false)
+    })
+}
+
+fn next_vis_delta(prev: &mut String, cur: &str) -> Option<String> {
+    if cur.len() <= prev.len() {
+        return None;
+    }
+    let delta = if let Some(rest) = cur.strip_prefix(prev.as_str()) {
+        rest.to_string()
+    } else {
+        let mut idx = prev.len().min(cur.len());
+        while idx > 0 && !cur.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        cur[idx..].to_string()
+    };
+    *prev = cur.to_string();
+    if delta.is_empty() {
+        None
+    } else {
+        Some(delta)
+    }
+}
+
+/// Pure single-step PC open shortcut ("open Calculator", "open YouTube", "launch Notepad")
+/// so direct app/site launches always succeed deterministically regardless of which LLM is selected.
+async fn try_direct_pc_shortcut(app: &AppHandle, state: &AppState, tid: &str, clean: &str) -> Option<Value> {
+    let multi_re = regex::Regex::new(r"(?i)\b(and|then|type|write|paste|save|click|calculate|search|find|walk|guide|show\s+me|point|explain|summarize|research|compare|read|list|in\s+it|into)\b").unwrap();
+    if multi_re.is_match(clean) {
+        return None;
+    }
+    let open_re = regex::Regex::new(r"(?i)^(?:please\s+|can\s+you\s+|could\s+you\s+|hey\s+pip\s*,?\s*)?(?:open|launch|start)(?:\s+up)?\s+(?:the\s+|my\s+)?([a-z0-9._:/\-\s]{2,48}?)(?:\s+app|\s+application|\s+window|\s+for\s+me|\s+please|\s+now)?[.!?\s]*$").unwrap();
+    let caps = open_re.captures(clean)?;
+    let target = caps[1].trim().to_string();
+    if target.is_empty() {
+        return None;
+    }
+    windows::set_control_border(app, true, &format!("opening {}", target), "#4c8dff");
+    let _ = app.emit_to("home", "island:close", json!({}));
+    let tgt_clone = target.clone();
+    let out = tokio::task::spawn_blocking(move || desktop::open_target(&tgt_clone))
+        .await
+        .unwrap_or_else(|e| format!("error: {}", e));
+    windows::set_control_border(app, false, "", "");
+    if out.starts_with("error:") {
+        return None;
+    }
+    let reply = format!("Opened **{}** for you.", target);
+    body::notice(app, "success");
+    let _ = state.db.add_message(tid, "assistant", &reply);
+    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": reply }));
+    let _ = app.emit("chat:done", json!({ "threadId": tid, "text": reply }));
+    let _ = app.emit_to("companion", "bubble:done", json!({ "text": reply }));
+    Some(json!({ "threadId": tid, "text": reply }))
+}
+
 pub(crate) fn prune_images(convo: &mut [Value], keep: usize) {
     let mut seen = 0usize;
     for msg in convo.iter_mut().rev() {
@@ -330,6 +392,11 @@ pub async fn send(
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+    if pc_on {
+        if let Some(open_reply) = try_direct_pc_shortcut(&app, &state, &tid, &clean).await {
+            return Ok(open_reply);
+        }
+    }
     let force_board = pc_on && tools::wants_board(&clean);
     let native_ok = pc_on && (force_board || tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
 
@@ -418,9 +485,20 @@ pub async fn send(
             let fg = desktop::get_foreground_info();
             let fg_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("unknown");
             let (cx, cy) = desktop::cursor_fraction();
+            let layout = tokio::task::spawn_blocking(desktop::ui_layout_summary)
+                .await
+                .unwrap_or_default();
+            let layout_note = if layout.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n[Detected non-Pip windows & controls (0..1 screen bounds — use these exact `at` and `size` coordinates when calling `draw`, and NEVER describe or box Pip's own chat interface):\n{}]",
+                    layout
+                )
+            };
             let note = format!(
-                "\n\n[Ambient context: Front window: {}. Mouse pointer at ({}, {}) as 0..1 screen fractions. Attached is the current screenshot.]",
-                fg_title, cx, cy
+                "\n\n[Ambient context: Front window: {}. Mouse pointer at ({}, {}) as 0..1 screen fractions. Pip's own windows are excluded from this screenshot.{}]",
+                fg_title, cx, cy, layout_note
             );
             if let Some(last) = convo.last_mut() {
                 let prev_txt = last
@@ -439,13 +517,16 @@ pub async fn send(
             desktop::record_thread_screen_observation(&tid, fg_title, "Screen inspected during chat turn.");
         }
     } else if force_board {
+        let is_table_req = clean.to_lowercase().contains("table") || clean.to_lowercase().contains("matrix");
         let board_note = if tools::is_short_board_followup(&clean) && !prior_user_topic.is_empty() {
             format!(
-                "\n\n[Whiteboard required: The user is asking you to draw the preceding topic (\"{}\") on the whiteboard. You MUST call the `board` tool in this turn with 5-8 shapes (`{{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Stage Title\",\"sub\":\"1-line detail\"}}` on a clean grid like x in 0.08, 0.39, 0.70 and y in 0.22, 0.54, connected by `{{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"verb\"}}`, with `\"title\"` on the first shape) AND provide a concise walkthrough of the diagram.]",
+                "\n\n[Whiteboard required: The user is asking you to draw the preceding topic (\"{}\") on the whiteboard. Call the `board` tool in this turn with 6-9 well-spaced shapes (`{{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component\",\"sub\":\"technical role\"}}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}}`, with `\"title\"` on the first shape — never put an arrow's from and to inside the same box!) AND write a clear structured walkthrough of the diagram.]",
                 prior_user_topic
             )
+        } else if is_table_req {
+            "\n\n[Whiteboard required: The user asked for a comparison table on the whiteboard. Call `board` with `{\"op\":\"table\",\"at\":[0.08,0.16],\"size\":[0.84,0.62],\"color\":\"blue\",\"title\":\"Comparison\",\"cells\":[[\"Dimension\",\"Option A\",\"Option B\"], ...]}` (5-6 clear rows, NO stray arrows across the table!) AND write a thorough comparison breakdown in chat.]".to_string()
         } else {
-            "\n\n[Whiteboard required: The user asked for an explanation or whiteboard diagram. You MUST call the `board` tool in this turn with 5-8 shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.22,0.14],\"color\":\"blue|purple|coral|green\",\"label\":\"Stage Title\",\"sub\":\"1-line detail\"}` on a clean grid like x in 0.08, 0.39, 0.70 and y in 0.22, 0.54, connected by `{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"verb\"}`, with `\"title\"` on the first shape) AND also write a clear, friendly explanation in chat.]".to_string()
+            "\n\n[Whiteboard required: The user asked for an explanation or structural diagram. Call `board` in this turn with 6-10 detailed shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component / Stage\",\"sub\":\"concrete technical detail\"}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}`, with `\"title\"` on the first shape — never put an arrow inside a single box!) AND ALSO write a detailed, structured markdown explanation in chat walking through how every part works.]".to_string()
         };
         if let Some(last) = convo.last_mut() {
             if let Some(prev_txt) = last.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()) {
@@ -489,14 +570,17 @@ pub async fn send(
 
     let cands = candidates(&cfg, &route);
     let mut raw_streamed = String::new();
-    let mut visible_len = 0usize;
+    let mut prev_vis = String::new();
     let mut body_count = 0usize;
     let mut saved_files: Vec<String> = Vec::new();
+    let mut last_board_shapes: Vec<Value> = Vec::new();
+    let mut tool_summaries: Vec<String> = Vec::new();
     let base_convo_len = convo.len();
 
     let mut used_native = false;
     let mut native_failed_err: Option<String> = None;
     let mut did_board = false;
+    let mut did_guide = false;
 
     if native_ok {
         let (mut cur_prov, mut cur_model) = cands
@@ -515,12 +599,37 @@ pub async fn send(
                 break;
             }
             let mut turn_res = None;
-            let mut try_list: Vec<(String, Option<String>)> = vec![(cur_prov.clone(), cur_model.clone())];
-            if _round == 0 {
-                for cand in cands.iter().skip(1) {
-                    try_list.push(cand.clone());
+            let needs_vision = convo_has_images(&convo);
+            let mut raw_try: Vec<(String, Option<String>)> = vec![(cur_prov.clone(), cur_model.clone())];
+            for cand in &cands {
+                if !raw_try.iter().any(|(id, _)| id == &cand.0) {
+                    raw_try.push(cand.clone());
                 }
             }
+            for p in providers::configured_providers(&cfg) {
+                if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
+                    if !raw_try.iter().any(|(existing, _)| existing == id) {
+                        let pm = p.get("model").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        raw_try.push((id.to_string(), pm));
+                    }
+                }
+            }
+            let try_list: Vec<(String, Option<String>)> = if needs_vision {
+                let mut vis_ok = Vec::new();
+                let mut vis_no = Vec::new();
+                for (cid, cmodel) in raw_try {
+                    let base_m = cmodel.as_deref().unwrap_or("");
+                    if providers::vision_model_for(&cfg, &cid, base_m).is_ok() {
+                        vis_ok.push((cid, cmodel));
+                    } else {
+                        vis_no.push((cid, cmodel));
+                    }
+                }
+                vis_ok.extend(vis_no);
+                vis_ok
+            } else {
+                raw_try
+            };
             for (cid, cmodel) in try_list {
                 let mut turn_buf = String::new();
                 let mut stream_err_no_tools = false;
@@ -544,9 +653,7 @@ pub async fn send(
                         body_count += 1;
                     }
                     let vis = body::visible_text(&raw_streamed, false);
-                    if vis.len() > visible_len {
-                        let delta = vis[visible_len..].to_string();
-                        visible_len = vis.len();
+                    if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
                         let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
                         let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
                     }
@@ -611,7 +718,7 @@ pub async fn send(
                     }));
                     continue 'rounds;
                 }
-                if did_mutate && !verified_once {
+                if did_mutate && !verified_once && raw_streamed.trim().is_empty() {
                     verified_once = true;
                     let app_c = app.clone();
                     if let Ok(Ok(shot)) =
@@ -671,6 +778,9 @@ pub async fn send(
                             valid_shapes = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
                         }
                         let count = valid_shapes.len();
+                        if use_board && count > 0 {
+                            last_board_shapes = valid_shapes.clone();
+                        }
                         let arr_val = Value::Array(valid_shapes);
                         if count > 0 {
                             if use_board {
@@ -681,12 +791,13 @@ pub async fn send(
                                 }
                             } else {
                                 windows::draw_desktop(&app, &arr_val);
+                                tool_summaries.push(format!("Annotated {} region(s) on your screen.", count));
                             }
                         }
                         let msg = if count > 0 {
                             if use_board && raw_streamed.trim().is_empty() {
                                 format!(
-                                    "Drew {} shape(s) on the whiteboard — the diagram is now live and animating on the user's whiteboard. Now write a concise, friendly 2-4 sentence explanation walking through the diagram (do NOT call board again).",
+                                    "Drew {} shape(s) on the whiteboard — the diagram is now live and animating on the user's whiteboard. Now write a detailed, well-structured markdown explanation in chat walking through each component, stage, and data flow in depth (do NOT call board again).",
                                     count
                                 )
                             } else {
@@ -707,7 +818,9 @@ pub async fn send(
                         let fx = c.args.get("x").and_then(|v| v.as_f64());
                         let fy = c.args.get("y").and_then(|v| v.as_f64());
                         let ok = point_at_text(&app, target, lbl, fx, fy);
-                        if !ok {
+                        if ok {
+                            tool_summaries.push(format!("Pointed at **{}** on screen.", target));
+                        } else {
                             want_look = true;
                         }
                         let msg = if ok {
@@ -720,14 +833,32 @@ pub async fn send(
                     "guide" => {
                         let goal = c.args.get("goal").and_then(|v| v.as_str()).unwrap_or(&clean);
                         let open_app = c.args.get("openApp").and_then(|v| v.as_str()).unwrap_or("");
-                        if !open_app.is_empty() {
-                            let oa = open_app.to_string();
-                            let _ = tokio::task::spawn_blocking(move || desktop::open_target(&oa)).await;
-                        }
-                        convo.push(llm::tool_result_message(
-                            &c.id,
-                            &with_dup_hint(format!("Walkthrough started for \"{}\". Guide the user step by step and call `point` or `draw` for visual controls.", goal)),
-                        ));
+                        let msg = match crate::ipc::start_walkthrough_session(&app, &tid, goal, open_app, false).await {
+                            Ok(updated) => {
+                                did_guide = true;
+                                let inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("");
+                                let opened = updated.get("openedApp").and_then(|v| v.as_str()).unwrap_or("");
+                                if !inst.is_empty() {
+                                    let prefix = if opened.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("Opened **{}** for you. ", opened)
+                                    };
+                                    tool_summaries.push(format!("{}**Step 1:** {} *(waiting for you to do this step…)*", prefix, inst));
+                                }
+                                let open_note = if opened.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("Opened {} for the user. ", opened)
+                                };
+                                format!(
+                                    "{}Started live interactive walkthrough for \"{}\". Step 1 is already highlighted on screen with an arrow and Pip is watching for the user to complete it before auto-advancing to Step 2. Step 1 instruction: \"{}\". Reply concisely telling the user you opened it (if applicable), give them ONLY Step 1 (do NOT tell them to open {} again and do NOT call draw/point/open again), and let them know you're waiting for them to do Step 1.",
+                                    open_note, goal, inst, if opened.is_empty() { "the app" } else { opened }
+                                )
+                            }
+                            Err(e) => format!("Failed to start walkthrough: {}", e),
+                        };
+                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
                     }
                     "job" => {
                         let task_prompt = c.args.get("task").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -743,10 +874,11 @@ pub async fn send(
                         )
                         .await;
                         let msg = match res {
-                            Ok(rec) => format!(
-                                "Started background blob agent \"{}\".",
-                                rec.pointer("/details/name").and_then(|v| v.as_str()).unwrap_or("Task")
-                            ),
+                            Ok(rec) => {
+                                let jname = rec.pointer("/details/name").and_then(|v| v.as_str()).unwrap_or("Task");
+                                tool_summaries.push(format!("Started background task **{}**.", jname));
+                                format!("Started background blob agent \"{}\".", jname)
+                            }
                             Err(e) => format!("error: {}", e),
                         };
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
@@ -781,6 +913,45 @@ pub async fn send(
                             }
                         }
                         let r0 = batch.results.first().cloned().unwrap_or(json!({ "ok": false, "error": "no result" }));
+                        if r0.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            if other == "windows" {
+                                if let Some(wlist) = r0.get("result").and_then(|v| v.as_str()) {
+                                    let formatted: Vec<String> = wlist
+                                        .lines()
+                                        .filter(|l| !l.trim().is_empty())
+                                        .map(|l| format!("- {}", l.trim()))
+                                        .collect();
+                                    if !formatted.is_empty() {
+                                        tool_summaries.push(format!("Here are your open windows:\n{}", formatted.join("\n")));
+                                    }
+                                }
+                            } else if let Some(s) = r0.get("result").and_then(|v| v.as_str()) {
+                                if !s.trim().is_empty() && other != "screen" && other != "ui_list" && other != "screen_text" {
+                                    tool_summaries.push(s.trim().chars().take(600).collect());
+                                }
+                            } else if other == "memory" {
+                                if let Some(arr) = r0.get("result").and_then(|v| v.as_array()) {
+                                    if arr.is_empty() {
+                                        tool_summaries.push("No matching saved memories found.".into());
+                                    } else {
+                                        let mlines: Vec<String> = arr
+                                            .iter()
+                                            .filter_map(|m| m.get("content").and_then(|v| v.as_str()).map(|s| format!("- {}", s)))
+                                            .collect();
+                                        if !mlines.is_empty() {
+                                            tool_summaries.push(format!("From memory:\n{}", mlines.join("\n")));
+                                        }
+                                    }
+                                } else if let Some(saved_fact) = r0.pointer("/result/saved").and_then(|v| v.as_str()) {
+                                    tool_summaries.push(format!("Saved to memory: **{}**", saved_fact));
+                                }
+                            } else if other == "routine" {
+                                if let Some(rname) = r0.pointer("/result/name").and_then(|v| v.as_str()) {
+                                    let sched = r0.pointer("/result/schedule").and_then(|v| v.as_str()).unwrap_or("scheduled");
+                                    tool_summaries.push(format!("::status[Routine scheduled]{{state=ok note=\"{}\"}} **{}**", sched, rname));
+                                }
+                            }
+                        }
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(r0.to_string())));
                     }
                 }
@@ -812,11 +983,21 @@ pub async fn send(
                     } else {
                         format!(" Front window: \"{}\" ({}).", fg_title, fg_proc)
                     };
+                    let layout = if want_look {
+                        tokio::task::spawn_blocking(desktop::ui_layout_summary).await.unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let layout_note = if layout.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n[UI layout bounds (0..1, Pip excluded):\n{}]", layout)
+                    };
                     prune_images(&mut convo, 2);
                     convo.push(json!({
                         "role": "user",
                         "content": [
-                            { "type": "text", "text": if acted { format!("[The screen after your actions.{} Confirm it worked, then continue or answer.]", fg_note) } else { format!("[The current screen.{}]", fg_note) } },
+                            { "type": "text", "text": if acted { format!("[The screen after your actions (Pip excluded).{} Confirm it worked, continue any remaining steps, or answer clearly.]", fg_note) } else { format!("[The current screen (Pip excluded).{}{}]", fg_note, layout_note) } },
                             { "type": "image_url", "image_url": { "url": shot } }
                         ]
                     }));
@@ -840,9 +1021,7 @@ pub async fn send(
                     body_count += 1;
                 }
                 let vis = body::visible_text(&raw_streamed, false);
-                if vis.len() > visible_len {
-                    let delta = vis[visible_len..].to_string();
-                    visible_len = vis.len();
+                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
                     let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
                     let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
                 }
@@ -882,9 +1061,7 @@ pub async fn send(
                             let mut on_delta2 = |d: &str| {
                                 raw_streamed.push_str(d);
                                 let vis = body::visible_text(&raw_streamed, false);
-                                if vis.len() > visible_len {
-                                    let delta = vis[visible_len..].to_string();
-                                    visible_len = vis.len();
+                                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
                                     let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
                                     let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
                                 }
@@ -955,6 +1132,7 @@ pub async fn send(
         };
         let synth = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
         if !synth.is_empty() {
+            last_board_shapes = synth.clone();
             windows::draw_board(&app, &Value::Array(synth));
             did_board = true;
         }
@@ -988,6 +1166,23 @@ pub async fn send(
         }
     }
 
+    let (_, guides_blocks) = extract_blocks(&raw_streamed, "guide");
+    for body_str in guides_blocks {
+        if !did_guide {
+            if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
+                let goal = v.get("goal").and_then(|x| x.as_str()).unwrap_or(&clean);
+                let open_app = v.get("openApp").and_then(|x| x.as_str()).unwrap_or("");
+                if crate::ipc::start_walkthrough_session(&app, &tid, goal, open_app, false).await.is_ok() {
+                    did_guide = true;
+                }
+            } else if !body_str.trim().is_empty()
+                && crate::ipc::start_walkthrough_session(&app, &tid, body_str.trim(), "", false).await.is_ok()
+            {
+                did_guide = true;
+            }
+        }
+    }
+
     let (_, jobs_blocks) = extract_blocks(&raw_streamed, "job");
     for body_str in jobs_blocks {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
@@ -1014,19 +1209,30 @@ pub async fn send(
     if !saved_files.is_empty() {
         final_text.push_str(&format!("\n\nSaved: {}", saved_files.join(", ")));
     }
-    if final_text.is_empty() && (used_native || did_board) {
-        if did_board {
-            let fallback_line = if !prior_explanation.is_empty() && tools::is_short_board_followup(&clean) {
-                "I've sketched that breakdown out on the whiteboard for you.".to_string()
+    if final_text.is_empty() && (used_native || did_board || !tool_summaries.is_empty()) {
+        let fallback_line = if did_board {
+            if !prior_explanation.is_empty() && tools::is_short_board_followup(&clean) {
+                format!(
+                    "I've sketched that breakdown on the whiteboard:\n\n{}",
+                    tools::describe_board_shapes(&topic_for_board, &last_board_shapes)
+                )
             } else {
-                "I've drawn the diagram on the whiteboard for you.".to_string()
-            };
-            let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": fallback_line }));
-            let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": fallback_line }));
-            final_text = fallback_line;
+                tools::describe_board_shapes(&topic_for_board, &last_board_shapes)
+            }
+        } else if !tool_summaries.is_empty() {
+            let mut uniq: Vec<String> = Vec::new();
+            for s in tool_summaries {
+                if !uniq.contains(&s) {
+                    uniq.push(s);
+                }
+            }
+            uniq.join("\n\n")
         } else {
-            final_text = "Done.".into();
-        }
+            "Completed the requested action.".into()
+        };
+        let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": fallback_line }));
+        let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": fallback_line }));
+        final_text = fallback_line;
     }
 
     if body_count == 0 {

@@ -323,45 +323,91 @@ fn is_password_focus(hwnd: HWND) -> bool {
 }
 
 pub(crate) fn send_unicode_text(text: &str) -> usize {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if units.is_empty() {
+    if text.is_empty() {
         return 0;
     }
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(units.len() * 2);
-    for &unit in &units {
-        inputs.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            u: INPUT_UNION {
-                ki: KEYBDINPUT {
-                    wVk: 0,
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE,
-                    time: 0,
-                    dwExtraInfo: 0,
+    // Send line-by-line with real VK_RETURN (0x0D) between lines so WinUI 3 Notepad,
+    // RichEdit, VS Code, and browsers never swallow KEYEVENTF_UNICODE '\n' scan codes.
+    let mut total_units = 0usize;
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (idx, raw_line) in lines.iter().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        let units: Vec<u16> = line.encode_utf16().collect();
+        for chunk in units.chunks(32) {
+            let mut inputs: Vec<INPUT> = Vec::with_capacity(chunk.len() * 2);
+            for &unit in chunk {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    u: INPUT_UNION {
+                        ki: KEYBDINPUT {
+                            wVk: 0,
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                });
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    u: INPUT_UNION {
+                        ki: KEYBDINPUT {
+                            wVk: 0,
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                });
+            }
+            unsafe {
+                SendInput(
+                    inputs.len() as UINT,
+                    inputs.as_ptr(),
+                    size_of::<INPUT>() as i32,
+                );
+            }
+            total_units += chunk.len();
+            if units.len() > 32 {
+                thread::sleep(Duration::from_millis(8));
+            }
+        }
+        if idx + 1 < lines.len() {
+            let enter = [
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    u: INPUT_UNION {
+                        ki: KEYBDINPUT {
+                            wVk: 0x0D,
+                            wScan: 0,
+                            dwFlags: 0,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
                 },
-            },
-        });
-        inputs.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            u: INPUT_UNION {
-                ki: KEYBDINPUT {
-                    wVk: 0,
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    time: 0,
-                    dwExtraInfo: 0,
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    u: INPUT_UNION {
+                        ki: KEYBDINPUT {
+                            wVk: 0x0D,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
                 },
-            },
-        });
+            ];
+            unsafe {
+                SendInput(2, enter.as_ptr(), size_of::<INPUT>() as i32);
+            }
+            total_units += 1;
+            thread::sleep(Duration::from_millis(12));
+        }
     }
-    unsafe {
-        SendInput(
-            inputs.len() as UINT,
-            inputs.as_ptr(),
-            size_of::<INPUT>() as i32,
-        );
-    }
-    units.len()
+    total_units
 }
 
 fn extract_json_string(raw: &str, key: &str) -> Option<String> {
@@ -841,15 +887,10 @@ extern "system" fn enum_top_locate_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 fn to_normalized_coords(px: i32, py: i32) -> (i32, i32) {
-    unsafe {
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
-        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
-        let nx = (((px - vx) as f64 / vw as f64) * 1000.0).round() as i32;
-        let ny = (((py - vy) as f64 / vh as f64) * 1000.0).round() as i32;
-        (nx.clamp(0, 1000), ny.clamp(0, 1000))
-    }
+    let (ox, oy, pw, ph) = crate::winrt::primary_monitor_rect();
+    let nx = (((px - ox) as f64 / pw.max(1) as f64) * 1000.0).round() as i32;
+    let ny = (((py - oy) as f64 / ph.max(1) as f64) * 1000.0).round() as i32;
+    (nx.clamp(0, 1000), ny.clamp(0, 1000))
 }
 
 fn locate_element(raw_query: &str) -> String {
@@ -1279,6 +1320,19 @@ fn run_daemon() {
                     None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native OCR unavailable\"}}", id),
                 }
             }
+            "ui_locate" => {
+                let q = extract_json_string(trimmed, "query").unwrap_or_default();
+                match crate::winrt::ui_locate(&q) {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
+                    None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
+                }
+            }
+            "ui_layout" => {
+                match crate::winrt::ui_layout() {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
+                    None => format!("{{\"id\":{},\"ok\":true,\"data\":\"\"}}", id),
+                }
+            }
             "ui_list" => {
                 let filter = extract_json_string(trimmed, "filter").unwrap_or_default();
                 match crate::winrt::ui_list(&filter) {
@@ -1383,6 +1437,19 @@ pub fn run() {
             match crate::winrt::locate_text(q) {
                 Some(s) => println!("{}", s),
                 None => println!("NOTFOUND"),
+            }
+        }
+        "--ui-locate" => {
+            let q = args.get(2).map(|s| s.as_str()).unwrap_or("");
+            match crate::winrt::ui_locate(q) {
+                Some(s) => println!("{}", s),
+                None => println!("NOTFOUND"),
+            }
+        }
+        "--ui-layout" => {
+            match crate::winrt::ui_layout() {
+                Some(s) => println!("{}", s),
+                None => println!(""),
             }
         }
         "--ui-list" => {

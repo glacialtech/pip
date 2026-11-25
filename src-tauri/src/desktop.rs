@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{HWND, POINT};
@@ -222,11 +222,127 @@ fn ps_quote(s: &str) -> String {
 // Mouse & Keyboard Input Synthesis
 // ---------------------------------------------------------------------------
 
-pub fn screen_size() -> (i32, i32) {
-    #[cfg(windows)]
+#[cfg(windows)]
+fn primary_monitor_px() -> (i32, i32, i32, i32) {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct RectC {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfoC {
+        cb_size: u32,
+        rc_monitor: RectC,
+        rc_work: RectC,
+        dw_flags: u32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetThreadDpiAwarenessContext(dpi_context: isize) -> isize;
+        fn MonitorFromPoint(pt: POINT, dw_flags: u32) -> isize;
+        fn GetMonitorInfoW(hmon: isize, lpmi: *mut MonitorInfoC) -> i32;
+    }
     unsafe {
+        let _ = SetThreadDpiAwarenessContext(-4isize);
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, 1);
+        if hmon != 0 {
+            let mut mi = MonitorInfoC {
+                cb_size: std::mem::size_of::<MonitorInfoC>() as u32,
+                rc_monitor: RectC::default(),
+                rc_work: RectC::default(),
+                dw_flags: 0,
+            };
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let w = (mi.rc_monitor.right - mi.rc_monitor.left).max(1);
+                let h = (mi.rc_monitor.bottom - mi.rc_monitor.top).max(1);
+                return (mi.rc_monitor.left, mi.rc_monitor.top, w, h);
+            }
+        }
         let w = GetSystemMetrics(SM_CXSCREEN).max(1);
         let h = GetSystemMetrics(SM_CYSCREEN).max(1);
+        (0, 0, w, h)
+    }
+}
+
+#[cfg(windows)]
+fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(lp_enum_func: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, l_param: isize) -> i32;
+        fn IsWindowVisible(hwnd: *mut core::ffi::c_void) -> i32;
+        fn GetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, pdw_affinity: *mut u32) -> i32;
+        fn SetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, dw_affinity: u32) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmFlush() -> i32;
+    }
+
+    struct CollectCtx {
+        pid: u32,
+        wins: Vec<(*mut core::ffi::c_void, u32)>,
+    }
+
+    extern "system" fn collect_pip_wins(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
+        unsafe {
+            let ctx = &mut *(lparam as *mut CollectCtx);
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut wpid = 0u32;
+            GetWindowThreadProcessId(HWND(hwnd), Some(&mut wpid));
+            if wpid == ctx.pid {
+                let mut aff = 0u32;
+                let _ = GetWindowDisplayAffinity(hwnd, &mut aff);
+                ctx.wins.push((hwnd, aff));
+            }
+        }
+        1
+    }
+
+    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
+    let mut changed: Vec<(*mut core::ffi::c_void, u32)> = Vec::new();
+    unsafe {
+        let mut ctx = CollectCtx {
+            pid: std::process::id(),
+            wins: Vec::new(),
+        };
+        let _ = EnumWindows(collect_pip_wins, &mut ctx as *mut CollectCtx as isize);
+        for (hwnd, prev_aff) in ctx.wins {
+            if prev_aff != WDA_EXCLUDEFROMCAPTURE {
+                if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 {
+                    changed.push((hwnd, prev_aff));
+                }
+            }
+        }
+        if !changed.is_empty() {
+            let _ = DwmFlush();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    }
+
+    let out = f();
+
+    unsafe {
+        for (hwnd, prev_aff) in changed {
+            let _ = SetWindowDisplayAffinity(hwnd, prev_aff);
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
+    f()
+}
+
+pub fn screen_size() -> (i32, i32) {
+    #[cfg(windows)]
+    {
+        let (_, _, w, h) = primary_monitor_px();
         (w, h)
     }
     #[cfg(not(windows))]
@@ -238,6 +354,7 @@ pub fn screen_size() -> (i32, i32) {
 pub fn get_cursor_point() -> (i32, i32) {
     #[cfg(windows)]
     {
+        let _ = primary_monitor_px();
         let mut pt = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut pt);
@@ -251,11 +368,22 @@ pub fn get_cursor_point() -> (i32, i32) {
 }
 
 pub fn cursor_fraction() -> (f64, f64) {
-    let (px, py) = get_cursor_point();
-    let (w, h) = screen_size();
-    let fx = ((px as f64 / w as f64) * 100.0).round() / 100.0;
-    let fy = ((py as f64 / h as f64) * 100.0).round() / 100.0;
-    (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0))
+    #[cfg(windows)]
+    {
+        let (ox, oy, w, h) = primary_monitor_px();
+        let (px, py) = get_cursor_point();
+        let fx = (((px - ox) as f64 / w as f64) * 1000.0).round() / 1000.0;
+        let fy = (((py - oy) as f64 / h as f64) * 1000.0).round() / 1000.0;
+        return (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0));
+    }
+    #[cfg(not(windows))]
+    {
+        let (px, py) = get_cursor_point();
+        let (w, h) = screen_size();
+        let fx = ((px as f64 / w as f64) * 100.0).round() / 100.0;
+        let fy = ((py as f64 / h as f64) * 100.0).round() / 100.0;
+        (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0))
+    }
 }
 
 fn resolve_coord(raw: Option<&Value>, dim: i32, default_frac: f64) -> i32 {
@@ -397,40 +525,48 @@ pub fn scroll_mouse(amount: i32) -> Result<(), String> {
 pub fn type_text(text: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        if native_request("input", json!({ "action": "type", "text": text }), 3000).is_ok() {
+        if native_request("input", json!({ "action": "type", "text": text }), 4000).is_ok() {
             return Ok(());
         }
-        for ch in text.encode_utf16() {
-            unsafe {
-                let inputs = [
-                    INPUT {
-                        r#type: INPUT_KEYBOARD,
-                        Anonymous: INPUT_0 {
-                            ki: KEYBDINPUT {
-                                wVk: VIRTUAL_KEY(0),
-                                wScan: ch,
-                                dwFlags: KEYEVENTF_UNICODE,
-                                time: 0,
-                                dwExtraInfo: 0,
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let lines: Vec<&str> = normalized.split('\n').collect();
+        for (li, line) in lines.iter().enumerate() {
+            for ch in line.encode_utf16() {
+                unsafe {
+                    let inputs = [
+                        INPUT {
+                            r#type: INPUT_KEYBOARD,
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VIRTUAL_KEY(0),
+                                    wScan: ch,
+                                    dwFlags: KEYEVENTF_UNICODE,
+                                    time: 0,
+                                    dwExtraInfo: 0,
+                                },
                             },
                         },
-                    },
-                    INPUT {
-                        r#type: INPUT_KEYBOARD,
-                        Anonymous: INPUT_0 {
-                            ki: KEYBDINPUT {
-                                wVk: VIRTUAL_KEY(0),
-                                wScan: ch,
-                                dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                                time: 0,
-                                dwExtraInfo: 0,
+                        INPUT {
+                            r#type: INPUT_KEYBOARD,
+                            Anonymous: INPUT_0 {
+                                ki: KEYBDINPUT {
+                                    wVk: VIRTUAL_KEY(0),
+                                    wScan: ch,
+                                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                                    time: 0,
+                                    dwExtraInfo: 0,
+                                },
                             },
                         },
-                    },
-                ];
-                SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                    ];
+                    SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            if li + 1 < lines.len() {
+                let _ = tap_key("enter");
+                std::thread::sleep(std::time::Duration::from_millis(18));
+            }
         }
         Ok(())
     }
@@ -729,6 +865,13 @@ fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, 
     (clean.to_string(), None)
 }
 
+static LAST_NOTEPAD_OPEN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+pub fn take_fresh_notepad_open() -> bool {
+    let prev = LAST_NOTEPAD_OPEN_MS.swap(0, std::sync::atomic::Ordering::SeqCst);
+    prev > 0 && (crate::db::now() - prev) < 30_000
+}
+
 pub fn open_target(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -757,25 +900,42 @@ pub fn open_target(raw: &str) -> String {
 
     if is_url {
         let script = format!(
-            "Start-Process '{}'; Start-Sleep -Milliseconds 700; \"opened {}\"",
+            "Start-Process '{}'; Start-Sleep -Milliseconds 650; \"opened {}\"",
             ps_quote(&resolved),
             ps_quote(&resolved)
         );
-        return run_powershell(&script, 15000);
+        let out = run_powershell(&script, 15000);
+        if resolved.starts_with("ms-settings:") {
+            for _ in 0..6 {
+                let f = focus_window("Settings");
+                if !f.starts_with("error:") {
+                    return format!("opened {} — {}", canon.map(|(_, l)| l).unwrap_or("Settings"), f);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        return out;
     }
 
     if let Some((wait_name, label)) = canon {
-        if resolved.ends_with(".exe") || resolved.ends_with(".msc") || resolved.starts_with("ms-settings:") {
-            let script = format!(
-                "Start-Process '{}'; Start-Sleep -Milliseconds 700; $p = Get-Process | Where-Object {{ $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like '*{}*' -or $_.MainWindowTitle -like '*{}*' -or ('{}' -eq 'Settings' -and $_.ProcessName -eq 'SystemSettings')) }} | Select-Object -First 1; if ($p) {{ \"launched {} — '$($p.MainWindowTitle)' ($($p.ProcessName)) is now open\" }} else {{ \"launched {}\" }}",
-                ps_quote(&resolved),
-                ps_quote(wait_name),
-                ps_quote(wait_name),
-                ps_quote(wait_name),
-                ps_quote(label),
-                ps_quote(label)
-            );
-            return run_powershell(&script, 15000);
+        if resolved.ends_with(".exe") || resolved.ends_with(".msc") {
+            let launch_cmd = if resolved.eq_ignore_ascii_case("calc.exe") {
+                "try { Start-Process 'calculator:' -ErrorAction Stop } catch { Start-Process 'calc.exe' }".to_string()
+            } else {
+                format!("Start-Process '{}'", ps_quote(&resolved))
+            };
+            let _ = run_powershell(&launch_cmd, 10000);
+            if resolved.eq_ignore_ascii_case("notepad.exe") {
+                LAST_NOTEPAD_OPEN_MS.store(crate::db::now(), std::sync::atomic::Ordering::SeqCst);
+            }
+            for _ in 0..9 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let f = focus_window(wait_name);
+                if !f.starts_with("error:") {
+                    return format!("launched {} — {}", label, f);
+                }
+            }
+            return format!("launched {}", label);
         }
     }
 
@@ -890,7 +1050,8 @@ pub fn ui_click(name: &str, ctrl_type: &str, text: Option<&str>) -> String {
 }
 
 pub fn screen_text(filter: &str) -> String {
-    if let Ok(v) = native_request("screen_text", json!({ "filter": filter }), 25000) {
+    let res = with_pip_excluded(|| native_request("screen_text", json!({ "filter": filter }), 25000));
+    if let Ok(v) = res {
         if let Some(s) = v.as_str() {
             return s.chars().take(6000).collect();
         }
@@ -898,8 +1059,21 @@ pub fn screen_text(filter: &str) -> String {
     "error: native OCR unavailable".into()
 }
 
+pub fn ui_layout_summary() -> String {
+    if let Ok(v) = native_request("ui_layout", json!({}), 2500) {
+        if let Some(s) = v.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.chars().take(3000).collect();
+            }
+        }
+    }
+    String::new()
+}
+
 pub fn click_text(text: &str, nth: i64, button: &str, double: bool) -> String {
-    match click_text_only(text, nth, button, double) {
+    let res = with_pip_excluded(|| click_text_only(text, nth, button, double));
+    match res {
         Ok(s) => s,
         Err(err) => {
             if nth <= 1 && button == "left" && !double && !text.trim().is_empty() {
@@ -966,28 +1140,58 @@ fn candidate_queries(q: &str) -> Vec<String> {
     out
 }
 
+fn parse_norm_pair(s: &str) -> Option<(f64, f64)> {
+    let t = s.trim();
+    if t.is_empty() || t == "NOTFOUND" {
+        return None;
+    }
+    let nums: Vec<f64> = t
+        .split_whitespace()
+        .filter_map(|p| p.parse::<f64>().ok())
+        .collect();
+    if nums.len() >= 2 {
+        let (mut x, mut y) = (nums[0], nums[1]);
+        if x > 1.0 || y > 1.0 {
+            x /= 1000.0;
+            y /= 1000.0;
+        }
+        if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+            return Some((x, y));
+        }
+    }
+    None
+}
+
 pub fn locate(query: &str) -> Option<(f64, f64)> {
-    for cand in candidate_queries(query) {
-        for cmd in ["locate", "locate_text"] {
-            if let Ok(v) = native_request(cmd, json!({ "query": cand }), 8000) {
-                if let Some(s) = v.as_str() {
-                    let t = s.trim();
-                    if t != "NOTFOUND" {
-                        let nums: Vec<f64> = t
-                            .split_whitespace()
-                            .filter_map(|p| p.parse::<f64>().ok())
-                            .collect();
-                        if nums.len() >= 2 {
-                            let (mut x, mut y) = (nums[0], nums[1]);
-                            if x > 1.0 || y > 1.0 {
-                                x /= 1000.0;
-                                y /= 1000.0;
-                            }
-                            if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
-                                return Some((x, y));
-                            }
-                        }
-                    }
+    let cands = candidate_queries(query);
+    // 1. Fast, exact UI Automation lookup across visible app windows (MenuItems like "File",
+    //    Buttons, Tabs, Edit fields — immune to Pip's overlay and DPI mismatch).
+    for cand in &cands {
+        if let Ok(v) = native_request("ui_locate", json!({ "query": cand }), 3500) {
+            if let Some(s) = v.as_str() {
+                if let Some(pt) = parse_norm_pair(s) {
+                    return Some(pt);
+                }
+            }
+        }
+    }
+    // 2. WinRT OCR lookup with Pip's windows excluded from screen capture.
+    for cand in &cands {
+        let ocr = with_pip_excluded(|| native_request("locate_text", json!({ "query": cand }), 8000));
+        if let Ok(v) = ocr {
+            if let Some(s) = v.as_str() {
+                if let Some(pt) = parse_norm_pair(s) {
+                    return Some(pt);
+                }
+            }
+        }
+    }
+    // 3. Win32 taskbar / system tray / window chrome fallback.
+    for cand in &cands {
+        if let Ok(v) = native_request("locate", json!({ "query": cand }), 4000) {
+            if let Some(s) = v.as_str() {
+                if let Some(pt) = parse_norm_pair(s) {
+                    return Some(pt);
                 }
             }
         }
@@ -1034,8 +1238,9 @@ pub fn get_foreground_info() -> Value {
     }
 }
 
-/// Capture the primary screen as a downscaled real PNG `data:image/png;base64,...` URL.
-pub fn capture_screen_base64(app: Option<&AppHandle>) -> Result<String, String> {
+/// Capture the primary screen as a downscaled real PNG `data:image/png;base64,...` URL,
+/// hardware-excluding Pip's own windows via DWM WDA_EXCLUDEFROMCAPTURE so Pip never sees itself.
+pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String> {
     #[cfg(windows)]
     {
         use windows::Win32::Graphics::Gdi::{
@@ -1044,33 +1249,15 @@ pub fn capture_screen_base64(app: Option<&AppHandle>) -> Result<String, String> 
             DIB_RGB_COLORS, SRCCOPY,
         };
 
-        let mut hidden_wins = Vec::new();
-        if let Some(a) = app {
-            for label in ["home", "notch", "companion", "board"] {
-                if let Some(w) = a.get_webview_window(label) {
-                    if w.is_visible().unwrap_or(false) {
-                        hidden_wins.push(w);
-                    }
-                }
-            }
-            for w in &hidden_wins {
-                let _ = w.hide();
-            }
-            if !hidden_wins.is_empty() {
-                std::thread::sleep(std::time::Duration::from_millis(60));
-            }
-        }
-
-        let res = unsafe {
-            let w = GetSystemMetrics(SM_CXSCREEN).max(1);
-            let h = GetSystemMetrics(SM_CYSCREEN).max(1);
+        with_pip_excluded(|| unsafe {
+            let (ox, oy, w, h) = primary_monitor_px();
 
             let hdc_screen = GetDC(HWND::default());
             let hdc_mem = CreateCompatibleDC(hdc_screen);
             let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
             let old_bm = SelectObject(hdc_mem, hbm);
 
-            let _ = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, 0, 0, SRCCOPY);
+            let _ = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, ox, oy, SRCCOPY);
 
             let mut bi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -1105,17 +1292,17 @@ pub fn capture_screen_base64(app: Option<&AppHandle>) -> Result<String, String> 
             let _ = DeleteDC(hdc_mem);
             ReleaseDC(HWND::default(), hdc_screen);
 
-            let scale = if w > 1280 { 1280.0 / w as f64 } else { 1.0 };
+            let scale = if w > 1440 { 1440.0 / w as f64 } else { 1.0 };
             let out_w = ((w as f64 * scale).round() as u32).max(1);
             let out_h = ((h as f64 * scale).round() as u32).max(1);
             let mut rgba = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
 
-            for oy in 0..out_h {
-                let sy = ((oy as usize) * (h as usize) / (out_h as usize)).min((h - 1) as usize);
-                for ox in 0..out_w {
-                    let sx = ((ox as usize) * (w as usize) / (out_w as usize)).min((w - 1) as usize);
+            for py in 0..out_h {
+                let sy = ((py as usize) * (h as usize) / (out_h as usize)).min((h - 1) as usize);
+                for px in 0..out_w {
+                    let sx = ((px as usize) * (w as usize) / (out_w as usize)).min((w - 1) as usize);
                     let src_idx = (sy * (w as usize) + sx) * 4;
-                    let dst_idx = (oy as usize * (out_w as usize) + ox as usize) * 4;
+                    let dst_idx = (py as usize * (out_w as usize) + px as usize) * 4;
                     rgba[dst_idx] = pixels[src_idx + 2];
                     rgba[dst_idx + 1] = pixels[src_idx + 1];
                     rgba[dst_idx + 2] = pixels[src_idx];
@@ -1136,17 +1323,10 @@ pub fn capture_screen_base64(app: Option<&AppHandle>) -> Result<String, String> 
             use base64::Engine;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
             Ok(format!("data:image/png;base64,{}", b64))
-        };
-
-        for w in &hidden_wins {
-            crate::windows::show_inactive(w);
-        }
-
-        res
+        })
     }
     #[cfg(not(windows))]
     {
-        let _ = app;
         Err("Screen capture only implemented for Windows".into())
     }
 }

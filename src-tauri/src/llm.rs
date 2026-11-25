@@ -46,6 +46,15 @@ mod vision_tests {
         assert_eq!(image_model(&cfg,"local","text-test",&[json!({"role":"user","content":"hello"})]).unwrap(),"text-test");
         assert!(image_model(&json!({}),"deepseek","deepseek-chat",&frames).unwrap_err().contains("cannot read screenshots"));
     }
+
+    #[test]
+    fn assistant_tool_message_uses_null_content_when_empty_and_fallback_catches_400() {
+        let call = ToolCall { id: "c1".into(), name: "windows".into(), args: json!({}) };
+        let msg = assistant_tool_message("", &[call]);
+        assert!(msg["content"].is_null());
+        assert!(fallback_worthy("Your model API returned 400. Invalid argument"));
+        assert!(fallback_worthy("This provider cannot read screenshots."));
+    }
 }
 
 /// Stream a chat turn. Calls `on_delta` with each text chunk; returns the full text.
@@ -183,10 +192,10 @@ async fn stream_anthropic(
         .join("\n\n");
     let convo: Vec<Value> = messages
         .iter()
-        .filter(|m| m.get("role").and_then(|v| v.as_str()) != Some("system"))
+        .filter(|m| matches!(m.get("role").and_then(|v| v.as_str()), Some("user" | "assistant")))
         .map(|m| json!({ "role": m.get("role").and_then(|v| v.as_str()).unwrap_or("user"), "content": to_anthropic_content(m.get("content").unwrap_or(&Value::Null)) }))
         .collect();
-    let use_model = if model.is_empty() { "claude-sonnet-5-5" } else { model };
+    let use_model = if model.is_empty() { "claude-sonnet-4-5" } else { model };
     let max_tokens = slot.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(1024);
     let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
     let mut body = json!({ "model": use_model, "max_tokens": max_tokens, "stream": true, "messages": convo });
@@ -305,7 +314,7 @@ fn estimate_chars(messages: &[Value]) -> usize {
 
 /// Message that warrants trying a fallback provider (ported from FALLBACK_WORTHY).
 pub fn fallback_worthy(msg: &str) -> bool {
-    regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|returned (5\d\d|429|401|402|403|404)|fetch failed|ECONN|timed out")
+    regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|cannot read screenshots|model_not_found|does not exist|not supported|invalid.*model|returned (5\d\d|429|400|401|402|403|404)|fetch failed|ECONN|timed out")
         .unwrap()
         .is_match(msg)
 }
@@ -341,9 +350,14 @@ pub fn assistant_tool_message(text: &str, calls: &[ToolCall]) -> Value {
             })
         })
         .collect();
+    let content = if text.is_empty() && !tcs.is_empty() {
+        Value::Null
+    } else {
+        json!(text)
+    };
     json!({
         "role": "assistant",
-        "content": text,
+        "content": content,
         "tool_calls": tcs
     })
 }
@@ -525,7 +539,7 @@ pub async fn stream_chat_tools(
         let max_tokens = slot.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(1024).max(2048);
         let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
         let mut body = json!({
-            "model": if use_model.is_empty() { "claude-sonnet-5-5" } else { &use_model },
+            "model": if use_model.is_empty() { "claude-sonnet-4-5" } else { &use_model },
             "max_tokens": max_tokens,
             "stream": true,
             "tools": tools,
@@ -668,6 +682,13 @@ pub async fn stream_chat_tools(
             if !d.is_empty() {
                 text.push_str(d);
                 on_delta(d);
+            }
+        } else if text.is_empty() {
+            if let Some(m) = j.pointer("/choices/0/message/content").and_then(|v| v.as_str()) {
+                if !m.is_empty() {
+                    text.push_str(m);
+                    on_delta(m);
+                }
             }
         }
         if let Some(tcs) = j

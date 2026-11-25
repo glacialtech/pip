@@ -286,8 +286,18 @@ impl Db {
         let name = name.as_str().unwrap_or("Routine");
         let prompt = pick("prompt");
         let prompt = prompt.as_str().unwrap_or("");
-        let schedule = value.get("schedule").or_else(|| previous.get("schedule")).cloned().unwrap_or(json!({}));
+        let schedule = value.get("schedule").or_else(|| previous.get("schedule")).cloned().unwrap_or(json!("every day at 09:00"));
         let enabled = value.get("enabled").or_else(|| previous.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true);
+        let explicit_next = value.get("next_run").and_then(|v| v.as_i64());
+        let prev_next = previous.get("next_run").and_then(|v| v.as_i64()).unwrap_or(0);
+        let sched_changed = value.get("schedule").is_some() && value.get("schedule") != previous.get("schedule");
+        let next_run = if let Some(nr) = explicit_next {
+            nr
+        } else if prev_next > 0 && !sched_changed {
+            prev_next
+        } else {
+            compute_next_run_ms(&schedule, t)
+        };
         self.run(
             "INSERT OR REPLACE INTO routines VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             &[
@@ -296,7 +306,7 @@ impl Db {
                 json!(clip(prompt, 6000)),
                 json!(schedule.to_string()),
                 json!(if enabled { 1 } else { 0 }),
-                pick("next_run"),
+                json!(next_run),
                 pick("last_run"),
                 pick("project_id"),
                 pick("task_id"),
@@ -363,6 +373,7 @@ impl Db {
         )
     }
 
+    #[allow(dead_code)]
     pub fn update_task_status(&self, id: &str, status: &str) -> Result<(), String> {
         self.run(
             "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
@@ -394,6 +405,62 @@ impl Db {
         }
         Ok(())
     }
+}
+
+pub fn compute_next_run_ms(schedule: &Value, from_ms: i64) -> i64 {
+    let raw = schedule
+        .as_str()
+        .or_else(|| schedule.get("text").and_then(|v| v.as_str()))
+        .or_else(|| schedule.get("schedule").and_then(|v| v.as_str()))
+        .or_else(|| schedule.get("every").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+
+    if let Some(caps) = regex::Regex::new(r"every\s+(\d+)\s*(?:min|minute|minutes|m)\b").unwrap().captures(&raw) {
+        if let Ok(mins) = caps[1].parse::<i64>() {
+            return from_ms + mins.max(1) * 60_000;
+        }
+    }
+    if let Some(caps) = regex::Regex::new(r"every\s+(\d+)\s*(?:hr|hour|hours|h)\b").unwrap().captures(&raw) {
+        if let Ok(hrs) = caps[1].parse::<i64>() {
+            return from_ms + hrs.max(1) * 3_600_000;
+        }
+    }
+    if raw.contains("hourly") || raw == "every hour" {
+        return from_ms + 3_600_000;
+    }
+    if let Some(caps) = regex::Regex::new(r"(?:at\s+|^)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b").unwrap().captures(&raw) {
+        if let Ok(mut hh) = caps[1].parse::<u32>() {
+            let mm = caps.get(2).and_then(|m| m.as_str().parse::<u32>().ok()).unwrap_or(0).min(59);
+            if let Some(ampm) = caps.get(3).map(|m| m.as_str()) {
+                if ampm == "pm" && hh < 12 {
+                    hh += 12;
+                } else if ampm == "am" && hh == 12 {
+                    hh = 0;
+                }
+            }
+            if hh < 24 {
+                use chrono::{Local, TimeZone};
+                if let chrono::LocalResult::Single(cur_dt) = Local.timestamp_millis_opt(from_ms) {
+                    if let Some(naive_time) = chrono::NaiveTime::from_hms_opt(hh, mm, 0) {
+                        let today_naive = cur_dt.date_naive().and_time(naive_time);
+                        if let Some(target_dt) = today_naive.and_local_timezone(Local).earliest() {
+                            let target_ms = target_dt.timestamp_millis();
+                            if target_ms > from_ms + 5_000 {
+                                return target_ms;
+                            }
+                            return target_ms + 86_400_000;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if raw.contains("weekly") || raw.contains("every week") {
+        return from_ms + 7 * 86_400_000;
+    }
+    from_ms + 86_400_000
 }
 
 fn routine_row(row: Value) -> Value {
@@ -461,4 +528,18 @@ fn sql_to_json(v: ValueRef) -> Value {
 fn base64_encode(b: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(b)
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+
+    #[test]
+    fn compute_next_run_parses_intervals_and_daily_times() {
+        let base = 1_750_000_000_000i64;
+        assert_eq!(compute_next_run_ms(&json!("every 15 minutes"), base), base + 15 * 60_000);
+        assert_eq!(compute_next_run_ms(&json!("every 2 hours"), base), base + 2 * 3_600_000);
+        let daily = compute_next_run_ms(&json!("every day at 09:00"), base);
+        assert!(daily > base && daily <= base + 86_400_000 + 3_600_000);
+    }
 }

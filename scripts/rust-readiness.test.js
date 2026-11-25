@@ -112,6 +112,16 @@ test('Rust pip-native.exe helper daemon responds to foreground, sysinfo, vocab, 
 
     const loc = await call(4, 'locate', { target: '__nonexistent_pip_target_xyz__' });
     assert.equal(loc.ok, true);
+
+    const uiLoc = await call(5, 'ui_locate', { target: '__nonexistent_pip_target_xyz__' });
+    assert.equal(uiLoc.ok, true);
+
+    const uiLay = await call(6, 'ui_layout');
+    assert.equal(uiLay.ok, true);
+    assert.equal(typeof uiLay.data, 'string');
+
+    const icoStat = fs.statSync(r('src-tauri', 'icons', 'icon.ico'));
+    assert.ok(icoStat.size > 10000, `Expected multi-resolution Pip mascot icon.ico > 10KB, got ${icoStat.size}`);
   } finally {
     const exited = new Promise((resolve) => child.once('close', resolve));
     try { child.stdin.end(); } catch {}

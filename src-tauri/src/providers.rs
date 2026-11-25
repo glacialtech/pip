@@ -43,15 +43,15 @@ macro_rules! p {
 pub static PROVIDERS: Lazy<Vec<Provider>> = Lazy::new(|| {
     vec![
         p!("local", "Ollama", "On your PC · no key", "#35c759", { keyless: true, base_url: "http://localhost:11434/v1", model: "qwen2.5vl:7b", vision_model: "qwen2.5vl:7b", models: &["qwen2.5vl:7b", "llama3.2", "qwen2.5:14b", "gemma3:12b", "deepseek-r1:8b"] }),
-        p!("anthropic", "Claude", "Anthropic", "#d97757", { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-5-5", key_hint: "sk-ant-…", models: &["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"] }),
+        p!("anthropic", "Claude", "Anthropic", "#d97757", { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-5", key_hint: "sk-ant-…", models: &["claude-sonnet-4-5", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"] }),
         p!("openai", "OpenAI", "GPT models", "#e8eaed", { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini", control_model: "gpt-4.1", key_hint: "sk-…", models: &["gpt-4o-mini", "gpt-4o", "gpt-4.1", "o4-mini"] }),
         p!("deepseek", "DeepSeek", "Chat & reasoner", "#4c8dff", { no_vision: true, base_url: "https://api.deepseek.com/v1", model: "deepseek-chat", key_hint: "sk-…", models: &["deepseek-chat", "deepseek-reasoner"] }),
         p!("kimi", "Kimi", "Moonshot AI", "#a78bfa", { base_url: "https://api.moonshot.ai/v1", model: "kimi-k2-0905-preview", vision_model: "moonshot-v1-8k-vision-preview", key_hint: "sk-…", models: &["kimi-k2-0905-preview", "kimi-k2-turbo-preview", "kimi-latest"] }),
-        p!("gemini", "Gemini", "Google", "#f9cc21", { base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.5-flash", key_hint: "AIza…", models: &["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"] }),
-        p!("xai", "Grok", "xAI", "#c9ced6", { base_url: "https://api.x.ai/v1", model: "grok-4", key_hint: "xai-…", models: &["grok-4", "grok-3-mini"] }),
+        p!("gemini", "Gemini", "Google", "#f9cc21", { base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", key_hint: "AIza…", models: &["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"] }),
+        p!("xai", "Grok", "xAI", "#c9ced6", { base_url: "https://api.x.ai/v1", model: "grok-3-mini", vision_model: "grok-2-vision-1212", key_hint: "xai-…", models: &["grok-3-mini", "grok-3", "grok-2-vision-1212"] }),
         p!("qwen", "Qwen", "Alibaba Cloud", "#7c6cff", { base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", vision_model: "qwen-vl-max", key_hint: "sk-…", models: &["qwen-plus", "qwen-max", "qwen-turbo", "qwen-vl-max"] }),
         p!("mistral", "Mistral", "Le Chat models", "#ff8a3d", { base_url: "https://api.mistral.ai/v1", model: "mistral-large-latest", vision_model: "pixtral-large-latest", key_hint: "…", models: &["mistral-large-latest", "mistral-medium-latest", "pixtral-large-latest"] }),
-        p!("groq", "Groq", "Very fast inference", "#f55036", { no_vision: true, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", key_hint: "gsk_…", models: &["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"] }),
+        p!("groq", "Groq", "Very fast inference", "#f55036", { no_vision: true, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", key_hint: "gsk_…", models: &["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"] }),
         p!("openrouter", "OpenRouter", "Hundreds of models", "#38ab36", { base_url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key_hint: "sk-or-…", models: &["openrouter/auto", "deepseek/deepseek-chat", "moonshotai/kimi-k2"] }),
         p!("custom", "Custom", "Any OpenAI-compatible API", "#8a93a6", { key_optional: true, key_hint: "(optional)" }),
     ]
@@ -66,14 +66,27 @@ pub fn needs_key(id: &str) -> bool {
 }
 
 pub fn normalize_model_id(provider_id: &str, model: &str) -> String {
-    let m = model.trim();
-    if m.is_empty() {
+    let raw = model.trim();
+    if raw.is_empty() {
         return String::new();
     }
-    if provider_id == "gemini" {
-        return Regex::new(r"(?i)^models/").unwrap().replace(m, "").to_string();
+    let m = if provider_id == "gemini" {
+        Regex::new(r"(?i)^models/").unwrap().replace(raw, "").to_string()
+    } else {
+        raw.to_string()
+    };
+    match (provider_id, m.to_ascii_lowercase().as_str()) {
+        ("anthropic", "claude-sonnet-5-5" | "claude-5-5-sonnet") => "claude-sonnet-4-5".into(),
+        ("anthropic", "claude-opus-5-5" | "claude-5-5-opus") => "claude-opus-4-1".into(),
+        ("anthropic", "claude-haiku-5-5" | "claude-5-5-haiku") => "claude-3-5-haiku-latest".into(),
+        ("gemini", "gemini-3.5-flash" | "gemini-3.8-flash" | "gemini-3-flash") => "gemini-2.5-flash".into(),
+        ("gemini", "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite") => "gemini-2.5-flash-lite".into(),
+        ("gemini", "gemini-3.5-pro") => "gemini-2.5-pro".into(),
+        ("deepseek", "deepseek-v4-pro" | "deepseek-v4") => "deepseek-chat".into(),
+        ("kimi", "kimi-k3.1-pro" | "kimi-k3") => "kimi-k2-0905-preview".into(),
+        ("xai", "grok-4.5" | "grok-4.7") => "grok-3-mini".into(),
+        _ => m,
     }
-    m.to_string()
 }
 
 /// Per-provider default config block merged into settings.api (store.rs DEFAULTS).
@@ -167,13 +180,36 @@ pub fn is_provider_cooling_down(id: &str) -> bool {
 /// Use the configured vision model for image turns, matching the Electron route.
 pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, String> {
     let p = by_id(id);
-    let configured = cfg.pointer(&format!("/api/{}/visionModel", id)).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
-    if let Some(model) = configured { return Ok(normalize_model_id(id,model)); }
+    let configured = cfg
+        .pointer(&format!("/api/{}/visionModel", id))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let is_text_only = |m: &str| -> bool {
+        let low = m.to_ascii_lowercase();
+        low.starts_with("openai/gpt-oss")
+            || low.starts_with("deepseek-chat")
+            || low.starts_with("deepseek-reasoner")
+            || low.starts_with("llama-3.1-")
+            || low.starts_with("llama-3.3-")
+            || low.starts_with("grok-3-mini")
+            || (low.starts_with("qwen/qwen3") && !low.contains("vl"))
+    };
+    if let Some(model) = configured {
+        let norm = normalize_model_id(id, model);
+        if !is_text_only(&norm) && !(id == "deepseek" && !norm.to_ascii_lowercase().contains("vl")) {
+            return Ok(norm);
+        }
+    }
     if p.as_ref().map(|p| p.no_vision).unwrap_or(false) {
         return Err("This provider cannot read screenshots. Select a vision model in Settings → Model → Screen vision before asking Pip to understand a game.".into());
     }
     let model = p.as_ref().map(|p| p.vision_model).filter(|m| !m.is_empty()).unwrap_or(current);
-    Ok(normalize_model_id(id,model))
+    let norm = normalize_model_id(id, model);
+    if is_text_only(&norm) {
+        return Err("This provider cannot read screenshots with a text-only model. Select a vision model in Settings → Model → Screen vision.".into());
+    }
+    Ok(norm)
 }
 
 /// Providers ready to use given current settings (ported from configuredProviders).
@@ -464,10 +500,10 @@ pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
     let best_id = best.get("id").and_then(|v| v.as_str()).unwrap_or("local");
     let mut model = best.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if best_id == "gemini"
-        && (model.is_empty() || Regex::new(r"(?i)^gemini-3\.[58]-flash$").unwrap().is_match(&model))
+        && (model.is_empty() || Regex::new(r"(?i)^gemini-[23]\.[058]-flash$").unwrap().is_match(&model))
         && complexity.tier == "easy"
     {
-        model = "gemini-3.5-flash-lite".to_string();
+        model = "gemini-2.5-flash-lite".to_string();
     }
     build(best.clone(), true, Some(model))
 }
@@ -608,4 +644,20 @@ pub fn reset_provider_usage() -> Value {
         save_usage(&store);
     }
     get_provider_usage()
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_legacy_model_ids_and_rejects_text_only_vision_overrides() {
+        assert_eq!(normalize_model_id("anthropic", "claude-sonnet-5-5"), "claude-sonnet-4-5");
+        assert_eq!(normalize_model_id("gemini", "models/gemini-3.5-flash"), "gemini-2.5-flash");
+        assert_eq!(normalize_model_id("deepseek", "deepseek-v4-pro"), "deepseek-chat");
+        assert_eq!(normalize_model_id("xai", "grok-4.5"), "grok-3-mini");
+
+        let bad_groq_cfg = json!({ "api": { "groq": { "visionModel": "openai/gpt-oss-120b" } } });
+        assert!(vision_model_for(&bad_groq_cfg, "groq", "openai/gpt-oss-120b").is_err());
+    }
 }

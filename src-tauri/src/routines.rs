@@ -2,11 +2,11 @@
 //!
 //! Port of src/main/routines.js.
 
-use crate::db::now;
+use crate::db::{compute_next_run_ms, now};
 use crate::state::AppState;
 use serde_json::{json, Value};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub fn start_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -34,13 +34,14 @@ pub fn start_scheduler(app: AppHandle) {
                         // Trigger execution via agent runner
                         let _ = crate::agent_runner::start_job(app.clone(), prompt, name, None, None, None).await;
 
-                        // Reschedule: default next run in 24 hours if no interval set
-                        let next = current_time + 86400 * 1000;
+                        // Reschedule based on routine schedule
+                        let next = compute_next_run_ms(r.get("schedule").unwrap_or(&Value::Null), current_time);
                         let _ = state.db.save_routine(&json!({
                             "id": id,
                             "last_run": current_time,
                             "next_run": next
                         }));
+                        let _ = app.emit("routines:changed", state.db.list_routines().unwrap_or(json!([])));
                     }
                 }
             }

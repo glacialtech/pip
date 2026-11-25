@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PWSTR;
 
 const SRCCOPY: u32 = 0x00CC0020;
+const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
 const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
@@ -123,29 +124,30 @@ struct Capture {
     origin_y: i32,
 }
 
-fn monitor_under_cursor() -> Option<(i32, i32, i32, i32)> {
+pub fn primary_monitor_rect() -> (i32, i32, i32, i32) {
     unsafe {
         SetProcessDpiAwarenessContext(-4isize);
-        let mut p = PointC::default();
-        if GetCursorPos(&mut p) == 0 {
-            return None;
+        let hmon = MonitorFromPoint(PointC { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if hmon != 0 {
+            let mut mi = MonitorInfoC {
+                cbSize: size_of::<MonitorInfoC>() as u32,
+                rcMonitor: RectC::default(),
+                rcWork: RectC::default(),
+                dwFlags: 0,
+            };
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let r = mi.rcMonitor;
+                let w = (r.right - r.left).max(1);
+                let h = (r.bottom - r.top).max(1);
+                return (r.left, r.top, w, h);
+            }
         }
-        let hmon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-        if hmon == 0 {
-            return None;
-        }
-        let mut mi = MonitorInfoC {
-            cbSize: size_of::<MonitorInfoC>() as u32,
-            rcMonitor: RectC::default(),
-            rcWork: RectC::default(),
-            dwFlags: 0,
-        };
-        if GetMonitorInfoW(hmon, &mut mi) == 0 {
-            return None;
-        }
-        let r = mi.rcMonitor;
-        Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+        (0, 0, 1920, 1080)
     }
+}
+
+fn monitor_under_cursor() -> Option<(i32, i32, i32, i32)> {
+    Some(primary_monitor_rect())
 }
 
 fn capture_screen() -> Option<Capture> {
@@ -495,10 +497,10 @@ fn is_pip_shell(name: &str) -> bool {
     )
 }
 
-unsafe extern "system" fn enum_first_app(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let out = &mut *(lparam.0 as *mut Option<HWND>);
-    if out.is_some() {
-        return BOOL(1);
+unsafe extern "system" fn enum_app_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let out = &mut *(lparam.0 as *mut Vec<HWND>);
+    if out.len() >= 6 {
+        return BOOL(0);
     }
     if !IsWindowVisible(hwnd).as_bool() {
         return BOOL(1);
@@ -509,16 +511,25 @@ unsafe extern "system" fn enum_first_app(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if is_pip_shell(&process_base_name(hwnd)) {
         return BOOL(1);
     }
-    *out = Some(hwnd);
-    BOOL(0)
+    out.push(hwnd);
+    BOOL(1)
+}
+
+fn top_app_windows() -> Vec<HWND> {
+    unsafe {
+        let mut list: Vec<HWND> = Vec::new();
+        let fg = GetForegroundWindow();
+        if fg != HWND::default() && IsWindowVisible(fg).as_bool() && !is_pip_shell(&process_base_name(fg)) {
+            list.push(fg);
+        }
+        let _ = EnumWindows(Some(enum_app_windows), LPARAM(&mut list as *mut _ as isize));
+        list.dedup();
+        list
+    }
 }
 
 fn first_app_window() -> Option<HWND> {
-    unsafe {
-        let mut found: Option<HWND> = None;
-        let _ = EnumWindows(Some(enum_first_app), LPARAM(&mut found as *mut _ as isize));
-        found
-    }
+    top_app_windows().into_iter().next()
 }
 
 fn uia() -> Option<IUIAutomation> {
@@ -549,15 +560,67 @@ fn ct_name(id: i32) -> Option<&'static str> {
         50004 => Some("Edit"),
         50005 => Some("Hyperlink"),
         50007 => Some("ListItem"),
+        50009 => Some("Menu"),
+        50010 => Some("MenuBar"),
         50011 => Some("MenuItem"),
         50013 => Some("RadioButton"),
         50019 => Some("TabItem"),
+        50020 => Some("Text"),
+        50021 => Some("ToolBar"),
         50024 => Some("TreeItem"),
+        50025 => Some("Custom"),
+        50026 => Some("Group"),
         50029 => Some("DataItem"),
         50030 => Some("Document"),
         50031 => Some("SplitButton"),
+        50034 => Some("Header"),
+        50035 => Some("HeaderItem"),
         _ => None,
     }
+}
+
+fn ui_symbol_synonyms(q: &str) -> Vec<String> {
+    let mut out = vec![q.to_string()];
+    let mapped: &[(&str, &[&str])] = &[
+        ("0", &["zero", "num0button"]),
+        ("1", &["one", "num1button"]),
+        ("2", &["two", "num2button"]),
+        ("3", &["three", "num3button"]),
+        ("4", &["four", "num4button"]),
+        ("5", &["five", "num5button"]),
+        ("6", &["six", "num6button"]),
+        ("7", &["seven", "num7button"]),
+        ("8", &["eight", "num8button"]),
+        ("9", &["nine", "num9button"]),
+        ("*", &["multiply by", "multiply", "multiplybutton", "×"]),
+        ("x", &["multiply by", "multiplybutton"]),
+        ("×", &["multiply by", "multiply", "multiplybutton"]),
+        ("multiply", &["multiply by", "multiplybutton"]),
+        ("times", &["multiply by", "multiplybutton"]),
+        ("/", &["divide by", "divide", "dividebutton", "÷"]),
+        ("÷", &["divide by", "divide", "dividebutton"]),
+        ("divide", &["divide by", "dividebutton"]),
+        ("+", &["plus", "add", "plusbutton"]),
+        ("plus", &["plus", "plusbutton"]),
+        ("-", &["minus", "subtract", "minusbutton"]),
+        ("minus", &["minus", "minusbutton"]),
+        ("=", &["equals", "equalbutton"]),
+        ("equals", &["equals", "equalbutton"]),
+        ("equal", &["equals", "equalbutton"]),
+        ("c", &["clear", "clearbutton", "clear entry", "clearentrybutton"]),
+        ("clear", &["clear", "clearbutton", "clear entry"]),
+        ("file menu", &["file", "menubar"]),
+        ("edit menu", &["edit"]),
+        ("view menu", &["view"]),
+    ];
+    for (k, alts) in mapped {
+        if q.eq_ignore_ascii_case(k) {
+            for a in *alts {
+                out.push((*a).to_string());
+            }
+        }
+    }
+    out
 }
 
 unsafe fn element_label(el: &IUIAutomationElement) -> String {
@@ -626,6 +689,197 @@ pub fn ui_list(filter: &str) -> Option<String> {
     Some(s)
 }
 
+pub fn ui_locate(query: &str) -> Option<String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Some("NOTFOUND".to_string());
+    }
+    let syns = ui_symbol_synonyms(&q);
+    let uia = uia()?;
+    let cond = unsafe { uia.CreateTrueCondition().ok()? };
+    let (sx, sy, sw, sh) = primary_monitor_rect();
+
+    let mut best: Option<(i32, f64, f64)> = None;
+    for (win_rank, hwnd) in top_app_windows().into_iter().take(5).enumerate() {
+        let root = match unsafe { uia.ElementFromHandle(hwnd) } {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let arr = match unsafe { root.FindAll(TreeScope_Descendants, &cond) } {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+        let len = unsafe { arr.Length().unwrap_or(0) };
+        let mut i = 0i32;
+        while i < len {
+            let el = match unsafe { arr.GetElement(i) } {
+                Ok(e) => e,
+                Err(_) => {
+                    i += 1;
+                    continue;
+                }
+            };
+            i += 1;
+            if unsafe { el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) } {
+                continue;
+            }
+            let r = unsafe { el.CurrentBoundingRectangle().unwrap_or_default() };
+            let w = r.right - r.left;
+            let h = r.bottom - r.top;
+            if w <= 2 || h <= 2 || w > (sw * 9 / 10) || h > (sh * 9 / 10) {
+                continue;
+            }
+            let ctid = unsafe { el.CurrentControlType().map(|c| c.0).unwrap_or(0) };
+            let tname = ct_name(ctid).unwrap_or("");
+            let label = unsafe { element_label(&el) }.trim().to_lowercase();
+            let aid = unsafe {
+                el.CurrentAutomationId()
+                    .map(|b| b.to_string().trim().to_lowercase())
+                    .unwrap_or_default()
+            };
+            if label.is_empty() && aid.is_empty() {
+                continue;
+            }
+
+            let mut score = 999i32;
+            for cand in &syns {
+                if (!label.is_empty() && label == *cand) || (!aid.is_empty() && aid == *cand) {
+                    score = score.min(0);
+                } else if !label.is_empty()
+                    && (label.starts_with(&format!("{} ", cand))
+                        || label.starts_with(&format!("{}(", cand))
+                        || label.starts_with(&format!("{}\t", cand)))
+                {
+                    score = score.min(4);
+                } else if !label.is_empty() && word_boundary_contains(&label, cand) {
+                    score = score.min(12);
+                } else if !aid.is_empty() && aid.contains(cand) && cand.len() >= 3 {
+                    score = score.min(18);
+                }
+            }
+            if score >= 999 {
+                continue;
+            }
+            // Prefer interactive menu/button/tab controls over static container groups
+            let role_bonus = match tname {
+                "MenuItem" | "Button" | "SplitButton" | "TabItem" | "Hyperlink" => 0,
+                "CheckBox" | "RadioButton" | "ComboBox" | "Edit" | "ListItem" | "TreeItem" => 2,
+                "Text" | "HeaderItem" | "MenuBar" | "ToolBar" => 5,
+                _ => 14,
+            };
+            let area_pen = ((w * h) / 15000).min(20);
+            let total = score + role_bonus + area_pen + (win_rank as i32) * 8;
+            let cx = (r.left as f64 + w as f64 * 0.5 - sx as f64) / sw as f64;
+            let cy = (r.top as f64 + h as f64 * 0.5 - sy as f64) / sh as f64;
+            if (0.0..=1.0).contains(&cx) && (0.0..=1.0).contains(&cy) {
+                if best.map(|(bs, _, _)| total < bs).unwrap_or(true) {
+                    best = Some((total, cx, cy));
+                }
+            }
+        }
+        if best.map(|(bs, _, _)| bs <= 4).unwrap_or(false) {
+            break;
+        }
+    }
+
+    if let Some((_, fx, fy)) = best {
+        Some(format!("{:.4} {:.4}", fx, fy))
+    } else {
+        Some("NOTFOUND".to_string())
+    }
+}
+
+pub fn ui_layout() -> Option<String> {
+    let uia = uia()?;
+    let cond = unsafe { uia.CreateTrueCondition().ok()? };
+    let (sx, sy, sw, sh) = primary_monitor_rect();
+    let mut lines: Vec<String> = Vec::new();
+
+    for hwnd in top_app_windows().into_iter().take(4) {
+        let root = match unsafe { uia.ElementFromHandle(hwnd) } {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let win_name = unsafe { root.CurrentName().map(|b| b.to_string()).unwrap_or_default() };
+        let wr = unsafe { root.CurrentBoundingRectangle().unwrap_or_default() };
+        let ww = wr.right - wr.left;
+        let wh = wr.bottom - wr.top;
+        if ww <= 40 || wh <= 40 {
+            continue;
+        }
+        let wx = ((wr.left - sx) as f64 / sw as f64).clamp(0.0, 1.0);
+        let wy = ((wr.top - sy) as f64 / sh as f64).clamp(0.0, 1.0);
+        let wwf = (ww as f64 / sw as f64).clamp(0.02, 1.0);
+        let whf = (wh as f64 / sh as f64).clamp(0.02, 1.0);
+        let proc_name = unsafe { process_base_name(hwnd) };
+        lines.push(format!(
+            "Window \"{}\" ({}) at=[{:.3},{:.3}] size=[{:.3},{:.3}]",
+            win_name.chars().take(60).collect::<String>(),
+            proc_name,
+            wx,
+            wy,
+            wwf,
+            whf
+        ));
+
+        if lines.len() == 1 {
+            if let Ok(arr) = unsafe { root.FindAll(TreeScope_Descendants, &cond) } {
+                let len = unsafe { arr.Length().unwrap_or(0) };
+                let mut added = 0usize;
+                let mut i = 0i32;
+                while i < len && added < 18 {
+                    let el = match unsafe { arr.GetElement(i) } {
+                        Ok(e) => e,
+                        Err(_) => {
+                            i += 1;
+                            continue;
+                        }
+                    };
+                    i += 1;
+                    if unsafe { el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) } {
+                        continue;
+                    }
+                    let ctid = unsafe { el.CurrentControlType().map(|c| c.0).unwrap_or(0) };
+                    let Some(tname) = ct_name(ctid) else { continue };
+                    if !matches!(tname, "MenuBar" | "ToolBar" | "TabItem" | "Document" | "Edit" | "Group" | "MenuItem" | "Button") {
+                        continue;
+                    }
+                    let r = unsafe { el.CurrentBoundingRectangle().unwrap_or_default() };
+                    let rw = r.right - r.left;
+                    let rh = r.bottom - r.top;
+                    if rw < 24 || rh < 14 {
+                        continue;
+                    }
+                    let lbl = unsafe { element_label(&el) }.trim().to_string();
+                    if lbl.is_empty() && !matches!(tname, "MenuBar" | "ToolBar" | "Document") {
+                        continue;
+                    }
+                    let rx = ((r.left - sx) as f64 / sw as f64).clamp(0.0, 1.0);
+                    let ry = ((r.top - sy) as f64 / sh as f64).clamp(0.0, 1.0);
+                    let rwf = (rw as f64 / sw as f64).clamp(0.01, 1.0);
+                    let rhf = (rh as f64 / sh as f64).clamp(0.01, 1.0);
+                    lines.push(format!(
+                        "  [{}] \"{}\" at=[{:.3},{:.3}] size=[{:.3},{:.3}]",
+                        tname,
+                        lbl.chars().take(48).collect::<String>(),
+                        rx,
+                        ry,
+                        rwf,
+                        rhf
+                    ));
+                    added += 1;
+                }
+            }
+        }
+    }
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
 pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<String> {
     let uia = uia()?;
     let (root, winname) = unsafe { target_window(&uia)? };
@@ -633,6 +887,7 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<S
     let arr = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
     let len = unsafe { arr.Length().ok()? };
     let q = name.trim().to_lowercase();
+    let syns = ui_symbol_synonyms(&q);
     let want = want_type.trim().to_lowercase();
 
     let mut best: Option<(i32, IUIAutomationElement, String, String)> = None;
@@ -654,28 +909,34 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<S
         if !want.is_empty() && !tname.eq_ignore_ascii_case(&want) {
             continue;
         }
-        let label = unsafe { element_label(&el) };
-        let label = label.trim().to_string();
-        if label.is_empty() {
+        let label = unsafe { element_label(&el) }.trim().to_string();
+        let aid = unsafe {
+            el.CurrentAutomationId()
+                .map(|b| b.to_string().trim().to_lowercase())
+                .unwrap_or_default()
+        };
+        if label.is_empty() && aid.is_empty() {
             continue;
         }
         let nl = label.to_lowercase();
-        let s = if nl == q {
-            0
-        } else if nl.starts_with(&q) {
-            1
-        } else if nl.contains(&q) {
-            2
-        } else {
-            99
-        };
+        let mut s = 99i32;
+        for cand in &syns {
+            if (!nl.is_empty() && nl == *cand) || (!aid.is_empty() && aid == *cand) {
+                s = s.min(0);
+            } else if !nl.is_empty() && nl.starts_with(cand) {
+                s = s.min(1);
+            } else if (!nl.is_empty() && nl.contains(cand)) || (!aid.is_empty() && aid.contains(cand) && cand.len() >= 3) {
+                s = s.min(2);
+            }
+        }
         if s < 99 {
             let better = match &best {
                 Some((bs, ..)) => s < *bs,
                 None => true,
             };
             if better {
-                best = Some((s, el.clone(), tname.to_string(), label.clone()));
+                let disp = if label.is_empty() { aid } else { label };
+                best = Some((s, el.clone(), tname.to_string(), disp));
                 if s == 0 {
                     break;
                 }
