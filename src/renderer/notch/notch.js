@@ -828,7 +828,7 @@ function reportHitRegion() {
       maxBottom = Math.max(maxBottom, r.bottom);
     }
     if (maxExt <= 0 || maxBottom <= 0) return;
-    g.setNotchHitRegion({ x: 0, y: 0, w: Math.ceil(maxExt * 2), h: Math.ceil(maxBottom) }).catch(() => {});
+    g.setNotchHitRegion({ x: 0, y: 0, w: Math.ceil(maxExt * 2 + 12), h: Math.ceil(maxBottom + 6) }).catch(() => {});
   });
 }
 try {

@@ -70,8 +70,10 @@ pub fn set_notch_region(app: &AppHandle, _x: f64, _y: f64, w: f64, h: f64) {
         return;
     }
     let b = primary_bounds(app);
-    let new_w = w.clamp(100.0, b.w);
-    let new_h = h.clamp(11.0, (b.h - 20.0).max(60.0));
+    // Keep a small transparent breathing margin around the pill so rounded corners,
+    // bump scaleX(1.08), and spring overshoot never clip into a flat rectangle.
+    let new_w = (w + 18.0).clamp(136.0, b.w);
+    let new_h = (h + 12.0).clamp(24.0, (b.h - 20.0).max(60.0));
     let new_x = (b.x + (b.w - new_w) / 2.0).round();
     if let Some(notch) = app.get_webview_window("notch") {
         strip_dwm_frame(&notch);
@@ -291,6 +293,21 @@ fn hwnd_of(win: &WebviewWindow) -> Option<windows::Win32::Foundation::HWND> {
 
 #[cfg(windows)]
 pub fn strip_dwm_frame(win: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER,
+        WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
+        WS_EX_WINDOWEDGE, WS_THICKFRAME,
+    };
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(
@@ -299,18 +316,57 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
             pv_attribute: *const core::ffi::c_void,
             cb_attribute: u32,
         ) -> i32;
+        fn DwmExtendFrameIntoClientArea(
+            hwnd: *mut core::ffi::c_void,
+            p_mar_inset: *const Margins,
+        ) -> i32;
     }
+
     if let Some(h) = hwnd_of(win) {
         unsafe {
-            let ncrp_disabled: u32 = 1; // DWMNCRP_DISABLED
+            // Strip any residual Win32 border/thickframe bits tao adds, without disabling DWM
+            // composition (DWMNCRP_DISABLED forces classic Windows fallback borders!).
+            let style = GetWindowLongPtrW(h, GWL_STYLE);
+            let clean_style = style
+                & !((WS_CAPTION.0 | WS_THICKFRAME.0 | WS_BORDER.0 | WS_DLGFRAME.0) as isize);
+            if clean_style != style {
+                SetWindowLongPtrW(h, GWL_STYLE, clean_style);
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                let clean_ex = ex
+                    & !((WS_EX_DLGMODALFRAME.0
+                        | WS_EX_WINDOWEDGE.0
+                        | WS_EX_CLIENTEDGE.0
+                        | WS_EX_STATICEDGE.0) as isize);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, clean_ex);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+
+            // Keep DWM composition enabled (DWMNCRP_USEWINDOWSTYLE = 0) with sheet-of-glass
+            // margins (-1) for per-pixel WebView2 alpha and zero DWM border/shadow/backdrop.
+            let ncrp_default: u32 = 0; // DWMNCRP_USEWINDOWSTYLE
             let corner_do_not_round: u32 = 1; // DWMWCP_DONOTROUND
             let color_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
             let backdrop_none: u32 = 1; // DWMSBT_NONE
             let sz = std::mem::size_of::<u32>() as u32;
-            let _ = DwmSetWindowAttribute(h.0, 2, &ncrp_disabled as *const _ as *const _, sz);
+            let _ = DwmSetWindowAttribute(h.0, 2, &ncrp_default as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 33, &corner_do_not_round as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 34, &color_none as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 38, &backdrop_none as *const _ as *const _, sz);
+            let margins = Margins {
+                cx_left_width: -1,
+                cx_right_width: -1,
+                cy_top_height: -1,
+                cy_bottom_height: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(h.0, &margins);
         }
     }
 }

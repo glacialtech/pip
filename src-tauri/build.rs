@@ -18,6 +18,8 @@ fn main() {
     generated.push_str("];\n");
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(output.join("bundled_skills.rs"), generated).expect("write embedded skills");
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.png");
     tauri_build::build();
 }
 

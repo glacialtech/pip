@@ -57,7 +57,7 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
     if app.get_webview_window(label).is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+    let mut wb = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("pip")
         .decorations(false)
         .transparent(true)
@@ -70,8 +70,11 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
         .visible(false)
         .focused(false)
         .additional_browser_args("--js-flags=--max-old-space-size=128 --enable-features=TrimOnMemoryPressure --disable-features=msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad")
-        .initialization_script(SHIM)
-        .build()?;
+        .initialization_script(SHIM);
+    if let Some(ic) = app.default_window_icon() {
+        wb = wb.icon(ic.clone())?;
+    }
+    wb.build()?;
     Ok(())
 }
 

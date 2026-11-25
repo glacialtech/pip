@@ -1,5 +1,5 @@
 /* Settings: calm neutral greys, plain icons, uppercase section labels, rows grouped in cards. */
-.settings-view { position: absolute; inset: 0; z-index: 20; display: grid; grid-template-columns: 208px minmax(0,1fr); background: var(--m3-surface); }
+.settings-view { position: absolute; inset: 0; z-index: 20; display: grid; grid-template-columns: 208px minmax(0,1fr); background: var(--m3-surface); border-radius: 0 0 22px 22px; overflow: hidden; border: 0; outline: 0; }
 .settings-view.hidden { display: none; }
 
 /* ---------- nav ---------- */

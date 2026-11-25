@@ -22,7 +22,7 @@ svg { flex: 0 0 auto; }
 }
 .notch.bump { animation: bump .5s cubic-bezier(.2,1.4,.3,1); }
 .notch.instant, .notch.instant * { transition: none !important; }
-.notch.expanded { width: 480px; height: 188px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.notch.expanded { width: 480px; height: 188px; top: 0; background: #000; border-radius: 0 0 28px 28px; box-shadow: none; }
 .notch.expanded.quick-active { width: 660px; height: 196px; border-radius: 0 0 32px 32px; }
 
 /* Collapsed = a plain black bar with no content; its only job is to open the notch. */
