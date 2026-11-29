@@ -115,19 +115,21 @@ function main() {
   const assets = [winZip, linuxTar, bootstrapperExe, path.join(ROOT, 'install.sh')].filter((p) => p && fs.existsSync(p));
 
   const notes = [
-    `**pip ${version} — say it, pip does it.**`,
+    `## pip ${version}`,
     '',
-    'A voice-first AI desktop companion for Windows and Linux, built in Rust + Tauri 2.',
+    '_say it, pip does it._',
     '',
     '### Install',
     '',
-    '**Windows:** download `bootstrapper.exe` below and run it (installs per-user, adds a Start Menu shortcut, launches pip).',
+    '**Windows** — download **`bootstrapper.exe`** below and run it. Installs per-user (no admin), adds a Start Menu shortcut, and launches pip. Run it again anytime to update.',
     '',
-    `**Linux:** \`curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash\``,
+    '**Linux**',
+    '',
+    '```bash',
+    `curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash`,
+    '```',
     '',
     'Or grab the archive for your OS from the assets and run `pip`.',
-    '',
-    'Made by **glacial softworks** · https://discord.gg/glacial',
   ].join('\n');
 
   if (fs.existsSync(path.join(ROOT, '.git')) && has('git')) {
