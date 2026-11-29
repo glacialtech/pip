@@ -32,7 +32,7 @@ static DEFAULTS: Lazy<Value> = Lazy::new(|| {
         "assistantName": "pip",
         "api": api,
         "vision": { "mode": "auto", "localModel": "qwen2.5vl:7b" },
-        "awareness": { "mode": "voice", "hideFromCapture": true },
+        "awareness": { "mode": "voice", "hideFromCapture": false },
         "stt": { "mode": "api", "baseUrl": "http://127.0.0.1:8123", "apiKey": "", "model": "whisper-1", "transcribePath": "/v1/audio/transcriptions", "language": "en", "partials": true },
         "tts": { "mode": "api", "baseUrl": "http://127.0.0.1:8124", "apiKey": "", "model": "kokoro", "voice": "af_heart", "format": "wav", "speechPath": "/v1/audio/speech" },
         "voice": { "enabled": true, "voiceName": "", "rate": 1.0, "pitch": 1.0, "inputDeviceId": "", "streamSentences": true },

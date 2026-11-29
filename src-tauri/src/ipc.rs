@@ -25,6 +25,7 @@ pub async fn settings_set(payload: Value, state: State<'_, AppState>, app: AppHa
     let next = state.config.lock().set(payload);
     let _ = app.emit("settings:changed", &next);
     let raw = state.config.lock().raw();
+    crate::windows::apply_capture_protection(&app, &raw);
     crate::ollama::sync_ollama(&raw).await;
     Ok(next)
 }

@@ -79,9 +79,18 @@ fn place(win: &WebviewWindow, bb: Bounds) {
 }
 
 pub fn capture_preferred(cfg: &Value) -> bool {
-    let hide = cfg.pointer("/awareness/hideFromCapture").and_then(|v| v.as_bool()).unwrap_or(true);
+    let hide = cfg.pointer("/awareness/hideFromCapture").and_then(|v| v.as_bool()).unwrap_or(false);
     let show_in_rec = cfg.pointer("/overlay/showInScreenRecordings").and_then(|v| v.as_bool()).unwrap_or(false);
     hide && !show_in_rec
+}
+
+pub fn apply_capture_protection(app: &AppHandle, cfg: &Value) {
+    let protect = capture_preferred(cfg);
+    for label in ["home", "notch", "companion", "board"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_content_protected(protect);
+        }
+    }
 }
 
 pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
