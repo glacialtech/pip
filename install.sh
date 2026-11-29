@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="rinfys/pip"
+REPO="glacialtech/pip"
 ASSET="Pip-linux-x64.tar.gz"
 URL="https://github.com/$REPO/releases/latest/download/$ASSET"
 

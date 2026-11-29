@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter};
 
-const REPO: &str = "rinfys/pip";
+const REPO: &str = "glacialtech/pip";
 const ASSET: &str = "Pip-windows-x64.zip";
 const VERSION_MARKER: &str = ".pip-version";
 
@@ -355,7 +355,7 @@ async fn do_install(app: &AppHandle, repair: bool) -> anyhow::Result<()> {
         serde_json::json!({
             "percent": 11,
             "title": "Checking the latest release…",
-            "subtitle": "github.com/rinfys/pip",
+            "subtitle": "github.com/glacialtech/pip",
             "log": "> fetching latest release tag"
         }),
     );

@@ -64,18 +64,18 @@ pip is built and tested primarily on **Windows 11**. A **Linux (X11)** build is 
 
 ## Quick start (Windows)
 
-Grab **`bootstrapper.exe`** from the [latest release](https://github.com/rinfys/pip/releases/latest) and run it. It installs pip per-user (no admin), drops a Start Menu shortcut, and launches it — run it again any time to update in place.
+Grab **`bootstrapper.exe`** from the [latest release](https://github.com/glacialtech/pip/releases/latest) and run it. It installs pip per-user (no admin), drops a Start Menu shortcut, and launches it — run it again any time to update in place.
 
 Rather use the terminal? This one-liner still works:
 
 ```powershell
-irm https://raw.githubusercontent.com/rinfys/pip/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/glacialtech/pip/main/install.ps1 | iex
 ```
 
 Or just unzip it yourself:
 
 ```powershell
-Invoke-WebRequest https://github.com/rinfys/pip/releases/latest/download/Pip-windows-x64.zip -OutFile pip.zip
+Invoke-WebRequest https://github.com/glacialtech/pip/releases/latest/download/Pip-windows-x64.zip -OutFile pip.zip
 Expand-Archive pip.zip -DestinationPath pip
 .\pip\pip.exe
 ```
@@ -97,7 +97,7 @@ You'll want:
 Install Rust with the **MSVC** toolchain (the Visual Studio C++ Build Tools) and make sure **WebView2** is present (it ships with Windows 11).
 
 ```powershell
-git clone https://github.com/rinfys/pip.git
+git clone https://github.com/glacialtech/pip.git
 cd pip
 
 # Run straight from source (debug):
@@ -137,7 +137,7 @@ sudo apt install -y \
 Then:
 
 ```bash
-git clone https://github.com/rinfys/pip.git
+git clone https://github.com/glacialtech/pip.git
 cd pip
 
 # Run from source:

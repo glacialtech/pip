@@ -1,7 +1,7 @@
 #Requires -Version 5
 $ErrorActionPreference = 'Stop'
 
-$Repo = 'rinfys/pip'
+$Repo = 'glacialtech/pip'
 $Asset = 'Pip-windows-x64.zip'
 $Url = "https://github.com/$Repo/releases/latest/download/$Asset"
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Pip'

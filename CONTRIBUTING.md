@@ -13,7 +13,7 @@ Thanks for your interest! Pip is built in **Rust & Tauri 2** (`src-tauri/` + `ru
 ## Setup & running
 
 ```powershell
-git clone https://github.com/rinfys/pip.git
+git clone https://github.com/glacialtech/pip.git
 cd pip
 cargo run --manifest-path src-tauri/Cargo.toml
 ```

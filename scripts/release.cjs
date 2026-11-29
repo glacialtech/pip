@@ -13,7 +13,7 @@ function readRepo() {
     const m = url.match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/);
     if (m) return m[1];
   } catch {}
-  return 'rinfys/pip';
+  return 'glacialtech/pip';
 }
 
 function run(cmd, args, opts = {}) {
