@@ -1,6 +1,6 @@
 [package]
 name = "pip"
-version = "0.1.1"
+version = "0.1.2"
 description = "pip — a voice-first AI desktop companion (your own backend, your own data)."
 authors = ["pip"]
 edition = "2021"
