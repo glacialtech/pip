@@ -120,11 +120,25 @@ pub fn win_toggleMaximize(app: AppHandle) -> R {
     Ok(Value::Null)
 }
 
-#[tauri::command]
-pub fn app_quit(app: AppHandle) -> R {
+pub fn quit_immediately(app: &AppHandle) {
+    // 1. Hide every window immediately so Pip disappears off screen in < 5ms
+    for label in ["notch", "home", "companion", "board"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.hide();
+        }
+    }
+    // 2. Non-blocking cleanup of native helper + audio/Ollama sidecars
+    stop_active_guide_watcher();
+    crate::desktop::stop_native_daemon();
     crate::audio::stop_sidecars();
     crate::ollama::stop_started_ollama();
-    app.exit(0);
+    // 3. Terminate immediately without blocking for seconds in WebView2 COM teardown
+    std::process::exit(0);
+}
+
+#[tauri::command]
+pub fn app_quit(app: AppHandle) -> R {
+    quit_immediately(&app);
     Ok(Value::Null)
 }
 
@@ -135,6 +149,7 @@ pub fn island_hit(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     if state.runtime.lock().island_open {
         if let Some(home) = app.get_webview_window("home") {
             let _ = home.set_ignore_cursor_events(!inside);
+            crate::windows::strip_dwm_frame(&home);
         }
     }
     Ok(Value::Null)

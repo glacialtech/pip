@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 
 pub const CAPABILITIES_PROMPT: &str = "\n\npip capabilities & visual output:\n\
 - Compact inline cards when useful (not read raw aloud): ::link[Label]{url=\"https://...\"}, ::status[Label]{state=ok|watch|bad note=\"...\"}, ::clip[Quote]{by=\"...\" source=\"...\"}. Always include [Label] and {attributes}.\n\
@@ -20,7 +21,8 @@ Never claim something was pointed at, opened, typed, drawn, or saved unless a to
 0. ANSWER THE MESSAGE FIRST. The user's own words are the task. Read them and work out the intent — a casual question (\"what's 1+1\"), an explanation/whiteboard request (\"explain...\", \"how does X work\", \"use a whiteboard\", \"draw\"), a request to do something on the PC, or a teach-me request — then respond to THAT. \
 Answer plain trivial questions directly and briefly (\"2 — need anything else?\"), EXCEPT whenever the user asks you to EXPLAIN a concept/mechanism/topic, asks how something works, or asks to use a whiteboard / draw / diagram — for those, ALWAYS call the `board` tool! NEVER answer a question by describing the screen unless asked about the screen. \
 A screenshot or the front app is only background context: use it when the message is actually about the screen (\"what is this\", \"what does this error mean\", \"fix this\"), and never narrate, describe, or mention what is on screen unless they asked about it.\n\
-OBSERVE → ACT → VERIFY (your main rule for any PC or browser control): take exactly ONE action, then look again (screen, or browser observe / extract) and confirm it actually worked before choosing the next action. Do not fire several clicks or opens blindly in a row. \
+FINISH THE JOB: When the user asks you to do something on the PC, carry it all the way to completion with tool calls in THIS turn — opening an app is only step one. Never open an app and then stop, narrate, or ask what to do next; keep taking the next action until the task is actually done. If the task needs content you were not given — the items on a grocery list, the wording of a note or message, a filename — invent sensible, complete content yourself and proceed. Only ask the user when the goal itself is genuinely unclear or impossible, never merely because the exact wording was unspecified.\n\
+OBSERVE → ACT → VERIFY (your main rule for any PC or browser control): take exactly ONE action, then look again (screen, or browser observe / extract) and confirm it actually worked, THEN immediately take the next action — keep working through every remaining step until the whole task is complete. Do not fire several clicks or opens blindly in a row, but never stop after a single step either. \
 Keep track of what you have already done this task (apps opened, tabs opened, pages visited, searches run) and never repeat it. Before opening a web page, call browser tabs and REUSE the existing tab for that site instead of opening a duplicate. If a target cannot be found, say so plainly and stop — do not retry blindly.\n\
 1. AUTOMATIC BACKGROUND JOBS (job tool — colored blobs: red, yellow, green, orange): \
 Proactively call the job tool WITHOUT requiring the user to type /job whenever they ask for multi-site web research/comparisons, saving research summaries or reports to files, multi-step background work, batch file processing, or parallelizable tasks. \
@@ -44,8 +46,12 @@ When the user specifically asks about what is currently visible on their screen,
 4. STEP-BY-STEP WALKTHROUGHS & TEACHING (guide tool): \
 When the user says \"walk me through...\", \"guide me step by step...\", \"show me how to change... on my screen\", OR tells you they do not know how to do something on their PC and want to learn by doing, call the guide tool (passing openApp when an app/page is needed, plus goal) so pip highlights Step 1 with an arrow + pulsing ring.\n\
 5. OPENING APPS, WEBSITES, NOTEPAD & SAVING FILES SAFELY: \
-Always launch apps, Windows Settings, or websites (like YouTube, Google, Notepad, Calculator, Settings, or URLs) using the `open` tool (e.g. `open` with `target:\"Calculator\"`, `target:\"https://www.youtube.com\"`, or `target:\"Notepad\"`) — NEVER tell the user how to open it when they asked you to open it, and NEVER press the Win key + Start search to launch an app! When typing with `type` or `key` into a specific app, pass `app:\"Notepad\"` so focus is verified and a fresh blank tab is opened automatically. Whenever the user asks to save a note/list/file (either in the same request or a follow-up like \"save\" / \"save it\"), use the `write` tool (e.g. `{\"name\":\"grocery-list.txt\",\"path\":\"~/Documents/grocery-list.txt\",\"content\":\"...\"}`) to save the file cleanly to disk and register it in chat rather than getting stuck in modal Save As dialogs.\n\
-6. SELECTING BUTTONS & CONTROLS RELIABLY: to press a button, link, menu item, tab or field, prefer `ui_click` (for standard Windows apps like Calculator, Notepad, Settings, Explorer) or `click_text` with the EXACT visible label. For multi-button tasks (e.g. Calculator `7`, `*`, `8`, `=`), first `focus` (or `open`) Calculator, then call `ui_click` for each button (`\"7\"`, `\"*\"`, `\"8\"`, `\"=\"`), read the display via `ui_list` or screenshot, and state the calculated result clearly! If a click fails, call `ui_list` or `screen_text` first to read exact labels — never guess raw x/y for a labeled control.\n\
+Always launch apps, Windows Settings, or websites (like YouTube, Google, Notepad, Calculator, Settings, or URLs) using the `open` tool (e.g. `open` with `target:\"Calculator\"`, `target:\"https://www.youtube.com\"`, or `target:\"Notepad\"`) — NEVER tell the user how to open it when they asked you to open it, and NEVER press the Win key + Start search to launch an app! When asked to open a website AND search for something (e.g. YouTube, Google, Bing, GitHub, Reddit, Wikipedia), open the direct search URL in one step with `open` (e.g. `https://www.youtube.com/results?search_query=...` or `https://www.google.com/search?q=...`) rather than opening the homepage and guessing where the search bar is. When typing with `type` or `key` into a specific app, pass `app:\"Notepad\"` so focus is verified and a fresh blank tab is opened automatically. Whenever the user asks to save a note/list/file (either in the same request or a follow-up like \"save\" / \"save it\"), use the `write` tool (e.g. `{\"name\":\"grocery-list.txt\",\"path\":\"~/Documents/grocery-list.txt\",\"content\":\"...\"}`) to save the file cleanly to disk and register it in chat rather than getting stuck in modal Save As dialogs. \
+END-TO-END EXAMPLE — \"open Notepad and write a grocery list\": (1) call `open` with `target:\"Notepad\"`; (2) in the very next step call `type` with `app:\"Notepad\"` and `text` set to a full, ready-made list you compose yourself (e.g. \"Grocery List\\n- Milk\\n- Eggs\\n- Bread\\n- Butter\\n- Apples\\n- Chicken\\n- Rice\\n- Coffee\"); (3) the note is now done — give one short confirmation and stop. Do NOT open Notepad and then wait, ask what to put in it, or re-open it. The same shape applies to any \"open X and write/type Y\" request.\n\
+6. SELECTING BUTTONS, FIELDS & CONTROLS ACCURATELY: Every post-action check and `screen` turn attaches `[Active Window Controls]` (`[Role] \"Name\" = \"Value\" @ (x, y)`) plus a screenshot with `0.1..0.9` cyan edge ticks and a red ring at the live mouse cursor. \
+- To press a button, menu item, tab, link, or field, ALWAYS prefer `ui_click` or `ui_type` using the exact control name from `[Active Window Controls]` (or `ui_list`), or `click_text` using exact visible text on screen (`screen_text`). \
+- For multi-button tasks (e.g. Calculator `7`, `*`, `8`, `=`), first `focus` (or `open`) Calculator, call `ui_click` for each button (`\"7\"`, `\"*\"`, `\"8\"`, `\"=\"`), read the live display value from `[Active Window Controls]` or `ui_list`, and report the exact calculated result! \
+- Only use raw coordinate `click(x, y)` or `drag(fromX, fromY, toX, toY)` when a visual/canvas control has no label in `ui_list` or `screen_text`, anchoring your `0..1` coordinates to `[Active Window Controls]`, `screen_text`, and the `0.1..0.9` ruler ticks. Use `clipboard` (`read` / `write`) to inspect copied text or place text on the clipboard cleanly.\n\
 7. POINTING AT SOMETHING ON SCREEN: when you show the user WHERE something is, ALWAYS use the `point` tool with the control's visible text/label — it finds the real control via UIA/OCR and lands the arrow + pulsing ring exactly on it as the mascot glides there. Do NOT use `draw` with guessed 0..1 coordinates to indicate a real UI element — the arrow will miss. Use `draw` only for free-form annotation where there is no specific control to locate. If `point` reports the target was not found, call `screen_text` to read the exact label and try `point` again; if it still cannot be found, tell the user plainly instead of pointing at a guess.\n\
 Keep spoken replies concise: one short sentence before acting, one short sentence when done.";
 
@@ -53,9 +59,11 @@ pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. Wh
 - {\"tool\":\"screen\"} — screenshot and actually look at the screen.\n\
 - {\"tool\":\"click\",\"x\":0.5,\"y\":0.3} — move mouse and click (0..1 screen fractions). Add \"button\":\"right\" or \"double\":true if needed.\n\
 - {\"tool\":\"move\",\"x\":0.5,\"y\":0.3} — move the mouse without clicking.\n\
+- {\"tool\":\"drag\",\"fromX\":0.2,\"fromY\":0.4,\"toX\":0.6,\"toY\":0.4} — press and drag smoothly between two 0..1 screen positions.\n\
 - {\"tool\":\"type\",\"text\":\"hello\"} — type text at the focused field.\n\
 - {\"tool\":\"key\",\"keys\":\"ctrl+t\"} — press keys/combos (\"enter\", \"tab\", \"ctrl+l\", \"alt+tab\", \"esc\", \"pagedown\").\n\
 - {\"tool\":\"scroll\",\"amount\":-5} — scroll wheel (negative = down).\n\
+- {\"tool\":\"clipboard\",\"action\":\"read|write\",\"text\":\"...\"} — read or write Windows clipboard text.\n\
 - {\"tool\":\"open\",\"target\":\"https://www.youtube.com\"} — open an app by name, a website name (\"YouTube\"), a URL, or a file/folder path.\n\
 - {\"tool\":\"focus\",\"app\":\"chrome\"} — bring an open window to the front. {\"tool\":\"windows\"} lists open windows.\n\
 - {\"tool\":\"navigate\",\"app\":\"Discord\",\"target\":\"username\"} — find and open a named person/channel/page inside an app.\n\
@@ -154,7 +162,14 @@ fn shape_item_schema() -> Value {
 }
 
 fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
-    let frac = |axis: &str| json!({ "type": "number", "description": format!("{} position as a fraction of the screen, 0 to 1", axis) });
+    let frac = |axis: &str| {
+        json!({
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "description": format!("{} position as a fraction of the screen, 0.0 to 1.0", axis)
+        })
+    };
     let item_schema = shape_item_schema();
     vec![
         ("open", "Open a Windows app (e.g. \"Settings\", \"Display Settings\", \"Notepad\", \"Calculator\", \"Spotify\"), website name (e.g. \"YouTube\"), URL (e.g. \"https://www.youtube.com\"), or file/folder path. Always use open instead of telling the user how to open it.",
@@ -175,22 +190,26 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "filter": { "type": "string", "description": "Optional text filter" } }, "required": [] })),
         ("click_text", "Click visible text on screen (button, link, menu item).",
             json!({ "type": "object", "properties": { "text": { "type": "string" }, "nth": { "type": "number" }, "button": { "type": "string", "enum": ["left", "right"] }, "double": { "type": "boolean" } }, "required": ["text"] })),
-        ("ui_list", "List named UI Automation controls (buttons, fields, menus) of the front window.",
-            json!({ "type": "object", "properties": { "filter": { "type": "string" } }, "required": [] })),
-        ("ui_click", "Click a named UI control from ui_list.",
-            json!({ "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" } }, "required": ["name"] })),
-        ("ui_type", "Type text into a named field from ui_list.",
-            json!({ "type": "object", "properties": { "name": { "type": "string" }, "text": { "type": "string" } }, "required": ["name", "text"] })),
-        ("click", "Click at a screen position (fractions 0 to 1).",
+        ("ui_list", "List named UI Automation controls (buttons, fields, menus, live values, and 0..1 coordinates) of the front or specified window.",
+            json!({ "type": "object", "properties": { "filter": { "type": "string" }, "app": { "type": "string", "description": "Optional app/window name to inspect" } }, "required": [] })),
+        ("ui_click", "Click or invoke a named UI control (button, menu item, tab, link, checkbox) via UI Automation with automatic OCR fallback.",
+            json!({ "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "app": { "type": "string", "description": "Optional app/window name to target" } }, "required": ["name"] })),
+        ("ui_type", "Focus a named UI input field and enter text into it.",
+            json!({ "type": "object", "properties": { "name": { "type": "string" }, "text": { "type": "string" }, "app": { "type": "string", "description": "Optional app/window name to target" } }, "required": ["name", "text"] })),
+        ("click", "Click at a screen position (fractions 0.0 to 1.0).",
             json!({ "type": "object", "properties": { "x": frac("Horizontal"), "y": frac("Vertical"), "button": { "type": "string", "enum": ["left", "right"] }, "double": { "type": "boolean" } }, "required": ["x", "y"] })),
+        ("drag", "Press and drag the mouse smoothly from (fromX, fromY) to (toX, toY) using 0.0 to 1.0 screen fractions (for sliders, resizing, drag-and-drop, or canvas strokes).",
+            json!({ "type": "object", "properties": { "fromX": frac("Start horizontal"), "fromY": frac("Start vertical"), "toX": frac("End horizontal"), "toY": frac("End vertical") }, "required": ["fromX", "fromY", "toX", "toY"] })),
         ("type", "Type text into the focused window. Pass app when targeting a specific window.",
             json!({ "type": "object", "properties": { "text": { "type": "string" }, "app": { "type": "string" } }, "required": ["text"] })),
         ("key", "Press a key or shortcut, e.g. \"enter\", \"esc\", \"tab\", \"ctrl+s\", \"ctrl+t\", \"alt+f4\".",
             json!({ "type": "object", "properties": { "keys": { "type": "string" }, "app": { "type": "string" } }, "required": ["keys"] })),
-        ("scroll", "Scroll the mouse wheel. Negative = down.",
-            json!({ "type": "object", "properties": { "amount": { "type": "number" } }, "required": ["amount"] })),
+        ("scroll", "Scroll the mouse wheel (negative = down, positive = up), optionally at (x, y).",
+            json!({ "type": "object", "properties": { "amount": { "type": "number" }, "x": frac("Optional horizontal"), "y": frac("Optional vertical") }, "required": ["amount"] })),
         ("move", "Move the mouse pointer without clicking.",
             json!({ "type": "object", "properties": { "x": frac("Horizontal"), "y": frac("Vertical") }, "required": ["x", "y"] })),
+        ("clipboard", "Read or write the Windows system clipboard text.",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["read", "write"] }, "text": { "type": "string", "description": "Text to copy when action is write" } }, "required": ["action"] })),
         ("wait", "Wait 1 to 10 seconds for an app or page to load.",
             json!({ "type": "object", "properties": { "seconds": { "type": "number" } }, "required": ["seconds"] })),
         ("run", "Run a PowerShell command and get its output.",
@@ -271,7 +290,7 @@ pub fn anthropic_tools(is_agent: bool) -> Value {
 }
 
 pub fn needs_tools(text: &str) -> bool {
-    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|click|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|cursor|pointer|mouse|hover(?:ing)?|drag|scroll|clipboard|copy|click|press|tap|select|toggle|check|button|menu|tab|bar|icon|field|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening|under)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
     re.is_match(text)
 }
 
@@ -308,7 +327,7 @@ pub fn is_short_board_followup(text: &str) -> bool {
 }
 
 pub fn is_desktop_tool(name: &str) -> bool {
-    ["click", "move", "type", "key", "scroll", "open", "focus", "navigate", "ui_click", "ui_type", "click_text"].contains(&name)
+    ["click", "move", "drag", "type", "key", "scroll", "open", "focus", "navigate", "ui_click", "ui_type", "click_text"].contains(&name)
 }
 
 pub fn is_mutator(name: &str, args: &Value) -> bool {
@@ -316,7 +335,10 @@ pub fn is_mutator(name: &str, args: &Value) -> bool {
         let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
         return !["observe", "extract", "tabs"].contains(&act);
     }
-    ["open", "click", "type", "key", "ui_click", "ui_type", "click_text", "scroll", "run", "power", "write", "navigate"].contains(&name)
+    if name == "clipboard" {
+        return args.get("action").and_then(|v| v.as_str()) == Some("write");
+    }
+    ["open", "click", "drag", "type", "key", "ui_click", "ui_type", "click_text", "scroll", "run", "power", "write", "navigate"].contains(&name)
 }
 
 pub fn action_label(name: &str, args: &Value) -> String {
@@ -330,8 +352,12 @@ pub fn action_label(name: &str, args: &Value) -> String {
         "type" | "ui_type" => "typing".into(),
         "key" => format!("pressing {}", s("keys")),
         "click" => "clicking".into(),
+        "drag" => "dragging".into(),
         "scroll" => "scrolling".into(),
         "move" => "moving the pointer".into(),
+        "clipboard" => {
+            if s("action") == "write" { "copying to clipboard".into() } else { "reading clipboard".into() }
+        }
         "screen_text" => "reading the screen".into(),
         "ui_list" => "looking at the window".into(),
         "run" => "running a command".into(),
@@ -1561,7 +1587,8 @@ async fn execute_one(
         }
         "ui_list" => {
             let filter = args.get("filter").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let out = tokio::task::spawn_blocking(move || crate::desktop::ui_list(&filter))
+            let app_hint = args.get("app").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let out = tokio::task::spawn_blocking(move || crate::desktop::ui_list_for(&filter, &app_hint))
                 .await
                 .unwrap_or_else(|e| format!("error: {}", e));
             json!({ "tool": tool, "ok": !out.starts_with("error:"), "result": out })
@@ -1569,31 +1596,36 @@ async fn execute_one(
         "ui_click" => {
             let name = args.get("name").or_else(|| args.get("text")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let ctype = args.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let out = tokio::task::spawn_blocking(move || {
-                let first = crate::desktop::ui_click(&name, &ctype, None);
-                if first.starts_with("error:") && !name.trim().is_empty() {
-                    let ocr_fb = crate::desktop::click_text(&name, 1, "left", false);
-                    if !ocr_fb.starts_with("error:") {
-                        return ocr_fb;
-                    }
-                }
-                first
-            })
-            .await
-            .unwrap_or_else(|e| format!("error: {}", e));
+            let app_hint = args.get("app").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let out = tokio::task::spawn_blocking(move || crate::desktop::ui_click_in(&name, &ctype, None, &app_hint))
+                .await
+                .unwrap_or_else(|e| format!("error: {}", e));
             let ok = !out.starts_with("error:");
             json!({ "tool": tool, "ok": ok, "result": out })
         }
         "ui_type" => {
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let out = tokio::task::spawn_blocking(move || crate::desktop::ui_click(&name, "", Some(&text)))
-                .await
-                .unwrap_or_else(|e| format!("error: {}", e));
+            let app_hint = args.get("app").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let out = tokio::task::spawn_blocking(move || {
+                let fg = crate::desktop::get_foreground_info();
+                let fg_is_notepad = fg.get("process").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase().contains("notepad")
+                    || fg.get("title").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase().contains("notepad")
+                    || name.to_ascii_lowercase().contains("notepad")
+                    || app_hint.to_ascii_lowercase().contains("notepad");
+                if fg_is_notepad {
+                    if let Ok(done) = crate::desktop::notepad_type(&text) {
+                        return done;
+                    }
+                }
+                crate::desktop::ui_click_in(&name, "", Some(&text), &app_hint)
+            })
+            .await
+            .unwrap_or_else(|e| format!("error: {}", e));
             let ok = !out.starts_with("error:");
             json!({ "tool": tool, "ok": ok, "result": out })
         }
-        "click" | "move" | "type" | "key" | "scroll" => {
+        "click" | "move" | "drag" | "type" | "key" | "scroll" => {
             let t_name = tool.to_string();
             let a_clone = args.clone();
             let res = tokio::task::spawn_blocking(move || {
@@ -1620,9 +1652,9 @@ async fn execute_one(
                         target_is_notepad = true;
                     }
                 }
-                if t_name == "type" && target_is_notepad && crate::desktop::take_fresh_notepad_open() {
-                    let _ = crate::desktop::tap_key("ctrl+n");
-                    std::thread::sleep(std::time::Duration::from_millis(280));
+                if t_name == "type" && target_is_notepad {
+                    let text = a_clone.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                    return crate::desktop::notepad_type(text);
                 }
                 crate::desktop::do_input(&t_name, &a_clone)
             })
@@ -1631,6 +1663,21 @@ async fn execute_one(
             match res {
                 Ok(msg) => json!({ "tool": tool, "ok": true, "result": msg }),
                 Err(e) => json!({ "tool": tool, "ok": false, "error": e, "result": e }),
+            }
+        }
+        "clipboard" => {
+            let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("read").to_lowercase();
+            if act == "write" {
+                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                match app.clipboard().write_text(text) {
+                    Ok(()) => json!({ "tool": tool, "ok": true, "result": format!("copied {} chars to clipboard", text.chars().count()) }),
+                    Err(e) => json!({ "tool": tool, "ok": false, "error": e.to_string() }),
+                }
+            } else {
+                match app.clipboard().read_text() {
+                    Ok(txt) => json!({ "tool": tool, "ok": true, "result": txt.chars().take(6000).collect::<String>() }),
+                    Err(e) => json!({ "tool": tool, "ok": false, "error": e.to_string() }),
+                }
             }
         }
         "wait" => {

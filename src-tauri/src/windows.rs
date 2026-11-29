@@ -40,14 +40,14 @@ pub fn island_bounds(b: Bounds) -> Bounds {
 // Collapsed it's just the pill (tiny dead-zone at top-center); expanded it grows to the
 // panel footprint (max 660x238 in notch.css). We resize on expand/collapse instead.
 pub fn notch_collapsed_bounds(b: Bounds) -> Bounds {
-    // A small starting footprint; the exact size is refined by set_notch_region from the
-    // renderer's measured content, so there's no wide dead-zone around the pill.
-    let w = 200f64.min(b.w);
-    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 64.0 }
+    // Exact 118x11 CSS footprint of the collapsed .notch pill so zero transparent pixels
+    // next to or below the pill intercept clicks meant for underlying app close/tab buttons.
+    let w = 118f64.min(b.w);
+    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 11.0 }
 }
 pub fn notch_expanded_bounds(b: Bounds) -> Bounds {
-    let w = 1280f64.min(b.w);
-    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 340.0 }
+    let w = 480f64.min(b.w);
+    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 188.0 }
 }
 
 /// Resize the notch to its collapsed (pill) or expanded (panel) footprint, keeping it
@@ -56,24 +56,21 @@ pub fn set_notch_expanded(app: &AppHandle, expanded: bool) {
     let b = primary_bounds(app);
     let bb = if expanded { notch_expanded_bounds(b) } else { notch_collapsed_bounds(b) };
     if let Some(notch) = app.get_webview_window("notch") {
+        strip_dwm_frame(&notch);
         place(&notch, bb);
     }
 }
 
-/// Resize the notch window to tightly fit its visible content (the pill, plus the
-/// side-mascot dock / expanded panel), keeping it centered at the top. The renderer
-/// reports the content's symmetric width + height (CSS px). Because the pill is centered
-/// in the window and the window is centered on screen, the pill never moves as the window
-/// resizes — so there is no dead-zone around it and no window-region box.
+/// Resize the notch window to tightly fit its visible content (the 118x11 pill, plus the
+/// side-mascot dock / expanded panel when open), keeping it centered at the top with zero
+/// extra padding so adjacent window titlebars and X close buttons remain 100% clickable.
 pub fn set_notch_region(app: &AppHandle, _x: f64, _y: f64, w: f64, h: f64) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
     let b = primary_bounds(app);
-    // Keep a small transparent breathing margin around the pill so rounded corners,
-    // bump scaleX(1.08), and spring overshoot never clip into a flat rectangle.
-    let new_w = (w + 18.0).clamp(136.0, b.w);
-    let new_h = (h + 12.0).clamp(24.0, (b.h - 20.0).max(60.0));
+    let new_w = w.ceil().clamp(118.0, b.w);
+    let new_h = h.ceil().clamp(11.0, (b.h - 20.0).max(60.0));
     let new_x = (b.x + (b.w - new_w) / 2.0).round();
     if let Some(notch) = app.get_webview_window("notch") {
         strip_dwm_frame(&notch);
@@ -293,19 +290,20 @@ fn hwnd_of(win: &WebviewWindow) -> Option<windows::Win32::Foundation::HWND> {
 
 #[cfg(windows)]
 pub fn strip_dwm_frame(win: &WebviewWindow) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER,
-        WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
-        WS_EX_WINDOWEDGE, WS_THICKFRAME,
-    };
-
     #[repr(C)]
     struct Margins {
         cx_left_width: i32,
         cx_right_width: i32,
         cy_top_height: i32,
         cy_bottom_height: i32,
+    }
+
+    #[repr(C)]
+    struct DwmBlurBehind {
+        dw_flags: u32,
+        f_enable: i32,
+        h_rgn_blur: *mut core::ffi::c_void,
+        f_transition_on_maximized: i32,
     }
 
     #[link(name = "dwmapi")]
@@ -320,37 +318,24 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
             hwnd: *mut core::ffi::c_void,
             p_mar_inset: *const Margins,
         ) -> i32;
+        fn DwmEnableBlurBehindWindow(
+            hwnd: *mut core::ffi::c_void,
+            p_blur_behind: *const DwmBlurBehind,
+        ) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> *mut core::ffi::c_void;
+        fn DeleteObject(ho: *mut core::ffi::c_void) -> i32;
     }
 
     if let Some(h) = hwnd_of(win) {
         unsafe {
-            // Strip any residual Win32 border/thickframe bits tao adds, without disabling DWM
-            // composition (DWMNCRP_DISABLED forces classic Windows fallback borders!).
-            let style = GetWindowLongPtrW(h, GWL_STYLE);
-            let clean_style = style
-                & !((WS_CAPTION.0 | WS_THICKFRAME.0 | WS_BORDER.0 | WS_DLGFRAME.0) as isize);
-            if clean_style != style {
-                SetWindowLongPtrW(h, GWL_STYLE, clean_style);
-                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                let clean_ex = ex
-                    & !((WS_EX_DLGMODALFRAME.0
-                        | WS_EX_WINDOWEDGE.0
-                        | WS_EX_CLIENTEDGE.0
-                        | WS_EX_STATICEDGE.0) as isize);
-                SetWindowLongPtrW(h, GWL_EXSTYLE, clean_ex);
-                let _ = SetWindowPos(
-                    h,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-
-            // Keep DWM composition enabled (DWMNCRP_USEWINDOWSTYLE = 0) with sheet-of-glass
-            // margins (-1) for per-pixel WebView2 alpha and zero DWM border/shadow/backdrop.
+            // IMPORTANT: Never call DwmExtendFrameIntoClientArea with -1 margins here — on
+            // Windows 11, -1 margins extends DWM's translucent gray non-client frame across the
+            // entire HWND rectangle! Instead set 0 margins, suppress border/corner/backdrop,
+            // and keep tao's empty CreateRectRgn(0,0,-1,-1) blur region for pure per-pixel alpha.
             let ncrp_default: u32 = 0; // DWMNCRP_USEWINDOWSTYLE
             let corner_do_not_round: u32 = 1; // DWMWCP_DONOTROUND
             let color_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
@@ -360,13 +345,26 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
             let _ = DwmSetWindowAttribute(h.0, 33, &corner_do_not_round as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 34, &color_none as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 38, &backdrop_none as *const _ as *const _, sz);
-            let margins = Margins {
-                cx_left_width: -1,
-                cx_right_width: -1,
-                cy_top_height: -1,
-                cy_bottom_height: -1,
+
+            let zero_margins = Margins {
+                cx_left_width: 0,
+                cx_right_width: 0,
+                cy_top_height: 0,
+                cy_bottom_height: 0,
             };
-            let _ = DwmExtendFrameIntoClientArea(h.0, &margins);
+            let _ = DwmExtendFrameIntoClientArea(h.0, &zero_margins);
+
+            let rgn = CreateRectRgn(0, 0, -1, -1);
+            let bb = DwmBlurBehind {
+                dw_flags: 0x00000001 | 0x00000002, // DWM_BB_ENABLE | DWM_BB_BLURREGION
+                f_enable: 1,
+                h_rgn_blur: rgn,
+                f_transition_on_maximized: 0,
+            };
+            let _ = DwmEnableBlurBehindWindow(h.0, &bb);
+            if !rgn.is_null() {
+                let _ = DeleteObject(rgn);
+            }
         }
     }
 }

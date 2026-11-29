@@ -474,8 +474,8 @@ pub async fn send(
         clean.clone()
     };
 
-    // Ambient screen awareness when user asks about what's on screen
-    let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|what(?:'s| is) (?:this|happening|on my screen)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
+    // Ambient screen awareness when user asks about what's on screen or under their cursor
+    let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|under (?:my |the )?(?:mouse|cursor|pointer)|hovering over|what(?:'s| is) (?:this|happening|on my screen|under my)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
     let is_screen_turn = asks_screen_re.is_match(&clean);
     if is_screen_turn {
         let app_c = app.clone();
@@ -485,9 +485,16 @@ pub async fn send(
             let fg = desktop::get_foreground_info();
             let fg_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("unknown");
             let (cx, cy) = desktop::cursor_fraction();
-            let layout = tokio::task::spawn_blocking(desktop::ui_layout_summary)
-                .await
-                .unwrap_or_default();
+            let (layout, cursor_el) = tokio::task::spawn_blocking(|| {
+                (desktop::ui_layout_summary(), desktop::ui_at_cursor())
+            })
+            .await
+            .unwrap_or_default();
+            let cursor_note = if cursor_el.is_empty() {
+                String::new()
+            } else {
+                format!(" UI control directly under mouse cursor: {}.", cursor_el)
+            };
             let layout_note = if layout.is_empty() {
                 String::new()
             } else {
@@ -497,8 +504,8 @@ pub async fn send(
                 )
             };
             let note = format!(
-                "\n\n[Ambient context: Front window: {}. Mouse pointer at ({}, {}) as 0..1 screen fractions. Pip's own windows are excluded from this screenshot.{}]",
-                fg_title, cx, cy, layout_note
+                "\n\n[Ambient context: Front window: {}. Mouse pointer at ({}, {}) as 0..1 screen fractions (marked with a small red ring in the screenshot).{} Pip's own windows are excluded from this screenshot.{}]",
+                fg_title, cx, cy, cursor_note, layout_note
             );
             if let Some(last) = convo.last_mut() {
                 let prev_txt = last
@@ -593,6 +600,7 @@ pub async fn send(
         let mut need_gap = false;
         let mut seen_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut game_observations = 0usize;
+        let mut stall_nudges = 0usize;
 
         'rounds: for _round in 0..20 {
             if cancel_flag.load(Ordering::Relaxed) {
@@ -688,13 +696,97 @@ pub async fn send(
                         if !turn_buf.is_empty() || cancel_flag.load(Ordering::Relaxed) {
                             break;
                         }
-                        if stream_err_no_tools || llm::fallback_worthy(&e) || dynamic {
-                            continue;
+                if stream_err_no_tools || llm::fallback_worthy(&e) || dynamic {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    // If every vision provider failed (e.g. text-only model like DeepSeek or local Ollama without llava pulled),
+    // strip attached image_url parts while preserving the rich [Active Window Controls] & [UI layout] text so
+    // multi-step computer use continues without aborting!
+    if turn_res.is_none() && needs_vision && !cancel_flag.load(Ordering::Relaxed) {
+        let text_only_convo: Vec<Value> = convo
+            .iter()
+            .map(|m| {
+                if let Some(parts) = m.get("content").and_then(|v| v.as_array()) {
+                    if parts.iter().any(|p| p.get("type").and_then(|v| v.as_str()) == Some("image_url")) {
+                        let txt = parts
+                            .iter()
+                            .filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("text"))
+                            .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let mut cloned = m.clone();
+                        if let Some(obj) = cloned.as_object_mut() {
+                            obj.insert("content".into(), Value::String(txt));
                         }
-                        break;
+                        return cloned;
                     }
                 }
+                m.clone()
+            })
+            .collect();
+        let mut fallback_cands = vec![(cur_prov.clone(), cur_model.clone())];
+        for cand in &cands {
+            if !fallback_cands.iter().any(|(id, _)| id == &cand.0) {
+                fallback_cands.push(cand.clone());
             }
+        }
+        for (cid, cmodel) in fallback_cands {
+            let mut turn_buf = String::new();
+            let mut on_delta = |d: &str| {
+                if cancel_flag.load(Ordering::Relaxed) || (board_nudged && !did_board) {
+                    return;
+                }
+                if need_gap && !d.trim().is_empty() && !raw_streamed.is_empty() {
+                    raw_streamed.push_str("\n\n");
+                    need_gap = false;
+                }
+                raw_streamed.push_str(d);
+                turn_buf.push_str(d);
+                let parsed = body::parse_body(&raw_streamed);
+                while body_count < parsed.len() {
+                    body::apply_action(&app, &parsed[body_count]);
+                    body_count += 1;
+                }
+                let vis = body::visible_text(&raw_streamed, false);
+                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
+                    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
+                    let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
+                }
+            };
+            if let Ok(t) = llm::stream_chat_tools(
+                &cfg,
+                &text_only_convo,
+                cmodel.as_deref(),
+                Some(cid.as_str()),
+                false,
+                &cancel_flag,
+                &mut on_delta,
+            )
+            .await
+            {
+                convo = text_only_convo;
+                cur_prov = cid.clone();
+                cur_model = cmodel;
+                provider_name = providers::by_id(&cur_prov)
+                    .map(|p| p.name.to_string())
+                    .unwrap_or_else(|| cur_prov.clone());
+                if let Some(m) = &cur_model {
+                    route_model = m.clone();
+                }
+                turn_res = Some(t);
+                used_native = true;
+                break;
+            }
+            if !turn_buf.is_empty() || cancel_flag.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+    }
 
             let Some(turn) = turn_res else {
                 if !used_native {
@@ -724,13 +816,55 @@ pub async fn send(
                     if let Ok(Ok(shot)) =
                         tokio::task::spawn_blocking(move || desktop::capture_screen_base64(Some(&app_c))).await
                     {
+                        let ui_snap = tokio::task::spawn_blocking(|| {
+                            let s = desktop::ui_list("");
+                            if s.starts_with("error:") {
+                                String::new()
+                            } else {
+                                s.lines().take(25).collect::<Vec<_>>().join("\n")
+                            }
+                        })
+                        .await
+                        .unwrap_or_default();
+                        let ui_block = if ui_snap.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\n[Active Window Controls (0..1 coords)]:\n{}", ui_snap)
+                        };
                         prune_images(&mut convo, 2);
                         convo.push(json!({
                             "role": "user",
                             "content": [
-                                { "type": "text", "text": "[Final check] Look at the screen and confirm the task is actually done in one short line. If anything is still missing, fix it now with more tool calls." },
+                                { "type": "text", "text": format!("[Final check] Look at the screen and active controls and confirm the task is actually done in one short line. If anything is still missing, fix it now with more tool calls.{}", ui_block) },
                                 { "type": "image_url", "image_url": { "url": shot } }
                             ]
+                        }));
+                        continue 'rounds;
+                    }
+                }
+                // The model stopped after changing something but may not have finished the task
+                // (the classic "opened Notepad, then asked what to do / promised to type and stopped").
+                // If this round's text is a stall rather than a real completion, nudge it once or
+                // twice to carry the task to completion instead of ending the turn here.
+                if did_mutate && stall_nudges < 2 && !cancel_flag.load(Ordering::Relaxed) {
+                    let tl = turn.text.trim().to_lowercase();
+                    let looks_stalled = turn.text.trim().ends_with('?')
+                        || tl.contains("what would you")
+                        || tl.contains("would you like")
+                        || tl.contains("let me know")
+                        || tl.contains("shall i")
+                        || tl.contains("i'll ")
+                        || tl.contains("i will ")
+                        || tl.contains("let me ")
+                        || tl.contains("now i")
+                        || tl.contains("next, i")
+                        || tl.contains("next i");
+                    if looks_stalled {
+                        stall_nudges += 1;
+                        convo.push(json!({ "role": "assistant", "content": turn.text.clone() }));
+                        convo.push(json!({
+                            "role": "user",
+                            "content": "[System: Don't stop or ask — finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]"
                         }));
                         continue 'rounds;
                     }
@@ -983,21 +1117,44 @@ pub async fn send(
                     } else {
                         format!(" Front window: \"{}\" ({}).", fg_title, fg_proc)
                     };
-                    let layout = if want_look {
-                        tokio::task::spawn_blocking(desktop::ui_layout_summary).await.unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
+                    let (layout, ui_snap) = tokio::task::spawn_blocking(move || {
+                        let lay = if want_look {
+                            desktop::ui_layout_summary()
+                        } else {
+                            String::new()
+                        };
+                        let raw_ui = desktop::ui_list("");
+                        let snap = if raw_ui.starts_with("error:") {
+                            String::new()
+                        } else {
+                            raw_ui
+                                .lines()
+                                .take(35)
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                                .chars()
+                                .take(1800)
+                                .collect()
+                        };
+                        (lay, snap)
+                    })
+                    .await
+                    .unwrap_or_default();
                     let layout_note = if layout.is_empty() {
                         String::new()
                     } else {
                         format!("\n[UI layout bounds (0..1, Pip excluded):\n{}]", layout)
                     };
+                    let controls_note = if ui_snap.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n[Active Window Controls (0..1 coords — prefer exact names here with ui_click / ui_type):\n{}]", ui_snap)
+                    };
                     prune_images(&mut convo, 2);
                     convo.push(json!({
                         "role": "user",
                         "content": [
-                            { "type": "text", "text": if acted { format!("[The screen after your actions (Pip excluded).{} Confirm it worked, continue any remaining steps, or answer clearly.]", fg_note) } else { format!("[The current screen (Pip excluded).{}{}]", fg_note, layout_note) } },
+                            { "type": "text", "text": if acted { format!("[The screen after your actions (Pip excluded; 0.1..0.9 edge ticks; red ring marks cursor).{} Confirm it worked, continue any remaining steps, or answer clearly.{}]", fg_note, controls_note) } else { format!("[The current screen (Pip excluded; 0.1..0.9 edge ticks; red ring marks cursor).{}{}{}]", fg_note, layout_note, controls_note) } },
                             { "type": "image_url", "image_url": { "url": shot } }
                         ]
                     }));

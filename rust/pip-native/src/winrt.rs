@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use windows::core::{Interface, BSTR, HSTRING};
 use windows::Foundation::Rect;
+use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::{OcrEngine, OcrResult};
 use windows::Security::Cryptography::CryptographicBuffer;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
@@ -90,6 +91,7 @@ extern "system" {
     fn GetMonitorInfoW(hmon: isize, mi: *mut MonitorInfoC) -> i32;
     fn GetDC(hwnd: isize) -> isize;
     fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    fn GetWindowRect(hwnd: isize, r: *mut RectC) -> i32;
     fn SetCursorPos(x: i32, y: i32) -> i32;
     fn mouse_event(flags: u32, dx: u32, dy: u32, data: u32, extra: usize);
 }
@@ -213,9 +215,53 @@ fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
     ensure_com();
     let buffer = CryptographicBuffer::CreateFromByteArray(&cap.px).ok()?;
     let bmp = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, cap.w, cap.h).ok()?;
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
-    let result: OcrResult = engine.RecognizeAsync(&bmp).ok()?.get().ok()?;
-    Some(extract_lines(&result))
+
+    // Prefer English OCR first so standard UI labels ("File", "Search", "Settings", "Save")
+    // aren't distorted by non-English regional dictionaries, then merge any extra lines from
+    // the user's profile OCR language when different.
+    let en_engine = Language::CreateLanguage(&HSTRING::from("en-US"))
+        .ok()
+        .and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok())
+        .or_else(|| {
+            Language::CreateLanguage(&HSTRING::from("en"))
+                .ok()
+                .and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok())
+        });
+    let prof_engine = OcrEngine::TryCreateFromUserProfileLanguages().ok();
+
+    let mut lines: Vec<OcrLine> = Vec::new();
+    if let Some(ref eng) = en_engine {
+        if let Some(res) = eng.RecognizeAsync(&bmp).ok().and_then(|op| op.get().ok()) {
+            lines = extract_lines(&res);
+        }
+    }
+    if let Some(ref peng) = prof_engine {
+        let same_as_en = peng
+            .RecognizerLanguage()
+            .ok()
+            .and_then(|l| l.LanguageTag().ok())
+            .map(|t| t.to_string().to_ascii_lowercase().starts_with("en"))
+            .unwrap_or(false);
+        if lines.is_empty() || !same_as_en {
+            if let Some(res) = peng.RecognizeAsync(&bmp).ok().and_then(|op| op.get().ok()) {
+                for pl in extract_lines(&res) {
+                    let (px, py) = box_center(&pl.words);
+                    let dup = lines.iter().any(|el| {
+                        let (ex, ey) = box_center(&el.words);
+                        (ey - py).abs() < 10.0 && (ex - px).abs() < 28.0
+                    });
+                    if !dup {
+                        lines.push(pl);
+                    }
+                }
+            }
+        }
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines)
+    }
 }
 
 fn extract_lines(result: &OcrResult) -> Vec<OcrLine> {
@@ -320,6 +366,13 @@ struct Hit {
     t: String,
 }
 
+fn alnum_compact(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
 fn find_hits(lines: &[OcrLine], q: &str) -> Vec<Hit> {
     let qw: Vec<&str> = q.split_whitespace().collect();
     let m = qw.len();
@@ -327,34 +380,65 @@ fn find_hits(lines: &[OcrLine], q: &str) -> Vec<Hit> {
     if m == 0 {
         return hits;
     }
+    let q_compact = alnum_compact(q);
+
     for l in lines {
         let ws = &l.words;
-        if ws.len() < m {
+        if ws.is_empty() {
             continue;
         }
-        for i in 0..=(ws.len() - m) {
-            let mut parts = Vec::with_capacity(m);
-            for k in 0..m {
-                parts.push(clean_word(&ws[i + k].text));
-            }
-            let joined = parts.join(" ");
-            let s = score_phrase(&joined, q);
-            if s < 9 {
-                let (mut x1, mut y1, mut x2, mut y2) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        // 1. Exact/phrase word-window scan
+        if ws.len() >= m {
+            for i in 0..=(ws.len() - m) {
+                let mut parts = Vec::with_capacity(m);
                 for k in 0..m {
+                    parts.push(clean_word(&ws[i + k].text));
+                }
+                let joined = parts.join(" ");
+                let s = score_phrase(&joined, q);
+                if s < 9 {
+                    let (mut x1, mut y1, mut x2, mut y2) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                    for k in 0..m {
+                        let w = &ws[i + k];
+                        x1 = x1.min(w.x);
+                        y1 = y1.min(w.y);
+                        x2 = x2.max(w.x + w.w);
+                        y2 = y2.max(w.y + w.h);
+                    }
+                    if x2 > x1 && y2 > y1 {
+                        hits.push(Hit {
+                            s,
+                            x: (x1 + x2) / 2.0,
+                            y: (y1 + y2) / 2.0,
+                            t: l.text.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // 2. Fallback span scan for OCR-merged ("SignIn") or OCR-split ("Set" + "tings") words
+        if !q_compact.is_empty() && q_compact.len() >= 2 {
+            for i in 0..ws.len() {
+                let mut acc = String::new();
+                let (mut x1, mut y1, mut x2, mut y2) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for k in 0..(m + 2).min(ws.len() - i) {
                     let w = &ws[i + k];
+                    acc.push_str(&alnum_compact(&w.text));
                     x1 = x1.min(w.x);
                     y1 = y1.min(w.y);
                     x2 = x2.max(w.x + w.w);
                     y2 = y2.max(w.y + w.h);
-                }
-                if x2 > x1 && y2 > y1 {
-                    hits.push(Hit {
-                        s,
-                        x: (x1 + x2) / 2.0,
-                        y: (y1 + y2) / 2.0,
-                        t: l.text.clone(),
-                    });
+                    if acc == q_compact && x2 > x1 && y2 > y1 {
+                        let cx = (x1 + x2) / 2.0;
+                        let cy = (y1 + y2) / 2.0;
+                        if !hits.iter().any(|h| (h.x - cx).abs() < 6.0 && (h.y - cy).abs() < 6.0) {
+                            hits.push(Hit { s: 1, x: cx, y: cy, t: l.text.clone() });
+                        }
+                        break;
+                    }
+                    if acc.len() > q_compact.len() + 4 {
+                        break;
+                    }
                 }
             }
         }
@@ -537,7 +621,19 @@ fn uia() -> Option<IUIAutomation> {
     unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok() }
 }
 
-unsafe fn target_window(uia: &IUIAutomation) -> Option<(IUIAutomationElement, String)> {
+unsafe fn target_window_for(uia: &IUIAutomation, app_hint: &str) -> Option<(HWND, IUIAutomationElement, String)> {
+    let hint = app_hint.trim().to_ascii_lowercase();
+    if !hint.is_empty() {
+        for hwnd in top_app_windows() {
+            let proc_name = process_base_name(hwnd).to_ascii_lowercase();
+            if let Ok(el) = uia.ElementFromHandle(hwnd) {
+                let title = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                if proc_name.contains(&hint) || title.to_ascii_lowercase().contains(&hint) {
+                    return Some((hwnd, el, title));
+                }
+            }
+        }
+    }
     let mut hwnd = GetForegroundWindow();
     if is_pip_shell(&process_base_name(hwnd)) {
         if let Some(alt) = first_app_window() {
@@ -549,7 +645,17 @@ unsafe fn target_window(uia: &IUIAutomation) -> Option<(IUIAutomationElement, St
     }
     let el = uia.ElementFromHandle(hwnd).ok()?;
     let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
-    Some((el, name))
+    Some((hwnd, el, name))
+}
+
+fn role_priority(tname: &str) -> i32 {
+    match tname {
+        "Button" | "SplitButton" | "MenuItem" | "TabItem" | "Hyperlink" => 0,
+        "Edit" | "ComboBox" | "CheckBox" | "RadioButton" | "ListItem" | "TreeItem" => 1,
+        "Document" | "MenuBar" | "ToolBar" | "DataItem" => 2,
+        "Text" | "HeaderItem" | "Header" => 6,
+        _ => 12,
+    }
 }
 
 fn ct_name(id: i32) -> Option<&'static str> {
@@ -635,17 +741,18 @@ unsafe fn element_label(el: &IUIAutomationElement) -> String {
     el.CurrentAutomationId().map(|b| b.to_string()).unwrap_or_default()
 }
 
-pub fn ui_list(filter: &str) -> Option<String> {
+pub fn ui_list(filter: &str, app_hint: &str) -> Option<String> {
     let uia = uia()?;
-    let (root, winname) = unsafe { target_window(&uia)? };
+    let (_hwnd, root, winname) = unsafe { target_window_for(&uia, app_hint)? };
     let cond = unsafe { uia.CreateTrueCondition().ok()? };
     let arr = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
     let len = unsafe { arr.Length().ok()? };
     let (sx, sy, sw, sh) = monitor_under_cursor().unwrap_or((0, 0, 1, 1));
     let f = filter.to_lowercase();
-    let mut out: Vec<String> = Vec::new();
+    let mut items: Vec<(i32, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut i = 0i32;
-    while i < len && out.len() < 80 {
+    while i < len && items.len() < 260 {
         let el = match unsafe { arr.GetElement(i) } {
             Ok(e) => e,
             Err(_) => {
@@ -659,34 +766,98 @@ pub fn ui_list(filter: &str) -> Option<String> {
             Some(t) => t,
             None => continue,
         };
+        if matches!(tname, "Group" | "Custom") {
+            continue;
+        }
         if unsafe { el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) } {
             continue;
         }
         let r = unsafe { el.CurrentBoundingRectangle().unwrap_or_default() };
         let w = r.right - r.left;
         let h = r.bottom - r.top;
-        if w <= 1 || h <= 1 {
+        if w <= 2 || h <= 2 {
             continue;
         }
         let name = unsafe { element_label(&el) };
         let name = name.trim();
-        if name.is_empty() {
+        let val_str = if matches!(tname, "Edit" | "ComboBox" | "Document") {
+            unsafe {
+                el.GetCurrentPattern(UIA_ValuePatternId)
+                    .ok()
+                    .and_then(|p| p.cast::<IUIAutomationValuePattern>().ok())
+                    .and_then(|vp| vp.CurrentValue().ok())
+                    .map(|b| b.to_string().trim().chars().take(48).collect::<String>())
+                    .unwrap_or_default()
+            }
+        } else {
+            String::new()
+        };
+        if name.is_empty() && val_str.is_empty() {
             continue;
         }
-        if !f.is_empty() && !name.to_lowercase().contains(&f) {
+        if !f.is_empty() && !name.to_lowercase().contains(&f) && !val_str.to_lowercase().contains(&f) {
             continue;
         }
-        let cx = (r.left as f64 + w as f64 / 2.0 - sx as f64) / sw as f64;
-        let cy = (r.top as f64 + h as f64 / 2.0 - sy as f64) / sh as f64;
+        let cx = ((r.left as f64 + w as f64 / 2.0 - sx as f64) / sw as f64).clamp(0.0, 1.0);
+        let cy = ((r.top as f64 + h as f64 / 2.0 - sy as f64) / sh as f64).clamp(0.0, 1.0);
         let label: String = name.chars().take(70).collect();
-        out.push(format!("[{}] {} @ ({:.3}, {:.3})", tname, label, cx, cy));
+        let dedup_key = format!("{}:{}:{:.2}:{:.2}", tname, label.to_lowercase(), cx, cy);
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        let line = if !val_str.is_empty() && val_str != label {
+            format!("[{}] \"{}\" (value: \"{}\") @ ({:.3}, {:.3})", tname, label, val_str, cx, cy)
+        } else {
+            format!("[{}] \"{}\" @ ({:.3}, {:.3})", tname, label, cx, cy)
+        };
+        items.push((role_priority(tname), line));
     }
-    let mut s = format!("Window: {} - {} elements", winname, out.len());
-    for line in out {
+    items.sort_by_key(|(prio, _)| *prio);
+    items.truncate(120);
+    let mut s = format!("Window: \"{}\" ({} interactive/visible elements)", winname, items.len());
+    for (_, line) in items {
         s.push('\n');
         s.push_str(&line);
     }
     Some(s)
+}
+
+pub fn ui_at_cursor() -> Option<String> {
+    let uia = uia()?;
+    let (sx, sy, sw, sh) = primary_monitor_rect();
+    let mut pt = PointC::default();
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return None;
+    }
+    let fx = ((pt.x - sx) as f64 / sw as f64).clamp(0.0, 1.0);
+    let fy = ((pt.y - sy) as f64 / sh as f64).clamp(0.0, 1.0);
+    let el = unsafe { uia.ElementFromPoint(POINT { x: pt.x, y: pt.y }).ok()? };
+    let ctid = unsafe { el.CurrentControlType().map(|c| c.0).unwrap_or(0) };
+    let tname = ct_name(ctid).unwrap_or("Control");
+    let mut label = unsafe { element_label(&el) }.trim().to_string();
+    if label.is_empty() {
+        if let Ok(walker) = unsafe { uia.ControlViewWalker() } {
+            if let Ok(parent) = unsafe { walker.GetParentElement(&el) } {
+                label = unsafe { element_label(&parent) }.trim().to_string();
+            }
+        }
+    }
+    let r = unsafe { el.CurrentBoundingRectangle().unwrap_or_default() };
+    let rx = ((r.left - sx) as f64 / sw as f64).clamp(0.0, 1.0);
+    let ry = ((r.top - sy) as f64 / sh as f64).clamp(0.0, 1.0);
+    let rw = ((r.right - r.left) as f64 / sw as f64).clamp(0.0, 1.0);
+    let rh = ((r.bottom - r.top) as f64 / sh as f64).clamp(0.0, 1.0);
+    Some(format!(
+        "Element under cursor ({:.3}, {:.3}): [{}] \"{}\" bounds=[{:.3},{:.3},{:.3},{:.3}]",
+        fx,
+        fy,
+        tname,
+        label.chars().take(90).collect::<String>(),
+        rx,
+        ry,
+        rw,
+        rh
+    ))
 }
 
 pub fn ui_locate(query: &str) -> Option<String> {
@@ -880,79 +1051,130 @@ pub fn ui_layout() -> Option<String> {
     }
 }
 
-pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<String> {
+pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>, app_hint: &str) -> Option<String> {
     let uia = uia()?;
-    let (root, winname) = unsafe { target_window(&uia)? };
     let cond = unsafe { uia.CreateTrueCondition().ok()? };
-    let arr = unsafe { root.FindAll(TreeScope_Descendants, &cond).ok()? };
-    let len = unsafe { arr.Length().ok()? };
     let q = name.trim().to_lowercase();
     let syns = ui_symbol_synonyms(&q);
     let want = want_type.trim().to_lowercase();
+    let (_, _, sw, sh) = primary_monitor_rect();
 
-    let mut best: Option<(i32, IUIAutomationElement, String, String)> = None;
-    let mut i = 0i32;
-    while i < len {
-        let el = match unsafe { arr.GetElement(i) } {
-            Ok(e) => e,
-            Err(_) => {
-                i += 1;
-                continue;
-            }
-        };
-        i += 1;
-        if unsafe { el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) } {
-            continue;
+    let mut windows_to_check: Vec<(HWND, IUIAutomationElement, String)> = Vec::new();
+    if !app_hint.trim().is_empty() {
+        if let Some(target) = unsafe { target_window_for(&uia, app_hint) } {
+            windows_to_check.push(target);
         }
-        let ctid = unsafe { el.CurrentControlType().map(|c| c.0).unwrap_or(0) };
-        let tname = ct_name(ctid).unwrap_or("Control");
-        if !want.is_empty() && !tname.eq_ignore_ascii_case(&want) {
-            continue;
-        }
-        let label = unsafe { element_label(&el) }.trim().to_string();
-        let aid = unsafe {
-            el.CurrentAutomationId()
-                .map(|b| b.to_string().trim().to_lowercase())
-                .unwrap_or_default()
-        };
-        if label.is_empty() && aid.is_empty() {
-            continue;
-        }
-        let nl = label.to_lowercase();
-        let mut s = 99i32;
-        for cand in &syns {
-            if (!nl.is_empty() && nl == *cand) || (!aid.is_empty() && aid == *cand) {
-                s = s.min(0);
-            } else if !nl.is_empty() && nl.starts_with(cand) {
-                s = s.min(1);
-            } else if (!nl.is_empty() && nl.contains(cand)) || (!aid.is_empty() && aid.contains(cand) && cand.len() >= 3) {
-                s = s.min(2);
-            }
-        }
-        if s < 99 {
-            let better = match &best {
-                Some((bs, ..)) => s < *bs,
-                None => true,
-            };
-            if better {
-                let disp = if label.is_empty() { aid } else { label };
-                best = Some((s, el.clone(), tname.to_string(), disp));
-                if s == 0 {
-                    break;
-                }
+    }
+    if windows_to_check.is_empty() {
+        for hwnd in top_app_windows().into_iter().take(4) {
+            if let Ok(el) = unsafe { uia.ElementFromHandle(hwnd) } {
+                let wt = unsafe { el.CurrentName().map(|b| b.to_string()).unwrap_or_default() };
+                windows_to_check.push((hwnd, el, wt));
             }
         }
     }
+    if windows_to_check.is_empty() {
+        return Some("error: no visible target window found".into());
+    }
+    let primary_winname = windows_to_check[0].2.clone();
 
-    let (_, el, tname, elname) = match best {
+    let mut best: Option<(i32, HWND, IUIAutomationElement, String, String)> = None;
+    for (win_rank, (hwnd, root, _wname)) in windows_to_check.into_iter().enumerate() {
+        let Ok(arr) = (unsafe { root.FindAll(TreeScope_Descendants, &cond) }) else {
+            continue;
+        };
+        let len = unsafe { arr.Length().unwrap_or(0) };
+        let mut i = 0i32;
+        while i < len {
+            let el = match unsafe { arr.GetElement(i) } {
+                Ok(e) => e,
+                Err(_) => {
+                    i += 1;
+                    continue;
+                }
+            };
+            i += 1;
+            if unsafe { el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) } {
+                continue;
+            }
+            let r = unsafe { el.CurrentBoundingRectangle().unwrap_or_default() };
+            let rw = r.right - r.left;
+            let rh = r.bottom - r.top;
+            if rw <= 2 || rh <= 2 || (rw > sw * 9 / 10 && rh > sh * 9 / 10) {
+                continue;
+            }
+            let ctid = unsafe { el.CurrentControlType().map(|c| c.0).unwrap_or(0) };
+            let tname = ct_name(ctid).unwrap_or("Control");
+            if !want.is_empty() && !tname.eq_ignore_ascii_case(&want) {
+                continue;
+            }
+            let label = unsafe { element_label(&el) }.trim().to_string();
+            let aid = unsafe {
+                el.CurrentAutomationId()
+                    .map(|b| b.to_string().trim().to_lowercase())
+                    .unwrap_or_default()
+            };
+            if label.is_empty() && aid.is_empty() {
+                continue;
+            }
+            let nl = label.to_lowercase();
+            let mut match_score = 999i32;
+            for cand in &syns {
+                if (!nl.is_empty() && nl == *cand) || (!aid.is_empty() && aid == *cand) {
+                    match_score = match_score.min(0);
+                } else if !nl.is_empty()
+                    && (nl.starts_with(&format!("{} ", cand))
+                        || nl.starts_with(&format!("{}(", cand))
+                        || nl.starts_with(&format!("{}\t", cand))
+                        || (cand.len() >= 3 && nl.starts_with(cand)))
+                {
+                    match_score = match_score.min(4);
+                } else if !nl.is_empty() && word_boundary_contains(&nl, cand) {
+                    match_score = match_score.min(10);
+                } else if (!nl.is_empty() && cand.len() >= 3 && nl.contains(cand))
+                    || (!aid.is_empty() && cand.len() >= 3 && aid.contains(cand))
+                {
+                    match_score = match_score.min(16);
+                }
+            }
+            if match_score >= 999 {
+                continue;
+            }
+            // Prefer real interactive controls (Button, MenuItem, Edit, TabItem) over outer Group/Text wrappers!
+            let role_pen = if set_text.is_some() {
+                match tname {
+                    "Edit" | "ComboBox" | "Document" => 0,
+                    "Button" | "Custom" => 6,
+                    _ => 14,
+                }
+            } else {
+                role_priority(tname) * 2
+            };
+            let area_pen = ((rw * rh) / 25000).min(16);
+            let total = match_score + role_pen + area_pen + (win_rank as i32) * 14;
+            if best.as_ref().map(|(bs, ..)| total < *bs).unwrap_or(true) {
+                let disp = if label.is_empty() { aid } else { label };
+                best = Some((total, hwnd, el.clone(), tname.to_string(), disp));
+            }
+        }
+        if best.as_ref().map(|(bs, ..)| *bs <= 2).unwrap_or(false) {
+            break;
+        }
+    }
+
+    let (_, matched_hwnd, el, tname, elname) = match best {
         Some(b) => b,
         None => {
             return Some(format!(
-                "error: nothing named '{}' in {}. Use ui_list to see what's there.",
-                q, winname
+                "error: nothing named '{}' in \"{}\". Call ui_list or screen_text to inspect exact control labels.",
+                q, primary_winname
             ))
         }
     };
+
+    // Bring the target window to the front before invoking/clicking so unfocused windows don't eat clicks
+    crate::win::focus_hwnd(matched_hwnd.0 as isize);
+    sleep_ms(40);
 
     if let Some(txt) = set_text {
         let vp = unsafe {
@@ -963,16 +1185,27 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<S
         if let Some(vp) = vp {
             unsafe {
                 let _ = el.SetFocus();
-                let _ = vp.SetValue(&BSTR::from(txt));
+                if vp.SetValue(&BSTR::from(txt)).is_ok() {
+                    return Some(format!("set [{}] \"{}\" to text", tname, elname));
+                }
             }
-            return Some(format!("set [{}] {} to the text", tname, elname));
         }
         unsafe {
             let _ = el.SetFocus();
+            sleep_ms(30);
+            if !el.CurrentHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false) {
+                let r = el.CurrentBoundingRectangle().unwrap_or_default();
+                if (r.right - r.left) > 8 && (r.bottom - r.top) > 8 {
+                    SetCursorPos(r.left + (r.right - r.left) / 2, r.top + (r.bottom - r.top) / 2);
+                    sleep_ms(25);
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                    sleep_ms(35);
+                }
+            }
         }
-        sleep_ms(40);
         crate::win::send_unicode_text(txt);
-        return Some(format!("typed into [{}] {}", tname, elname));
+        return Some(format!("typed into [{}] \"{}\"", tname, elname));
     }
 
     if let Some(p) = unsafe {
@@ -1026,4 +1259,290 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>) -> Option<S
         mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
     }
     Some(format!("click [{}] {}", tname, elname))
+}
+
+unsafe fn win_rect(hwnd: HWND) -> RectC {
+    let mut r = RectC::default();
+    let _ = GetWindowRect(hwnd.0 as isize, &mut r);
+    r
+}
+
+unsafe fn find_notepad_hwnd() -> Option<HWND> {
+    struct Ctx {
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut Ctx);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let proc_name = process_base_name(hwnd);
+        if proc_name == "notepad" {
+            let r = win_rect(hwnd);
+            if (r.right - r.left) > 120 && (r.bottom - r.top) > 100 {
+                ctx.found = Some(hwnd);
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { found: None };
+    let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    ctx.found
+}
+
+unsafe fn find_notepad_editor_and_add_btn(
+    uia: &IUIAutomation,
+    hwnd: HWND,
+) -> (Option<IUIAutomationElement>, Option<IUIAutomationElement>, usize, String) {
+    let Ok(root) = uia.ElementFromHandle(hwnd) else {
+        return (None, None, 0, String::new());
+    };
+    let win_title = root.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+    let Ok(cond) = uia.CreateTrueCondition() else {
+        return (None, None, 0, win_title);
+    };
+    let Ok(arr) = root.FindAll(TreeScope_Descendants, &cond) else {
+        return (None, None, 0, win_title);
+    };
+    let len = arr.Length().unwrap_or(0);
+    let mut editor: Option<IUIAutomationElement> = None;
+    let mut add_btn: Option<IUIAutomationElement> = None;
+    let mut tab_count = 0usize;
+    let mut i = 0i32;
+    while i < len {
+        if let Ok(el) = arr.GetElement(i) {
+            let off = el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true);
+            if !off {
+                let ctid = el.CurrentControlType().map(|c| c.0).unwrap_or(0);
+                if ctid == 50019 {
+                    tab_count += 1;
+                }
+                let aid = el.CurrentAutomationId().map(|b| b.to_string()).unwrap_or_default();
+                let cls = el.CurrentClassName().map(|b| b.to_string()).unwrap_or_default();
+                let nm = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                let nm_low = nm.to_lowercase();
+                if add_btn.is_none()
+                    && ctid == 50000
+                    && (aid.eq_ignore_ascii_case("AddButton")
+                        || nm_low.contains("add new tab")
+                        || nm_low.contains("new tab")
+                        || nm_low.contains("dodaj novu karticu")
+                        || nm_low.contains("nova kartica")
+                        || nm_low.contains("novi tab"))
+                {
+                    add_btn = Some(el.clone());
+                }
+                if editor.is_none()
+                    && (cls.eq_ignore_ascii_case("RichEditD2DPT")
+                        || cls.eq_ignore_ascii_case("Edit")
+                        || ctid == 50030)
+                {
+                    let r = el.CurrentBoundingRectangle().unwrap_or_default();
+                    if (r.right - r.left) > 80 && (r.bottom - r.top) > 60 {
+                        editor = Some(el);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    (editor, add_btn, tab_count, win_title)
+}
+
+unsafe fn focus_notepad_editor(el: &IUIAutomationElement) {
+    let _ = el.SetFocus();
+    sleep_ms(35);
+    let has_focus = el.CurrentHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false);
+    if !has_focus {
+        let r = el.CurrentBoundingRectangle().unwrap_or_default();
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w > 80 && h > 60 {
+            let mut saved = PointC::default();
+            let got_pos = GetCursorPos(&mut saved) != 0;
+            let cx = r.left + w / 2;
+            let cy = r.top + (h / 3).max(40);
+            SetCursorPos(cx, cy);
+            sleep_ms(25);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            sleep_ms(30);
+            if got_pos {
+                SetCursorPos(saved.x, saved.y);
+            }
+        }
+    }
+}
+
+/// Wait up to 4.5s for Windows 11 Notepad to render its UIA editor, bring it to front,
+/// open a clean blank note tab if Notepad was already open or has any existing/restored tabs, and focus the editor.
+pub fn notepad_new_note(force_new: bool) -> String {
+    let Some(uia) = uia() else {
+        return "error: UIA unavailable".into();
+    };
+    let mut np_hwnd: Option<HWND> = None;
+    let mut editor_el: Option<IUIAutomationElement> = None;
+    let mut add_btn_el: Option<IUIAutomationElement> = None;
+    let mut tab_count = 0usize;
+    let mut win_title = String::new();
+
+    for _ in 0..30 {
+        if let Some(h) = unsafe { find_notepad_hwnd() } {
+            np_hwnd = Some(h);
+            let _ = crate::win::focus_window_by_query("notepad");
+            let (ed, ab, tc, wt) = unsafe { find_notepad_editor_and_add_btn(&uia, h) };
+            win_title = wt;
+            tab_count = tc;
+            if ed.is_some() {
+                editor_el = ed;
+                add_btn_el = ab;
+                break;
+            }
+        }
+        sleep_ms(150);
+    }
+
+    let Some(hwnd) = np_hwnd else {
+        return "error: Notepad window did not appear".into();
+    };
+    crate::win::focus_hwnd(hwnd.0 as isize);
+    sleep_ms(120);
+    if let Some(ref ed) = editor_el {
+        unsafe {
+            focus_notepad_editor(ed);
+        }
+        sleep_ms(60);
+    }
+
+    let wt_low = win_title.trim().to_lowercase();
+    let is_untitled = wt_low.starts_with("untitled") || wt_low.starts_with("bez naslova");
+    let needs_new_tab = force_new || tab_count > 1 || !is_untitled || win_title.contains('*');
+
+    if needs_new_tab {
+        let before_tabs = tab_count;
+        let mut created = false;
+
+        // 1. Try UIA Invoke on AddButton and verify tab count actually increased.
+        if let Some(ref btn) = add_btn_el {
+            if let Some(inv) = unsafe {
+                btn.GetCurrentPattern(UIA_InvokePatternId)
+                    .ok()
+                    .and_then(|p| p.cast::<IUIAutomationInvokePattern>().ok())
+            } {
+                if unsafe { inv.Invoke() }.is_ok() {
+                    sleep_ms(280);
+                    let (ed2, _, tc2, wt2) = unsafe { find_notepad_editor_and_add_btn(&uia, hwnd) };
+                    if tc2 > before_tabs {
+                        created = true;
+                        if ed2.is_some() {
+                            editor_el = ed2;
+                        }
+                        win_title = wt2;
+                    }
+                }
+            }
+        }
+
+        // 2. If Invoke didn't add a tab, physically click AddButton and verify tab count.
+        if !created {
+            if let Some(ref btn) = add_btn_el {
+                let br = unsafe { btn.CurrentBoundingRectangle().unwrap_or_default() };
+                if (br.right - br.left) > 8 && (br.bottom - br.top) > 8 {
+                    unsafe {
+                        let mut saved = PointC::default();
+                        let got_pos = GetCursorPos(&mut saved) != 0;
+                        SetCursorPos(br.left + (br.right - br.left) / 2, br.top + (br.bottom - br.top) / 2);
+                        sleep_ms(25);
+                        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                        sleep_ms(30);
+                        if got_pos {
+                            SetCursorPos(saved.x, saved.y);
+                        }
+                    }
+                    sleep_ms(280);
+                    let (ed2, _, tc2, wt2) = unsafe { find_notepad_editor_and_add_btn(&uia, hwnd) };
+                    if tc2 > before_tabs {
+                        created = true;
+                        if ed2.is_some() {
+                            editor_el = ed2;
+                        }
+                        win_title = wt2;
+                    }
+                }
+            }
+        }
+
+        // 3. Language-independent fallback: ensure editor has keyboard focus, then send Ctrl+N.
+        if !created {
+            crate::win::focus_hwnd(hwnd.0 as isize);
+            if let Some(ref ed) = editor_el {
+                unsafe {
+                    focus_notepad_editor(ed);
+                }
+            }
+            sleep_ms(80);
+            crate::win::send_key_chord("ctrl+n");
+            sleep_ms(340);
+            let (ed2, _, _, wt2) = unsafe { find_notepad_editor_and_add_btn(&uia, hwnd) };
+            if ed2.is_some() {
+                editor_el = ed2;
+            }
+            win_title = wt2;
+        }
+    }
+
+    if let Some(ed) = editor_el {
+        unsafe {
+            focus_notepad_editor(&ed);
+        }
+    }
+    format!("Opened Notepad with a clean blank note tab ({})", win_title)
+}
+
+/// Focus Notepad's active RichEditD2DPT / Document editor via UIA and type multi-line text cleanly.
+pub fn notepad_type(text: &str) -> String {
+    if text.is_empty() {
+        return "error: empty text".into();
+    }
+    let Some(uia) = uia() else {
+        return "error: UIA unavailable".into();
+    };
+    let mut np_hwnd = unsafe { find_notepad_hwnd() };
+    if np_hwnd.is_none() {
+        for _ in 0..20 {
+            sleep_ms(150);
+            np_hwnd = unsafe { find_notepad_hwnd() };
+            if np_hwnd.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(hwnd) = np_hwnd else {
+        return "error: Notepad is not open".into();
+    };
+    let _ = crate::win::focus_window_by_query("notepad");
+    sleep_ms(100);
+
+    let (editor_opt, _, _, _) = unsafe { find_notepad_editor_and_add_btn(&uia, hwnd) };
+    if let Some(ed) = editor_opt {
+        unsafe {
+            focus_notepad_editor(&ed);
+        }
+    } else {
+        let r = unsafe { win_rect(hwnd) };
+        if (r.right - r.left) > 120 && (r.bottom - r.top) > 120 {
+            unsafe {
+                SetCursorPos(r.left + (r.right - r.left) / 2, r.top + (r.bottom - r.top) / 2);
+                sleep_ms(25);
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                sleep_ms(40);
+            }
+        }
+    }
+
+    let units = crate::win::send_unicode_text(text);
+    format!("typed {} chars into Notepad note", units)
 }

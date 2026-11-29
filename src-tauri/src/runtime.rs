@@ -5,11 +5,22 @@
 use crate::state::AppState;
 use crate::windows as win;
 use serde_json::json;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+static DICTATING: AtomicBool = AtomicBool::new(false);
+static DICTATION_STARTED_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 pub fn start(app: &AppHandle) {
     start_cursor_loop(app.clone());
@@ -52,8 +63,8 @@ fn start_cursor_loop(app: AppHandle) {
             lx = logx;
             ly = logy;
             let _ = app.emit_to("companion", "cursor:pos", json!({ "x": logx - b.x, "y": logy - b.y }));
-            let nb = win::notch_expanded_bounds(b);
-            if logy <= nb.y + nb.h + 40.0 && logy >= nb.y - 40.0 && logx >= nb.x - 40.0 && logx <= nb.x + nb.w + 40.0 {
+            let cx = b.x + b.w * 0.5;
+            if logy <= b.y + 300.0 && logy >= b.y - 40.0 && (logx - cx).abs() <= 420.0 {
                 if let Some(notch) = app.get_webview_window("notch") {
                     if let Ok(npos) = notch.outer_position() {
                         let (nx, ny) = (npos.x as f64 / scale, npos.y as f64 / scale);
@@ -83,6 +94,29 @@ fn register_hotkeys(app: &AppHandle) {
             return;
         }
         let result = gs.on_shortcut(accel, move |app, _sc, ev| {
+            if action == "dictate" {
+                match ev.state() {
+                    ShortcutState::Pressed => {
+                        if !DICTATING.swap(true, Ordering::SeqCst) {
+                            DICTATION_STARTED_MS.store(now_ms(), Ordering::SeqCst);
+                            let _ = app.emit_to("home", "voice:command", json!({ "phase": "start", "mode": "dictation" }));
+                        } else {
+                            DICTATING.store(false, Ordering::SeqCst);
+                            let _ = app.emit_to("home", "voice:command", json!({ "phase": "end", "mode": "dictation" }));
+                        }
+                    }
+                    ShortcutState::Released => {
+                        if DICTATING.load(Ordering::SeqCst) {
+                            let held = now_ms().saturating_sub(DICTATION_STARTED_MS.load(Ordering::SeqCst));
+                            if held >= 450 {
+                                DICTATING.store(false, Ordering::SeqCst);
+                                let _ = app.emit_to("home", "voice:command", json!({ "phase": "end", "mode": "dictation" }));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             if ev.state() != ShortcutState::Pressed {
                 return;
             }
@@ -111,6 +145,7 @@ fn register_hotkeys(app: &AppHandle) {
     };
     bind(cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or(""), "talk");
     bind(cfg.get("askHotkey").and_then(|v| v.as_str()).unwrap_or(""), "ask");
+    bind(cfg.get("dictationHotkey").and_then(|v| v.as_str()).unwrap_or(""), "dictate");
     bind(cfg.get("textHotkey").and_then(|v| v.as_str()).unwrap_or(""), "text");
 }
 
@@ -128,7 +163,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 win::open_island(app);
                 let _ = app.emit_to("home", "ui:openSettings", json!(null));
             }
-            "quit" => app.exit(0),
+            "quit" => crate::ipc::quit_immediately(app),
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {

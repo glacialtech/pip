@@ -120,6 +120,14 @@ test('Rust pip-native.exe helper daemon responds to foreground, sysinfo, vocab, 
     assert.equal(uiLay.ok, true);
     assert.equal(typeof uiLay.data, 'string');
 
+    const missFoc = await call(7, 'focus', { query: '__nonexistent_pip_window_xyz__' });
+    assert.equal(missFoc.ok, true);
+    assert.ok(String(missFoc.data).startsWith('error:'), `Expected focus miss to start with error:, got ${missFoc.data}`);
+
+    const curEl = await call(8, 'ui_at_cursor');
+    assert.equal(curEl.ok, true);
+    assert.equal(typeof curEl.data, 'string');
+
     const icoStat = fs.statSync(r('src-tauri', 'icons', 'icon.ico'));
     assert.ok(icoStat.size > 10000, `Expected multi-resolution Pip mascot icon.ico > 10KB, got ${icoStat.size}`);
   } finally {

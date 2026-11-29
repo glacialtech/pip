@@ -11,6 +11,7 @@
     "check": "node scripts/check.cjs",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml && node --test scripts/rust-readiness.test.js",
     "build": "node scripts/build.cjs",
+    "update": "node scripts/update.cjs",
     "release": "node scripts/release.cjs"
   }
 }

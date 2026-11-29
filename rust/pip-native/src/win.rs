@@ -162,6 +162,7 @@ extern "system" {
     fn SetCursorPos(X: i32, Y: i32) -> BOOL;
     fn mouse_event(dwFlags: DWORD, dx: DWORD, dy: DWORD, dwData: DWORD, dwExtraInfo: ULONG_PTR);
     fn keybd_event(bVk: u8, bScan: u8, dwFlags: DWORD, dwExtraInfo: ULONG_PTR);
+    fn MapVirtualKeyW(uCode: UINT, uMapType: UINT) -> UINT;
     fn MonitorFromWindow(hwnd: HWND, dwFlags: DWORD) -> HMONITOR;
     fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *mut MONITORINFO) -> BOOL;
     fn GetSystemMetrics(nIndex: i32) -> i32;
@@ -374,13 +375,14 @@ pub(crate) fn send_unicode_text(text: &str) -> usize {
             }
         }
         if idx + 1 < lines.len() {
+            let scan_ret = unsafe { MapVirtualKeyW(0x0D, 0) as u16 };
             let enter = [
                 INPUT {
                     r#type: INPUT_KEYBOARD,
                     u: INPUT_UNION {
                         ki: KEYBDINPUT {
                             wVk: 0x0D,
-                            wScan: 0,
+                            wScan: scan_ret,
                             dwFlags: 0,
                             time: 0,
                             dwExtraInfo: 0,
@@ -392,7 +394,7 @@ pub(crate) fn send_unicode_text(text: &str) -> usize {
                     u: INPUT_UNION {
                         ki: KEYBDINPUT {
                             wVk: 0x0D,
-                            wScan: 0,
+                            wScan: scan_ret,
                             dwFlags: KEYEVENTF_KEYUP,
                             time: 0,
                             dwExtraInfo: 0,
@@ -404,7 +406,7 @@ pub(crate) fn send_unicode_text(text: &str) -> usize {
                 SendInput(2, enter.as_ptr(), size_of::<INPUT>() as i32);
             }
             total_units += 1;
-            thread::sleep(Duration::from_millis(12));
+            thread::sleep(Duration::from_millis(16));
         }
     }
     total_units
@@ -550,10 +552,30 @@ fn enumerate_visible_windows() -> Vec<WindowEntry> {
     list
 }
 
-fn focus_window_by_query(query: &str) -> String {
+pub(crate) fn focus_hwnd(hwnd: HWND) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        keybd_event(0x12, 0, 0, 0);
+        keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+    }
+}
+
+pub(crate) fn focus_window_by_query(query: &str) -> String {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
-        return "No window query provided".to_string();
+        return "error: no window query provided".to_string();
     }
     let windows = enumerate_visible_windows();
     let found = windows.into_iter().find(|w| {
@@ -573,7 +595,7 @@ fn focus_window_by_query(query: &str) -> String {
         }
         format!("Focused {}: {}", win.process, win.title)
     } else {
-        format!("No open window matched \"{}\"", query)
+        format!("error: no open window matched \"{}\"", query)
     }
 }
 
@@ -735,6 +757,34 @@ fn vk_from_token(token: &str) -> Option<u8> {
     }
 }
 
+pub(crate) fn send_key_chord(key_str: &str) {
+    let vks: Vec<u8> = key_str
+        .split('+')
+        .filter_map(vk_from_token)
+        .collect();
+    if vks.is_empty() {
+        return;
+    }
+    let is_mod = |vk: u8| matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B);
+    unsafe {
+        for &vk in &vks {
+            let sc = MapVirtualKeyW(vk as UINT, 0) as u8;
+            keybd_event(vk, sc, 0, 0);
+            if is_mod(vk) && vks.len() > 1 {
+                thread::sleep(Duration::from_millis(28));
+            }
+        }
+        thread::sleep(Duration::from_millis(28));
+        for &vk in vks.iter().rev() {
+            let sc = MapVirtualKeyW(vk as UINT, 0) as u8;
+            keybd_event(vk, sc, KEYEVENTF_KEYUP, 0);
+            if is_mod(vk) && vks.len() > 1 {
+                thread::sleep(Duration::from_millis(14));
+            }
+        }
+    }
+}
+
 fn execute_input_json(raw: &str) -> String {
     unsafe {
         SetProcessDpiAwarenessContext(-4isize);
@@ -772,25 +822,33 @@ fn execute_input_json(raw: &str) -> String {
                 mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (delta * 120) as DWORD, 0);
             }
         }
+        "drag" => {
+            let fx = extract_json_i64(raw, "fromX").unwrap_or(x as i64) as i32;
+            let fy = extract_json_i64(raw, "fromY").unwrap_or(y as i64) as i32;
+            let tx = extract_json_i64(raw, "toX").unwrap_or(x as i64) as i32;
+            let ty = extract_json_i64(raw, "toY").unwrap_or(y as i64) as i32;
+            unsafe {
+                SetCursorPos(fx, fy);
+                thread::sleep(Duration::from_millis(30));
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                thread::sleep(Duration::from_millis(25));
+                for step in 1..=14 {
+                    let ix = fx + ((tx - fx) * step) / 14;
+                    let iy = fy + ((ty - fy) * step) / 14;
+                    SetCursorPos(ix, iy);
+                    thread::sleep(Duration::from_millis(12));
+                }
+                thread::sleep(Duration::from_millis(25));
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            }
+        }
         "type" => {
             let text = extract_json_string(raw, "text").unwrap_or_default();
             send_unicode_text(&text);
         }
         "key" => {
             let key_str = extract_json_string(raw, "key").unwrap_or_default();
-            let vks: Vec<u8> = key_str
-                .split('+')
-                .filter_map(vk_from_token)
-                .collect();
-            unsafe {
-                for &vk in &vks {
-                    keybd_event(vk, 0, 0, 0);
-                }
-                thread::sleep(Duration::from_millis(16));
-                for &vk in vks.iter().rev() {
-                    keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
-                }
-            }
+            send_key_chord(&key_str);
         }
         _ => {}
     }
@@ -1333,9 +1391,16 @@ fn run_daemon() {
                     None => format!("{{\"id\":{},\"ok\":true,\"data\":\"\"}}", id),
                 }
             }
+            "ui_at_cursor" => {
+                match crate::winrt::ui_at_cursor() {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
+                    None => format!("{{\"id\":{},\"ok\":true,\"data\":\"\"}}", id),
+                }
+            }
             "ui_list" => {
                 let filter = extract_json_string(trimmed, "filter").unwrap_or_default();
-                match crate::winrt::ui_list(&filter) {
+                let app_hint = extract_json_string(trimmed, "app").unwrap_or_default();
+                match crate::winrt::ui_list(&filter, &app_hint) {
                     Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
                     None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
                 }
@@ -1343,11 +1408,22 @@ fn run_daemon() {
             "ui_click" => {
                 let name = extract_json_string(trimmed, "name").unwrap_or_default();
                 let want = extract_json_string(trimmed, "type").unwrap_or_default();
+                let app_hint = extract_json_string(trimmed, "app").unwrap_or_default();
                 let text = extract_json_string(trimmed, "text");
-                match crate::winrt::ui_click(&name, &want, text.as_deref()) {
+                match crate::winrt::ui_click(&name, &want, text.as_deref(), &app_hint) {
                     Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
                     None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
                 }
+            }
+            "notepad_new" => {
+                let force_new = trimmed.contains("\"forceNew\":true");
+                let res = crate::winrt::notepad_new_note(force_new);
+                format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&res))
+            }
+            "notepad_type" => {
+                let text = extract_json_string(trimmed, "text").unwrap_or_default();
+                let res = crate::winrt::notepad_type(&text);
+                format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&res))
             }
             _ => format!("{{\"id\":{},\"ok\":false,\"error\":\"Unknown command\"}}", id),
         };
@@ -1454,7 +1530,8 @@ pub fn run() {
         }
         "--ui-list" => {
             let filter = args.get(2).map(|s| s.as_str()).unwrap_or("");
-            match crate::winrt::ui_list(filter) {
+            let app_hint = args.get(3).map(|s| s.as_str()).unwrap_or("");
+            match crate::winrt::ui_list(filter, app_hint) {
                 Some(s) => println!("{}", s),
                 None => println!("error: native UI Automation unavailable"),
             }
@@ -1462,7 +1539,8 @@ pub fn run() {
         "--ui-click" => {
             let name = args.get(2).map(|s| s.as_str()).unwrap_or("");
             let want = args.get(3).map(|s| s.as_str()).unwrap_or("");
-            match crate::winrt::ui_click(name, want, None) {
+            let app_hint = args.get(4).map(|s| s.as_str()).unwrap_or("");
+            match crate::winrt::ui_click(name, want, None, app_hint) {
                 Some(s) => println!("{}", s),
                 None => println!("error: native UI Automation unavailable"),
             }

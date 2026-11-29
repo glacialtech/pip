@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceStatus {
@@ -93,13 +93,38 @@ fn find_project_root() -> PathBuf {
 }
 
 fn python_executable(root: &Path) -> PathBuf {
-    let venv_py = root.join("scripts/whisper-server/.venv/Scripts/pythonw.exe");
-    if venv_py.exists() {
-        return venv_py;
+    let mut roots: Vec<PathBuf> = vec![root.to_path_buf()];
+    if let Ok(exe) = std::env::current_exe() {
+        let mut anc = exe.parent();
+        for _ in 0..5 {
+            if let Some(p) = anc {
+                roots.push(p.to_path_buf());
+                anc = p.parent();
+            }
+        }
     }
-    let venv_py2 = root.join("scripts/whisper-server/.venv/Scripts/python.exe");
-    if venv_py2.exists() {
-        return venv_py2;
+    if let Ok(cur) = std::env::current_dir() {
+        roots.push(cur.clone());
+        if let Some(p) = cur.parent() {
+            roots.push(p.to_path_buf());
+        }
+    }
+    if let Some(manifest_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        roots.push(manifest_root.to_path_buf());
+    }
+
+    for base in &roots {
+        for rel in [
+            "scripts/whisper-server/.venv/Scripts/pythonw.exe",
+            "scripts/whisper-server/.venv/Scripts/python.exe",
+            "scripts/audio/.venv/Scripts/pythonw.exe",
+            "scripts/audio/.venv/Scripts/python.exe",
+        ] {
+            let cand = base.join(rel);
+            if cand.exists() {
+                return cand;
+            }
+        }
     }
     PathBuf::from("python")
 }
@@ -126,10 +151,26 @@ pub fn start_sidecars(app: AppHandle) {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        // Defer optional Python voice sidecar startup so UI + WebView initialization has full CPU/I/O.
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        // Brief delay so WebView2 boot stays snappy while Whisper loads promptly.
+        tokio::time::sleep(Duration::from_millis(800)).await;
         let root = find_project_root();
         let py = python_executable(&root);
+        let configured_stt_model = app
+            .try_state::<crate::state::AppState>()
+            .map(|st| {
+                let raw = st.config.lock().raw();
+                let m = raw
+                    .pointer("/stt/model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("small.en")
+                    .trim();
+                if m.is_empty() || m == "whisper-1" {
+                    "small.en".to_string()
+                } else {
+                    m.to_string()
+                }
+            })
+            .unwrap_or_else(|| "small.en".to_string());
 
         // 1. Start Kokoro TTS (127.0.0.1:8124)
         let tts_script = root.join("scripts/audio/tts_server.py");
@@ -183,6 +224,7 @@ pub fn start_sidecars(app: AppHandle) {
                 .current_dir(&root)
                 .env("PIP_WHISPER_HOST", "127.0.0.1")
                 .env("PIP_WHISPER_PORT", "8123")
+                .env("PIP_WHISPER_MODEL", &configured_stt_model)
                 .env("PYTHONUTF8", "1")
                 .env("PYTHONUNBUFFERED", "1");
             #[cfg(windows)]
@@ -193,31 +235,48 @@ pub fn start_sidecars(app: AppHandle) {
             }
 
             if let Some(h) = probe_health("http://127.0.0.1:8123/health").await {
-                if h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    let mut s = AUDIO_STATE.lock();
-                    s.stt = ServiceStatus {
-                        state: "ready".into(),
-                        message: "Local speech ready".into(),
-                        endpoint: "http://127.0.0.1:8123".into(),
-                        owned: false,
-                    };
-                }
-            } else if let Ok(child) = cmd.spawn() {
-                let pid = child.id();
+                let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mut s = AUDIO_STATE.lock();
-                s.stt_child = Some(pid);
                 s.stt = ServiceStatus {
-                    state: "starting".into(),
-                    message: "Starting the local transcriber (Whisper)...".into(),
+                    state: if is_ok { "ready".into() } else { "starting".into() },
+                    message: h
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(if is_ok { "Local speech ready" } else { "Loading whisper model..." })
+                        .to_string(),
                     endpoint: "http://127.0.0.1:8123".into(),
-                    owned: true,
+                    owned: false,
                 };
+            } else {
+                match cmd.spawn() {
+                    Ok(child) => {
+                        let pid = child.id();
+                        let mut s = AUDIO_STATE.lock();
+                        s.stt_child = Some(pid);
+                        s.stt = ServiceStatus {
+                            state: "starting".into(),
+                            message: format!("Starting Whisper ({})...", configured_stt_model),
+                            endpoint: "http://127.0.0.1:8123".into(),
+                            owned: true,
+                        };
+                    }
+                    Err(e) => {
+                        let mut s = AUDIO_STATE.lock();
+                        s.stt = ServiceStatus {
+                            state: "error".into(),
+                            message: format!("Could not start Whisper: {}", e),
+                            endpoint: "http://127.0.0.1:8123".into(),
+                            owned: false,
+                        };
+                    }
+                }
             }
         }
 
         let _ = app.emit("audio:status-changed", get_status());
 
         // Background monitor loop
+        let mut stt_miss_ticks: u32 = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(2000)).await;
             let mut changed = false;
@@ -236,13 +295,42 @@ pub fn start_sidecars(app: AppHandle) {
 
             // Check STT health
             if let Some(h) = probe_health("http://127.0.0.1:8123/health").await {
+                stt_miss_ticks = 0;
                 let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let srv_state = h.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                let srv_msg = h.get("message").and_then(|v| v.as_str()).unwrap_or("");
                 let mut s = AUDIO_STATE.lock();
-                let new_state = if is_ok { "ready" } else { "starting" };
-                if s.stt.state != new_state {
+                let new_state = if is_ok {
+                    "ready"
+                } else if srv_state == "error" {
+                    "error"
+                } else {
+                    "starting"
+                };
+                let new_msg = if !srv_msg.is_empty() {
+                    srv_msg.to_string()
+                } else if is_ok {
+                    "Speech recognition ready".into()
+                } else {
+                    "Loading whisper model...".into()
+                };
+                if s.stt.state != new_state || s.stt.message != new_msg {
                     s.stt.state = new_state.into();
-                    s.stt.message = if is_ok { "Speech recognition ready".into() } else { "Loading whisper model...".into() };
+                    s.stt.message = new_msg;
                     changed = true;
+                }
+            } else {
+                stt_miss_ticks = stt_miss_ticks.saturating_add(1);
+                if stt_miss_ticks == 8 {
+                    let mut s = AUDIO_STATE.lock();
+                    if s.stt.state == "starting" {
+                        s.stt.state = "error".into();
+                        s.stt.message = format!(
+                            "Whisper server did not respond on 127.0.0.1:8123 (Python: {}).",
+                            py.display()
+                        );
+                        changed = true;
+                    }
                 }
             }
 
@@ -279,14 +367,36 @@ pub async fn list_voices() -> Value {
 
 pub async fn list_models(kind: &str) -> Value {
     if kind == "tts" {
-        json!([
-            { "id": "kokoro", "name": "Kokoro 82M (Local Neural)", "languages": ["en"] }
-        ])
-    } else {
-        json!([
-            { "id": "whisper-1", "name": "Whisper (Local)", "languages": ["en", "auto"] }
-        ])
+        return json!([
+            { "id": "kokoro", "label": "Kokoro 82M (Local Neural)", "language": "English" }
+        ]);
     }
+    if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_millis(2000)).build() {
+        if let Ok(res) = client.get("http://127.0.0.1:8123/v1/models").send().await {
+            if let Ok(val) = res.json::<Value>().await {
+                if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                    let rows: Vec<Value> = arr
+                        .iter()
+                        .filter_map(|m| {
+                            let id = m.get("id").and_then(|v| v.as_str())?;
+                            let lang = m.get("language").and_then(|v| v.as_str()).unwrap_or("Multilingual");
+                            Some(json!({ "id": id, "label": id, "language": lang }))
+                        })
+                        .collect();
+                    if !rows.is_empty() {
+                        return Value::Array(rows);
+                    }
+                }
+            }
+        }
+    }
+    json!([
+        { "id": "tiny.en", "label": "tiny.en (Fastest)", "language": "English" },
+        { "id": "base.en", "label": "base.en (Fast)", "language": "English" },
+        { "id": "small.en", "label": "small.en (Balanced)", "language": "English" },
+        { "id": "medium.en", "label": "medium.en (Accurate)", "language": "English" },
+        { "id": "large-v3-turbo", "label": "large-v3-turbo (Multilingual)", "language": "Multilingual" }
+    ])
 }
 
 pub async fn speak_kokoro(text: &str, voice: &str) -> Result<(Vec<u8>, String), String> {
@@ -317,22 +427,41 @@ pub async fn speak_kokoro(text: &str, voice: &str) -> Result<(Vec<u8>, String), 
     Ok((bytes.to_vec(), "audio/wav".to_string()))
 }
 
+#[cfg(windows)]
+pub(crate) fn kill_pid_fast(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
+    }
+    // Fire-and-forget tree cleanup for any child worker processes without blocking UI exit
+    let _ = Command::new("taskkill")
+        .args(["/pid", &pid.to_string(), "/t", "/f"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
 pub fn stop_sidecars() {
     let mut s = AUDIO_STATE.lock();
     if let Some(pid) = s.tts_child.take() {
         #[cfg(windows)]
+        kill_pid_fast(pid);
+        #[cfg(not(windows))]
         {
-            let _ = Command::new("taskkill")
-                .args(["/pid", &pid.to_string(), "/t", "/f"])
-                .output();
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).spawn();
         }
     }
     if let Some(pid) = s.stt_child.take() {
         #[cfg(windows)]
+        kill_pid_fast(pid);
+        #[cfg(not(windows))]
         {
-            let _ = Command::new("taskkill")
-                .args(["/pid", &pid.to_string(), "/t", "/f"])
-                .output();
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).spawn();
         }
     }
 }

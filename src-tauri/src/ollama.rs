@@ -214,20 +214,16 @@ pub async fn unload_local_models(cfg: &Value) {
     }
 }
 
-/// Stop the Ollama process if Pip started it.
+/// Stop the Ollama process if Pip started it (non-blocking).
 pub fn stop_started_ollama() {
     let mut pid_lock = STARTED_PID.lock();
     if let Some(pid) = pid_lock.take() {
         log::info!("[pip] Stopping Ollama daemon (pid={})", pid);
         #[cfg(windows)]
-        {
-            let _ = Command::new("taskkill")
-                .args(["/pid", &pid.to_string(), "/t", "/f"])
-                .output();
-        }
+        crate::audio::kill_pid_fast(pid);
         #[cfg(not(windows))]
         {
-            let _ = Command::new("kill").arg(pid.to_string()).output();
+            let _ = Command::new("kill").arg(pid.to_string()).spawn();
         }
     }
 }

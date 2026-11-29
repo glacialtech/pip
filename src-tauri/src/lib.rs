@@ -57,11 +57,15 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
     if app.get_webview_window(label).is_some() {
         return Ok(());
     }
+    // NOTE: Do NOT call .background_color(Color(0,0,0,0)) on WebviewWindowBuilder!
+    // wry already sets WebView2's DefaultBackgroundColor to (0,0,0,0) when .transparent(true)
+    // is set, whereas Tauri forwards .background_color(...) to tao's Win32 WM_ERASEBKGND
+    // handler, which calls GDI FillRect(CreateSolidBrush(RGB(0,0,0))) (alpha-blind!) across
+    // the entire HWND rectangle.
     let mut wb = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("pip")
         .decorations(false)
         .transparent(true)
-        .background_color(tauri::window::Color(0, 0, 0, 0))
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)

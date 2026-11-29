@@ -28,10 +28,20 @@ document.body.appendChild(holdRing);
 const HR_C = 2 * Math.PI * 15.5;
 hrFill.style.strokeDasharray = HR_C.toFixed(2);
 hrFill.style.strokeDashoffset = HR_C.toFixed(2);
-let holdRaf = 0, holdStart = 0, holdX = 0, holdY = 0;
-function placeHold() { holdRing.style.transform = `translate(${holdX + 13}px, ${holdY + 9}px)`; }
+let holdRaf = 0, holdStart = 0, holdRelX = 0, holdRelY = 0, holdActive = false;
+function placeHold() {
+  const rn = notch.getBoundingClientRect();
+  holdRing.style.transform = `translate(${Math.round(rn.left + holdRelX + 13)}px, ${Math.round(rn.top + holdRelY + 9)}px)`;
+}
 function startHold(x, y) {
-  holdX = x; holdY = y; holdStart = performance.now();
+  const rn = notch.getBoundingClientRect();
+  holdRelX = Math.max(0, Math.min(rn.width || 118, x - rn.left));
+  holdRelY = Math.max(0, Math.min(rn.height || 11, y - rn.top));
+  holdStart = performance.now();
+  if (!holdActive) {
+    holdActive = true;
+    reportHitRegion();
+  }
   holdRing.style.display = 'block'; hrFill.style.strokeDashoffset = HR_C.toFixed(2); placeHold();
   requestAnimationFrame(() => holdRing.classList.add('on'));
   cancelAnimationFrame(holdRaf);
@@ -43,11 +53,20 @@ function startHold(x, y) {
   };
   holdRaf = requestAnimationFrame(step);
 }
-function moveHold(x, y) { holdX = x; holdY = y; if (holdRing.style.display !== 'none') placeHold(); }
+function moveHold(x, y) {
+  const rn = notch.getBoundingClientRect();
+  holdRelX = Math.max(0, Math.min(rn.width || 118, x - rn.left));
+  holdRelY = Math.max(0, Math.min(rn.height || 11, y - rn.top));
+  if (holdRing.style.display !== 'none') placeHold();
+}
 function stopHold() {
   cancelAnimationFrame(holdRaf); holdRaf = 0;
   holdRing.classList.remove('on');
   hrFill.style.strokeDashoffset = HR_C.toFixed(2);
+  if (holdActive) {
+    holdActive = false;
+    reportHitRegion();
+  }
   setTimeout(() => { if (holdRaf === 0 && !holdRing.classList.contains('on')) holdRing.style.display = 'none'; }, 140);
 }
 
@@ -687,6 +706,7 @@ function setOrbOpen(on) {
     renderHoveredMascotJob(null);
   }
   setInteractive(expanded || orbOpen);
+  reportHitRegion();
 }
 
 // The pet lives in the panel "home": a fixed blue cloud blob (no shape morphing,
@@ -732,6 +752,7 @@ function expand(on, preferredTab = null) {
     notch.classList.remove('quick-has-reply');
     if (pet) pet.setActive(false);
   }
+  reportHitRegion();
 }
 
 function scheduleClose() {
@@ -757,7 +778,7 @@ function handleHover(x, y) {
     return;
   }
   const rNotch = notch.getBoundingClientRect();
-  const insideNotch = pointInRect(x, y, rNotch, 5);
+  const insideNotch = pointInRect(x, y, rNotch, expanded ? 5 : 2);
   const dock = $('sideMascotDock'), orbBtn = $('sideMascotBtn'), orbDrop = $('sideMascotDropdown'), orbCard = $('sideMascotJobCard');
   const dockVisible = dock && !dock.hidden && !dock.classList.contains('is-hidden');
   const insideOrbBtn = dockVisible && pointInRect(x, y, orbBtn?.getBoundingClientRect(), 6);
@@ -797,38 +818,55 @@ $('sideMascotBtn')?.addEventListener('click', () => setOrbOpen(!orbOpen));
 notch.addEventListener('animationend', (e) => { if (e.animationName === 'bump') notch.classList.remove('bump'); });
 
 // Report the notch's visible hit-region to the backend so the window is clipped to the
-// pill / dock / expanded panel — the empty transparent area around it stops catching the
-// mouse (so you can click and drag windows right next to the pill).
-let hitRaf = 0;
+// exact pill / dock / expanded panel — zero empty transparent area around the pill catches
+// clicks (so close/maximize buttons and tabs right next to the pill stay 100% clickable).
+let hitRaf = 0, lastSentW = 0, lastSentH = 0;
 function reportHitRegion() {
   if (!g.setNotchHitRegion) return;
   cancelAnimationFrame(hitRaf);
   hitRaf = requestAnimationFrame(() => {
-    const rects = [];
-    const push = (elm) => {
-      if (!elm) return;
-      if (elm.hidden || elm.classList.contains('is-hidden')) return;
-      const cs = getComputedStyle(elm);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return;
-      const r = elm.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) rects.push(r);
-    };
-    push(notch);
-    push($('sideMascotDock'));
-    push($('sideMascotDropdown'));
-    push($('sideMascotJobCard'));
-    if (!rects.length) return; // never report empty (would resize to nothing)
-    // The window is centered on screen and the pill is centered in the window, so report a
-    // SYMMETRIC width (twice the furthest content edge from centre). That lets the backend
-    // shrink the window tightly to the pill without the pill moving — no dead-zone, no box.
     const cx = window.innerWidth / 2;
-    let maxExt = 0, maxBottom = 0;
-    for (const r of rects) {
-      maxExt = Math.max(maxExt, cx - r.left, r.right - cx);
-      maxBottom = Math.max(maxBottom, r.bottom);
+    // Use the exact target CSS footprint of .notch rather than mid-transition rects so
+    // collapsing immediately releases the surrounding titlebar area instead of holding it
+    // for 460ms while CSS width/height animate down.
+    const quickActive = expanded && notch.classList.contains('quick-active');
+    const quickReply = expanded && notch.classList.contains('quick-has-reply');
+    const targetNotchW = expanded ? (quickActive ? 660 : 480) : 118;
+    const targetNotchH = expanded ? (quickReply ? 238 : (quickActive ? 196 : 188)) : 11;
+
+    let maxExt = targetNotchW / 2;
+    let maxBottom = targetNotchH;
+
+    // While the hold-to-open countdown ring is actively animating next to the cursor on
+    // the collapsed 118x11 pill, temporarily expand the transparent canvas to 176x42 so the
+    // 15x15 ring at (x+13, y+9) is never clipped; stopHold() snaps it right back to 118x11.
+    if (!expanded && holdActive) {
+      maxExt = Math.max(maxExt, 88);
+      maxBottom = Math.max(maxBottom, 42);
     }
-    if (maxExt <= 0 || maxBottom <= 0) return;
-    g.setNotchHitRegion({ x: 0, y: 0, w: Math.ceil(maxExt * 2 + 12), h: Math.ceil(maxBottom + 6) }).catch(() => {});
+
+    const pushExtra = (elm) => {
+      if (!elm || elm.hidden || elm.classList.contains('is-hidden')) return;
+      const cs = getComputedStyle(elm);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return;
+      const r = elm.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        maxExt = Math.max(maxExt, cx - r.left, r.right - cx);
+        maxBottom = Math.max(maxBottom, r.bottom);
+      }
+    };
+    pushExtra($('sideMascotDock'));
+    if (orbOpen) {
+      pushExtra($('sideMascotDropdown'));
+      pushExtra($('sideMascotJobCard'));
+    }
+
+    const nextW = Math.ceil(maxExt * 2);
+    const nextH = Math.ceil(maxBottom);
+    if (nextW <= 0 || nextH <= 0 || (nextW === lastSentW && nextH === lastSentH)) return;
+    lastSentW = nextW;
+    lastSentH = nextH;
+    g.setNotchHitRegion({ x: 0, y: 0, w: nextW, h: nextH }).catch(() => {});
   });
 }
 try {

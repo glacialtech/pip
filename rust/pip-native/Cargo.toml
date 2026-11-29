@@ -13,6 +13,7 @@ features = [
     "Win32_UI_WindowsAndMessaging",
     "Foundation",
     "Foundation_Collections",
+    "Globalization",
     "Media_Ocr",
     "Graphics_Imaging",
     "Security_Cryptography",

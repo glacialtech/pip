@@ -771,7 +771,16 @@ pub async fn transcribe(cfg: &Value, audio: &[u8], mime: &str, prompt: &str) -> 
     let res = req.send().await.map_err(|_| "Cannot reach the transcriber. Check the voice status and STT URL in Settings.".to_string())?;
     if !res.status().is_success() {
         let status = res.status().as_u16();
-        return Err(format!("Transcription failed ({}).", status));
+        let detail = res
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|j| j.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        if detail.is_empty() {
+            return Err(format!("Transcription failed ({}).", status));
+        }
+        return Err(format!("Transcription failed ({}): {}", status, detail));
     }
     let json: Value = res.json().await.unwrap_or(json!({}));
     Ok(json.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string())

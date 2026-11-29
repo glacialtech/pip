@@ -102,6 +102,14 @@ fn resolve_native_exe() -> Option<PathBuf> {
     cands.into_iter().find(|p| p.exists())
 }
 
+pub fn stop_native_daemon() {
+    if let Some(mut guard) = NATIVE_DAEMON.try_lock() {
+        if let Some(mut d) = guard.take() {
+            let _ = d.child.kill();
+        }
+    }
+}
+
 pub fn native_request(cmd: &str, payload: Value, timeout_ms: u64) -> Result<Value, String> {
     let exe = resolve_native_exe().ok_or_else(|| "pip-native.exe unavailable".to_string())?;
     let mut guard = NATIVE_DAEMON.lock();
@@ -339,18 +347,6 @@ fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
     f()
 }
 
-pub fn screen_size() -> (i32, i32) {
-    #[cfg(windows)]
-    {
-        let (_, _, w, h) = primary_monitor_px();
-        (w, h)
-    }
-    #[cfg(not(windows))]
-    {
-        (1920, 1080)
-    }
-}
-
 pub fn get_cursor_point() -> (i32, i32) {
     #[cfg(windows)]
     {
@@ -379,25 +375,61 @@ pub fn cursor_fraction() -> (f64, f64) {
     #[cfg(not(windows))]
     {
         let (px, py) = get_cursor_point();
-        let (w, h) = screen_size();
+        let (_, _, w, h) = monitor_origin_and_size();
         let fx = ((px as f64 / w as f64) * 100.0).round() / 100.0;
         let fy = ((py as f64 / h as f64) * 100.0).round() / 100.0;
         (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0))
     }
 }
 
-fn resolve_coord(raw: Option<&Value>, dim: i32, default_frac: f64) -> i32 {
+fn resolve_coord(raw: Option<&Value>, origin: i32, dim: i32, default_frac: f64) -> i32 {
+    let default_px = origin + (dim as f64 * default_frac).round() as i32;
     let Some(v) = raw else {
-        return (dim as f64 * default_frac).round() as i32;
+        return default_px;
     };
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if let Some(pct_str) = trimmed.strip_suffix('%') {
+            if let Ok(pct) = pct_str.trim().parse::<f64>() {
+                if pct.is_finite() {
+                    let frac = (pct / 100.0).clamp(0.0, 1.0);
+                    return origin + (dim as f64 * frac).round() as i32;
+                }
+            }
+        }
+        if let Some(px_str) = trimmed.strip_suffix("px") {
+            if let Ok(px) = px_str.trim().parse::<f64>() {
+                if px.is_finite() {
+                    return origin + (px.round() as i32).clamp(0, dim);
+                }
+            }
+        }
+    }
     let num = v
         .as_f64()
-        .or_else(|| v.as_str().and_then(|s| s.trim_end_matches('%').parse::<f64>().ok()));
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
     match num {
-        Some(n) if (0.0..=1.0).contains(&n) => (dim as f64 * n).round() as i32,
-        Some(n) if n > 1.0 => (n.round() as i32).clamp(0, dim),
-        _ => (dim as f64 * default_frac).round() as i32,
+        Some(n) if n.is_finite() && (0.0..=1.0).contains(&n) => {
+            origin + (dim as f64 * n).round() as i32
+        }
+        Some(n) if n.is_finite() && n > 1.0 => origin + (n.round() as i32).clamp(0, dim),
+        _ => default_px,
     }
+}
+
+fn monitor_origin_and_size() -> (i32, i32, i32, i32) {
+    #[cfg(windows)]
+    {
+        primary_monitor_px()
+    }
+    #[cfg(not(windows))]
+    {
+        (0, 0, 1920, 1080)
+    }
+}
+
+fn px_to_frac(px: i32, origin: i32, dim: i32) -> f64 {
+    (((px - origin) as f64 / (dim.max(1) as f64)).clamp(0.0, 1.0) * 1000.0).round() / 1000.0
 }
 
 pub fn move_mouse(x: i32, y: i32) -> Result<(), String> {
@@ -483,18 +515,89 @@ pub fn click_mouse(x: i32, y: i32, button: &str) -> Result<(), String> {
     }
 }
 
-pub fn scroll_mouse(amount: i32) -> Result<(), String> {
+pub fn drag_mouse(fx: i32, fy: i32, tx: i32, ty: i32) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let (w, h) = screen_size();
         if native_request(
             "input",
-            json!({ "action": "scroll", "x": w / 2, "y": h / 2, "delta": amount }),
+            json!({ "action": "drag", "fromX": fx, "fromY": fy, "toX": tx, "toY": ty }),
+            4000,
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        move_mouse(fx, fy)?;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        unsafe {
+            let down = [INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: 0,
+                        dwFlags: MOUSEEVENTF_LEFTDOWN,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            }];
+            SendInput(&down, std::mem::size_of::<INPUT>() as i32);
+        }
+        let steps = 12;
+        for step in 1..=steps {
+            let t = step as f64 / steps as f64;
+            let cx = fx + ((tx - fx) as f64 * t).round() as i32;
+            let cy = fy + ((ty - fy) as f64 * t).round() as i32;
+            let _ = move_mouse(cx, cy);
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        unsafe {
+            let up = [INPUT {
+                r#type: INPUT_MOUSE,
+                Anonymous: INPUT_0 {
+                    mi: MOUSEINPUT {
+                        dx: 0,
+                        dy: 0,
+                        mouseData: 0,
+                        dwFlags: MOUSEEVENTF_LEFTUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            }];
+            SendInput(&up, std::mem::size_of::<INPUT>() as i32);
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (fx, fy, tx, ty);
+        Err("Mouse control only supported on Windows".into())
+    }
+}
+
+pub fn scroll_mouse_at(amount: i32, x: Option<i32>, y: Option<i32>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let (ox, oy, w, h) = primary_monitor_px();
+        let (cur_x, cur_y) = get_cursor_point();
+        let cursor_in_mon = cur_x >= ox && cur_x < ox + w && cur_y >= oy && cur_y < oy + h;
+        let sx = x.unwrap_or(if cursor_in_mon { cur_x } else { ox + w / 2 });
+        let sy = y.unwrap_or(if cursor_in_mon { cur_y } else { oy + h / 2 });
+        if native_request(
+            "input",
+            json!({ "action": "scroll", "x": sx, "y": sy, "delta": amount }),
             2000,
         )
         .is_ok()
         {
             return Ok(());
+        }
+        if x.is_some() || y.is_some() {
+            let _ = move_mouse(sx, sy);
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let delta = amount.saturating_mul(120) as u32;
         unsafe {
@@ -517,7 +620,7 @@ pub fn scroll_mouse(amount: i32) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = amount;
+        let _ = (amount, x, y);
         Err("Mouse control only supported on Windows".into())
     }
 }
@@ -678,17 +781,23 @@ pub fn tap_key(combo: &str) -> Result<(), String> {
 }
 
 pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
-    let (w, h) = screen_size();
+    let (ox, oy, w, h) = monitor_origin_and_size();
     match tool {
         "move" => {
-            let x = resolve_coord(args.get("x"), w, 0.5);
-            let y = resolve_coord(args.get("y"), h, 0.5);
+            let x = resolve_coord(args.get("x"), ox, w, 0.5);
+            let y = resolve_coord(args.get("y"), oy, h, 0.5);
             move_mouse(x, y)?;
-            Ok(format!("moved to {},{}", x, y))
+            Ok(format!(
+                "moved to ({:.3}, {:.3}) [{}, {}]",
+                px_to_frac(x, ox, w),
+                px_to_frac(y, oy, h),
+                x,
+                y
+            ))
         }
         "click" => {
-            let x = resolve_coord(args.get("x"), w, 0.5);
-            let y = resolve_coord(args.get("y"), h, 0.5);
+            let x = resolve_coord(args.get("x"), ox, w, 0.5);
+            let y = resolve_coord(args.get("y"), oy, h, 0.5);
             let double = args.get("double").and_then(|v| v.as_bool()).unwrap_or(false);
             let btn = if double {
                 "double"
@@ -696,7 +805,43 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
                 args.get("button").and_then(|v| v.as_str()).unwrap_or("left")
             };
             click_mouse(x, y, btn)?;
-            Ok(format!("clicked {},{}", x, y))
+            Ok(format!(
+                "clicked ({:.3}, {:.3}) [{}, {}]",
+                px_to_frac(x, ox, w),
+                px_to_frac(y, oy, h),
+                x,
+                y
+            ))
+        }
+        "drag" => {
+            let fx_val = args
+                .get("fromX")
+                .or_else(|| args.get("x1"))
+                .or_else(|| args.pointer("/from/0"));
+            let fy_val = args
+                .get("fromY")
+                .or_else(|| args.get("y1"))
+                .or_else(|| args.pointer("/from/1"));
+            let tx_val = args
+                .get("toX")
+                .or_else(|| args.get("x2"))
+                .or_else(|| args.pointer("/to/0"));
+            let ty_val = args
+                .get("toY")
+                .or_else(|| args.get("y2"))
+                .or_else(|| args.pointer("/to/1"));
+            let fx = resolve_coord(fx_val, ox, w, 0.4);
+            let fy = resolve_coord(fy_val, oy, h, 0.5);
+            let tx = resolve_coord(tx_val, ox, w, 0.6);
+            let ty = resolve_coord(ty_val, oy, h, 0.5);
+            drag_mouse(fx, fy, tx, ty)?;
+            Ok(format!(
+                "dragged ({:.3}, {:.3}) -> ({:.3}, {:.3})",
+                px_to_frac(fx, ox, w),
+                px_to_frac(fy, oy, h),
+                px_to_frac(tx, ox, w),
+                px_to_frac(ty, oy, h)
+            ))
         }
         "type" => {
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -714,7 +859,9 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
         }
         "scroll" => {
             let amt = args.get("amount").and_then(|v| v.as_i64()).unwrap_or(-3) as i32;
-            scroll_mouse(amt)?;
+            let sx = args.get("x").map(|v| resolve_coord(Some(v), ox, w, 0.5));
+            let sy = args.get("y").map(|v| resolve_coord(Some(v), oy, h, 0.5));
+            scroll_mouse_at(amt, sx, sy)?;
             Ok(format!("scrolled {}", amt))
         }
         _ => Err(format!("Unknown input tool: {}", tool)),
@@ -865,11 +1012,22 @@ fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, 
     (clean.to_string(), None)
 }
 
-static LAST_NOTEPAD_OPEN_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-pub fn take_fresh_notepad_open() -> bool {
-    let prev = LAST_NOTEPAD_OPEN_MS.swap(0, std::sync::atomic::Ordering::SeqCst);
-    prev > 0 && (crate::db::now() - prev) < 30_000
+pub fn notepad_type(text: &str) -> Result<String, String> {
+    if let Ok(val) = native_request("notepad_type", json!({ "text": text }), 8000) {
+        if let Some(s) = val.as_str() {
+            if s.starts_with("error:") {
+                return Err(s.to_string());
+            }
+            return Ok(s.to_string());
+        }
+    }
+    let f = focus_window("Notepad");
+    if f.starts_with("error:") {
+        return Err(f);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    type_text(text)?;
+    Ok(format!("typed {} chars into Notepad", text.chars().count()))
 }
 
 pub fn open_target(raw: &str) -> String {
@@ -919,16 +1077,29 @@ pub fn open_target(raw: &str) -> String {
 
     if let Some((wait_name, label)) = canon {
         if resolved.ends_with(".exe") || resolved.ends_with(".msc") {
+            let notepad_already_open = resolved.eq_ignore_ascii_case("notepad.exe")
+                && !focus_window("Notepad").starts_with("error:");
             let launch_cmd = if resolved.eq_ignore_ascii_case("calc.exe") {
                 "try { Start-Process 'calculator:' -ErrorAction Stop } catch { Start-Process 'calc.exe' }".to_string()
             } else {
                 format!("Start-Process '{}'", ps_quote(&resolved))
             };
-            let _ = run_powershell(&launch_cmd, 10000);
-            if resolved.eq_ignore_ascii_case("notepad.exe") {
-                LAST_NOTEPAD_OPEN_MS.store(crate::db::now(), std::sync::atomic::Ordering::SeqCst);
+            if !notepad_already_open {
+                let _ = run_powershell(&launch_cmd, 10000);
+                if resolved.eq_ignore_ascii_case("notepad.exe") {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
             }
-            for _ in 0..9 {
+            if resolved.eq_ignore_ascii_case("notepad.exe") {
+                if let Ok(val) = native_request("notepad_new", json!({ "forceNew": true }), 8000) {
+                    if let Some(s) = val.as_str() {
+                        if !s.starts_with("error:") {
+                            return s.to_string();
+                        }
+                    }
+                }
+            }
+            for _ in 0..14 {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let f = focus_window(wait_name);
                 if !f.starts_with("error:") {
@@ -989,7 +1160,15 @@ pub fn list_windows() -> String {
 }
 
 pub fn ui_list(filter: &str) -> String {
-    if let Ok(v) = native_request("ui_list", json!({ "filter": filter }), 15000) {
+    ui_list_for(filter, "")
+}
+
+pub fn ui_list_for(filter: &str, app: &str) -> String {
+    let mut payload = json!({ "filter": filter });
+    if !app.trim().is_empty() {
+        payload["app"] = json!(app.trim());
+    }
+    if let Ok(v) = native_request("ui_list", payload, 15000) {
         if let Some(s) = v.as_str() {
             return s.chars().take(6000).collect();
         }
@@ -997,10 +1176,25 @@ pub fn ui_list(filter: &str) -> String {
     "error: native UI Automation unavailable".into()
 }
 
-fn ui_click_only(name: &str, ctrl_type: &str, text: Option<&str>) -> Result<String, String> {
+pub fn ui_at_cursor() -> String {
+    if let Ok(v) = native_request("ui_at_cursor", json!({}), 2000) {
+        if let Some(s) = v.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with("error:") {
+                return trimmed.chars().take(400).collect();
+            }
+        }
+    }
+    String::new()
+}
+
+fn ui_click_only(name: &str, ctrl_type: &str, text: Option<&str>, app: &str) -> Result<String, String> {
     let mut payload = json!({ "name": name, "type": ctrl_type });
     if let Some(t) = text {
         payload["text"] = json!(t);
+    }
+    if !app.trim().is_empty() {
+        payload["app"] = json!(app.trim());
     }
     match native_request("ui_click", payload, 15000) {
         Ok(v) => {
@@ -1036,17 +1230,46 @@ fn click_text_only(text: &str, nth: i64, button: &str, double: bool) -> Result<S
 }
 
 pub fn ui_click(name: &str, ctrl_type: &str, text: Option<&str>) -> String {
-    match ui_click_only(name, ctrl_type, text) {
-        Ok(s) => s,
-        Err(err) => {
-            if text.is_none() && !name.trim().is_empty() {
-                if let Ok(fb) = click_text_only(name, 1, "left", false) {
+    ui_click_in(name, ctrl_type, text, "")
+}
+
+pub fn ui_click_in(name: &str, ctrl_type: &str, text: Option<&str>, app: &str) -> String {
+    let mut cands = candidate_queries(name);
+    if cands.is_empty() && !name.trim().is_empty() {
+        cands.push(name.trim().to_string());
+    }
+    let mut last_err = String::from("error: provide a control name");
+    for cand in cands.iter().take(5) {
+        match ui_click_only(cand, ctrl_type, text, app) {
+            Ok(s) => return s,
+            Err(e) => last_err = e,
+        }
+    }
+
+    // Fallback via Pip-excluded screen OCR when UIA misses custom-drawn / web / canvas controls
+    if !cands.is_empty() {
+        for cand in cands.iter().take(4) {
+            let ocr_res = with_pip_excluded(|| click_text_only(cand, 1, "left", false));
+            if let Ok(fb) = ocr_res {
+                if let Some(t) = text {
+                    let fg = get_foreground_info();
+                    if !fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        if type_text(t).is_ok() {
+                            return format!(
+                                "focused '{}' via OCR and typed {} chars",
+                                cand,
+                                t.chars().count()
+                            );
+                        }
+                    }
+                } else {
                     return format!("{} (fallback via OCR)", fb);
                 }
             }
-            err
         }
     }
+    last_err
 }
 
 pub fn screen_text(filter: &str) -> String {
@@ -1072,18 +1295,26 @@ pub fn ui_layout_summary() -> String {
 }
 
 pub fn click_text(text: &str, nth: i64, button: &str, double: bool) -> String {
-    let res = with_pip_excluded(|| click_text_only(text, nth, button, double));
-    match res {
-        Ok(s) => s,
-        Err(err) => {
-            if nth <= 1 && button == "left" && !double && !text.trim().is_empty() {
-                if let Ok(fb) = ui_click_only(text, "", None) {
-                    return format!("{} (fallback via UIA)", fb);
-                }
-            }
-            err
+    let mut cands = candidate_queries(text);
+    if cands.is_empty() && !text.trim().is_empty() {
+        cands.push(text.trim().to_string());
+    }
+    let mut last_err = String::from("error: provide text to click");
+    for cand in cands.iter().take(4) {
+        let res = with_pip_excluded(|| click_text_only(cand, nth, button, double));
+        match res {
+            Ok(s) => return s,
+            Err(e) => last_err = e,
         }
     }
+    if nth <= 1 && button.eq_ignore_ascii_case("left") && !double {
+        for cand in cands.iter().take(4) {
+            if let Ok(fb) = ui_click_only(cand, "", None, "") {
+                return format!("{} (fallback via UIA)", fb);
+            }
+        }
+    }
+    last_err
 }
 
 fn candidate_queries(q: &str) -> Vec<String> {
@@ -1114,15 +1345,19 @@ fn candidate_queries(q: &str) -> Vec<String> {
     push_uniq(&mut out, depunct);
 
     // Menu/breadcrumb paths ("File > New", "Settings | Privacy", "a/b/c"): the last
-    // segment is usually the real control; also try the first.
+    // segment is usually the real control; also try the first, with and without trailing ellipses/punctuation.
     for sep in [" > ", " » ", " / ", " | ", " - ", ": ", "›"] {
         if both.contains(sep) {
             let parts: Vec<&str> = both.split(sep).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
             if let Some(last) = parts.last() {
                 push_uniq(&mut out, last.to_string());
+                let clean_last = last.trim_matches(|c: char| "\"'`:.,;!?…".contains(c)).trim().to_string();
+                push_uniq(&mut out, clean_last);
             }
             if let Some(first) = parts.first() {
                 push_uniq(&mut out, first.to_string());
+                let clean_first = first.trim_matches(|c: char| "\"'`:.,;!?…".contains(c)).trim().to_string();
+                push_uniq(&mut out, clean_first);
             }
         }
     }
@@ -1292,22 +1527,104 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
             let _ = DeleteDC(hdc_mem);
             ReleaseDC(HWND::default(), hdc_screen);
 
+            let (cx_px, cy_px) = get_cursor_point();
             let scale = if w > 1440 { 1440.0 / w as f64 } else { 1.0 };
             let out_w = ((w as f64 * scale).round() as u32).max(1);
             let out_h = ((h as f64 * scale).round() as u32).max(1);
             let mut rgba = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
 
-            for py in 0..out_h {
-                let sy = ((py as usize) * (h as usize) / (out_h as usize)).min((h - 1) as usize);
-                for px in 0..out_w {
-                    let sx = ((px as usize) * (w as usize) / (out_w as usize)).min((w - 1) as usize);
-                    let src_idx = (sy * (w as usize) + sx) * 4;
-                    let dst_idx = (py as usize * (out_w as usize) + px as usize) * 4;
-                    rgba[dst_idx] = pixels[src_idx + 2];
-                    rgba[dst_idx + 1] = pixels[src_idx + 1];
-                    rgba[dst_idx + 2] = pixels[src_idx];
+            // Fixed-point bilinear downsampling preserves 1px UI text strokes on 1080p/1440p/4K displays
+            let w_usize = w as usize;
+            let h_usize = h as usize;
+            let ow_usize = out_w as usize;
+            let oh_usize = out_h as usize;
+            for py in 0..oh_usize {
+                let fy256 = (py * (h_usize.saturating_sub(1)) * 256) / oh_usize.max(1);
+                let sy0 = (fy256 >> 8).min(h_usize.saturating_sub(1));
+                let sy1 = (sy0 + 1).min(h_usize.saturating_sub(1));
+                let wy = (fy256 & 255) as u32;
+                let iwy = 256 - wy;
+                for px in 0..ow_usize {
+                    let fx256 = (px * (w_usize.saturating_sub(1)) * 256) / ow_usize.max(1);
+                    let sx0 = (fx256 >> 8).min(w_usize.saturating_sub(1));
+                    let sx1 = (sx0 + 1).min(w_usize.saturating_sub(1));
+                    let wx = (fx256 & 255) as u32;
+                    let iwx = 256 - wx;
+
+                    let w00 = iwx * iwy;
+                    let w10 = wx * iwy;
+                    let w01 = iwx * wy;
+                    let w11 = wx * wy;
+
+                    let i00 = (sy0 * w_usize + sx0) * 4;
+                    let i10 = (sy0 * w_usize + sx1) * 4;
+                    let i01 = (sy1 * w_usize + sx0) * 4;
+                    let i11 = (sy1 * w_usize + sx1) * 4;
+
+                    let r = (pixels[i00 + 2] as u32 * w00
+                        + pixels[i10 + 2] as u32 * w10
+                        + pixels[i01 + 2] as u32 * w01
+                        + pixels[i11 + 2] as u32 * w11)
+                        >> 16;
+                    let g = (pixels[i00 + 1] as u32 * w00
+                        + pixels[i10 + 1] as u32 * w10
+                        + pixels[i01 + 1] as u32 * w01
+                        + pixels[i11 + 1] as u32 * w11)
+                        >> 16;
+                    let b = (pixels[i00] as u32 * w00
+                        + pixels[i10] as u32 * w10
+                        + pixels[i01] as u32 * w01
+                        + pixels[i11] as u32 * w11)
+                        >> 16;
+
+                    let dst_idx = (py * ow_usize + px) * 4;
+                    rgba[dst_idx] = r as u8;
+                    rgba[dst_idx + 1] = g as u8;
+                    rgba[dst_idx + 2] = b as u8;
                     rgba[dst_idx + 3] = 255;
                 }
+            }
+
+            let mut put_px = |x: i32, y: i32, r: u8, g: u8, b: u8| {
+                if x >= 0 && y >= 0 && (x as usize) < ow_usize && (y as usize) < oh_usize {
+                    let idx = (y as usize * ow_usize + x as usize) * 4;
+                    rgba[idx] = r;
+                    rgba[idx + 1] = g;
+                    rgba[idx + 2] = b;
+                    rgba[idx + 3] = 255;
+                }
+            };
+
+            // Subtle 0.1..0.9 edge ruler ticks along top and left borders for 0..1 coordinate grounding
+            for tenth in 1..=9 {
+                let tx = ((ow_usize * tenth) / 10) as i32;
+                let ty = ((oh_usize * tenth) / 10) as i32;
+                let len = if tenth == 5 { 8 } else { 5 };
+                for d in 0..len {
+                    put_px(tx - 1, d, 18, 22, 30);
+                    put_px(tx + 1, d, 18, 22, 30);
+                    put_px(tx, d, 56, 220, 255);
+                    put_px(d, ty - 1, 18, 22, 30);
+                    put_px(d, ty + 1, 18, 22, 30);
+                    put_px(d, ty, 56, 220, 255);
+                }
+            }
+
+            // Hollow high-contrast cursor reticle (BitBlt omits the hardware mouse cursor)
+            if cx_px >= ox && cx_px < ox + w && cy_px >= oy && cy_px < oy + h {
+                let mx = (((cx_px - ox) as f64 / w as f64) * out_w as f64).round() as i32;
+                let my = (((cy_px - oy) as f64 / h as f64) * out_h as f64).round() as i32;
+                for dy in -8..=8i32 {
+                    for dx in -8..=8i32 {
+                        let d2 = dx * dx + dy * dy;
+                        if (25..=38).contains(&d2) {
+                            put_px(mx + dx, my + dy, 255, 59, 48);
+                        } else if (39..=56).contains(&d2) {
+                            put_px(mx + dx, my + dy, 255, 255, 255);
+                        }
+                    }
+                }
+                put_px(mx, my, 255, 59, 48);
             }
 
             let mut png_bytes = Vec::new();
@@ -1457,4 +1774,32 @@ pub fn sysinfo_prompt_block(cfg: &Value) -> String {
         home_dir,
         gpu
     )
+}
+
+#[cfg(test)]
+mod computer_use_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_coord_handles_fractions_percentages_pixels_and_origin() {
+        assert_eq!(resolve_coord(Some(&json!(0.5)), 0, 1920, 0.0), 960);
+        assert_eq!(resolve_coord(Some(&json!("50%")), 0, 1920, 0.0), 960);
+        assert_eq!(resolve_coord(Some(&json!("25%")), 100, 1000, 0.0), 350);
+        assert_eq!(resolve_coord(Some(&json!("640px")), 100, 1920, 0.0), 740);
+        assert_eq!(resolve_coord(Some(&json!(480)), 0, 1920, 0.0), 480);
+        assert_eq!(resolve_coord(None, 20, 1000, 0.5), 520);
+    }
+
+    #[test]
+    fn candidate_queries_strips_action_verbs_role_nouns_and_breadcrumbs() {
+        let save_cands = candidate_queries("Click the Save button");
+        assert!(save_cands.iter().any(|c| c == "Save"));
+
+        let search_cands = candidate_queries("the Search box");
+        assert!(search_cands.iter().any(|c| c == "Search"));
+
+        let menu_cands = candidate_queries("File > Save As...");
+        assert!(menu_cands.iter().any(|c| c == "Save As"));
+        assert!(menu_cands.iter().any(|c| c == "File"));
+    }
 }
