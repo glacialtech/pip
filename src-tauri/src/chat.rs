@@ -29,6 +29,14 @@ pub fn cancel(app: &AppHandle, thread_id: &str) {
     let _ = app.emit_to("companion", "bubble:cancel", json!({}));
 }
 
+pub fn is_cancelled(thread_id: &str) -> bool {
+    INFLIGHT
+        .lock()
+        .get(thread_id)
+        .map(|flag| flag.load(Ordering::Relaxed))
+        .unwrap_or(false)
+}
+
 fn candidates(cfg: &Value, route: &Value) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut seen: Vec<String> = Vec::new();

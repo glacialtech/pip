@@ -81,7 +81,7 @@ pub const EXTRA_TOOLS: &str = "\n\nAdditional tools in pip-pc JSON arrays:\n\
 {\"tool\":\"skill\",\"name\":\"browser-research\"} loads a specialized SKILL.md playbook.\n\
 {\"tool\":\"game_observe\",\"frames\":2,\"intervalMs\":600} takes 1–3 timestamped frames of a visible game, 250–1500ms apart, for HUD/objectives and visible changes. Requires vision. Read-only and on demand.\n\
 {\"tool\":\"game_knowledge\",\"query\":\"Minecraft\"} reads a matching profile from the 50-game library; query \"list\" lists titles. A profile match does not verify screen identity.\n\
-{\"tool\":\"browser\",\"action\":\"tabs|open|observe|extract|click|keep|finish|close\",\"url\":\"https://...\",\"tabId\":1,\"ref\":\"h-1\",\"why\":\"result\"} reads web pages and tracks tabs.\n\
+{\"tool\":\"browser\",\"action\":\"tabs|open|observe|extract|click|keep|finish|close\",\"url\":\"https://...\",\"tabId\":1,\"ref\":\"h-1\",\"why\":\"result\"} reads web pages in the background and tracks tabs; `click` opens that snapshot link's URL in the user's browser. It cannot see or click inside the browser window on screen.\nTo click something the user can SEE on screen in their browser (a YouTube video, a search result, a button) use click_text with its visible text — for a long title pass the first several words as shown on screen (titles are often truncated with \"…\").\n\
 {\"tool\":\"memory\",\"action\":\"search\",\"query\":\"...\"} searches saved project memories.\n\
 {\"tool\":\"routine\",\"action\":\"create|list|pause|remove|run\",\"name\":\"...\",\"prompt\":\"...\",\"schedule\":\"every day at 09:00\"} manages scheduled routines.";
 
@@ -184,7 +184,7 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256}},"required":["query"]})),
         ("screen_text", "Read visible text on screen with each line's 0..1 coordinates via WinRT OCR.",
             json!({ "type": "object", "properties": { "filter": { "type": "string", "description": "Optional text filter" } }, "required": [] })),
-        ("click_text", "Click visible text on screen (button, link, menu item).",
+        ("click_text", "Click visible text on screen (button, link, menu item, video title in the browser). For long titles pass the first several words as shown on screen.",
             json!({ "type": "object", "properties": { "text": { "type": "string" }, "nth": { "type": "number" }, "button": { "type": "string", "enum": ["left", "right"] }, "double": { "type": "boolean" } }, "required": ["text"] })),
         ("ui_list", "List named UI Automation controls (buttons, fields, menus, live values, and 0..1 coordinates) of the front or specified window.",
             json!({ "type": "object", "properties": { "filter": { "type": "string" }, "app": { "type": "string", "description": "Optional app/window name to inspect" } }, "required": [] })),
@@ -222,7 +222,7 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] })),
         ("search_web", "Search the web by query in the background (without opening a browser window) and return top result titles, URLs, and snippets.",
             json!({ "type": "object", "properties": { "query": { "type": "string", "description": "Web search query" } }, "required": ["query"] })),
-        ("browser", "Open, observe, extract, click links, keep, or close web pages.",
+        ("browser", "Read web pages in the background (open/observe/extract) and follow a snapshot link (click opens its URL in the user's browser). Cannot click inside the visible browser window — use click_text for that.",
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["tabs", "open", "observe", "extract", "click", "keep", "finish", "close"] }, "url": { "type": "string" }, "tabId": { "type": "number" }, "ref": { "type": "string" }, "why": { "type": "string" } }, "required": ["action"] })),
         ("skill", "Read a specialized playbook or reference. Use reverse-engineer-anything for RE. Follow nextOffset for remaining pages.",
             json!({ "type": "object", "properties": { "name": { "type": "string" }, "resource": { "type": "string", "description": "Resource returned by skill, default SKILL.md" }, "offset": { "type": "integer", "minimum": 0 } }, "required": ["name"] })),
@@ -1207,7 +1207,7 @@ async fn fetch_page_snapshot(raw_url: &str) -> Result<Value, String> {
         if elements.len() >= 30 {
             break;
         }
-        let href = decode_html_entities(cap[1].trim());
+        let href = absolutize_href(&final_url, &decode_html_entities(cap[1].trim()));
         let label = decode_html_entities(&tag_re.replace_all(&cap[2], " "))
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -1370,6 +1370,23 @@ pub struct ExecBatchResult {
     pub images: Vec<String>,
 }
 
+fn absolutize_href(base: &str, href: &str) -> String {
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return href.to_string();
+    }
+    if let Some(rest) = href.strip_prefix("//") {
+        return format!("https://{}", rest);
+    }
+    if href.starts_with('/') {
+        if let Some(scheme_end) = base.find("://") {
+            let after = &base[scheme_end + 3..];
+            let host_end = after.find('/').map(|i| scheme_end + 3 + i).unwrap_or(base.len());
+            return format!("{}{}", &base[..host_end], href);
+        }
+    }
+    href.to_string()
+}
+
 pub async fn execute_calls(
     app: &AppHandle,
     calls: &[Value],
@@ -1387,6 +1404,10 @@ pub async fn execute_calls(
             .unwrap_or("")
             .trim()
             .to_lowercase();
+        if thread_id.map(crate::chat::is_cancelled).unwrap_or(false) {
+            results.push(json!({ "tool": tool, "ok": false, "error": "Stopped by the user." }));
+            break;
+        }
         let res = execute_one(app, &tool, call, thread_id, task_id, &mut artifacts, &mut images).await;
         results.push(res);
     }
@@ -1424,6 +1445,9 @@ async fn execute_one(
     if is_desktop_tool(tool) || tool == "desktop_step" {
         let lbl = action_label(tool, args);
         crate::windows::set_control_border(app, true, &lbl, "#4c8dff");
+        if task_id.is_none() {
+            crate::windows::yield_to_desktop(app);
+        }
     }
 
     match tool {
@@ -1436,9 +1460,6 @@ async fn execute_one(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            if task_id.is_none() {
-                let _ = app.emit_to("home", "island:close", json!({}));
-            }
             let out = tokio::task::spawn_blocking(move || crate::desktop::open_target(&t))
                 .await
                 .unwrap_or_else(|e| format!("error: {}", e));
@@ -1453,9 +1474,6 @@ async fn execute_one(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            if task_id.is_none() {
-                let _ = app.emit_to("home", "island:close", json!({}));
-            }
             let out = tokio::task::spawn_blocking(move || crate::desktop::focus_window(&a))
                 .await
                 .unwrap_or_else(|e| format!("error: {}", e));
@@ -1855,11 +1873,43 @@ async fn execute_one(
                         json!({ "tool": tool, "ok": false, "error": "No active tab." })
                     }
                 }
+                "click" => {
+                    let want = args.get("ref").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let req_id = args.get("tabId").and_then(|v| v.as_i64());
+                    let target = {
+                        let tabs = FALLBACK_TABS.lock();
+                        req_id
+                            .and_then(|id| tabs.iter().find(|t| t.get("tabId").and_then(|v| v.as_i64()) == Some(id)))
+                            .or_else(|| tabs.last())
+                            .and_then(|t| t.get("elements").and_then(|e| e.as_array()).cloned())
+                            .and_then(|els| els.into_iter().find(|el| el.get("ref").and_then(|r| r.as_str()) == Some(want.as_str())))
+                            .and_then(|el| {
+                                let href = el.get("href").and_then(|v| v.as_str())?.to_string();
+                                let name = el.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                Some((href, name))
+                            })
+                    };
+                    match target {
+                        Some((href, name)) => {
+                            if task_id.is_none() {
+                                crate::windows::yield_to_desktop(app);
+                            }
+                            let out = tokio::task::spawn_blocking(move || crate::desktop::open_target(&href))
+                                .await
+                                .unwrap_or_else(|e| format!("error: {}", e));
+                            let ok = !out.starts_with("error:");
+                            let result = if ok { format!("opened '{}' in the browser", name) } else { out.clone() };
+                            let error = if ok { Value::Null } else { json!(out) };
+                            json!({ "tool": tool, "ok": ok, "result": result, "error": error })
+                        }
+                        None => json!({ "tool": tool, "ok": false, "error": "That link isn't in the page snapshot. To click something visible in the user's browser (like a YouTube video), use click_text with its visible title." }),
+                    }
+                }
                 "finish" | "close" => {
                     FALLBACK_TABS.lock().clear();
                     json!({ "tool": tool, "ok": true, "result": { "closed": true } })
                 }
-                _ => json!({ "tool": tool, "ok": false, "error": "Unsupported browser action without paired extension; use open/observe/extract/keep." }),
+                _ => json!({ "tool": tool, "ok": false, "error": "Unsupported browser action; use open/observe/extract/click/keep/close." }),
             }
         }
         "skill" => {

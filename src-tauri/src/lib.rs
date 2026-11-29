@@ -85,10 +85,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(home) = app.get_webview_window("home") {
-                let _ = home.show();
-                let _ = home.set_focus();
-            }
+            crate::windows::open_island(app);
         }));
     }
 
@@ -122,7 +119,6 @@ pub fn run() {
                 windows::configure_window(&handle, &cfg, "home");
             }
 
-            // Cursor loop, global hotkeys, system tray.
             runtime::start(&handle);
 
             if smoke_mode {

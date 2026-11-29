@@ -1,5 +1,3 @@
-//! pointer), global hotkeys, and a tray icon (frameless windows have no taskbar entry,
-
 use crate::state::AppState;
 use crate::windows as win;
 use serde_json::json;
@@ -142,6 +140,117 @@ fn register_hotkeys(app: &AppHandle) {
     bind(cfg.get("askHotkey").and_then(|v| v.as_str()).unwrap_or(""), "ask");
     bind(cfg.get("dictationHotkey").and_then(|v| v.as_str()).unwrap_or(""), "dictate");
     bind(cfg.get("textHotkey").and_then(|v| v.as_str()).unwrap_or(""), "text");
+}
+
+fn stop_everything(app: &AppHandle) {
+    let on = app
+        .try_state::<AppState>()
+        .map(|s| s.runtime.lock().control_on)
+        .unwrap_or(false);
+    if !on {
+        return;
+    }
+    crate::chat::cancel(app, "");
+    if let Some(s) = app.try_state::<AppState>() {
+        crate::agent_runner::stop_all_jobs(s.inner(), app);
+    }
+    let _ = app.emit("computer:stopped", json!({}));
+}
+
+#[cfg(windows)]
+mod esc {
+    use super::*;
+    use once_cell::sync::{Lazy, OnceCell};
+    use parking_lot::Mutex;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+        UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE,
+        WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER,
+    };
+
+    static APP: OnceCell<AppHandle> = OnceCell::new();
+    static THREAD: Lazy<Mutex<Option<u32>>> = Lazy::new(|| Mutex::new(None));
+    static LAST_FIRE: AtomicU64 = AtomicU64::new(0);
+
+    unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
+            let msg = wparam.0 as u32;
+            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+                let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
+                if kb.vkCode == VK_ESCAPE.0 as u32 && !injected {
+                    let now = now_ms();
+                    if now.saturating_sub(LAST_FIRE.swap(now, Ordering::SeqCst)) > 400 {
+                        if let Some(app) = APP.get() {
+                            let a = app.clone();
+                            std::thread::spawn(move || stop_everything(&a));
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+    }
+
+    pub fn start(app: &AppHandle) {
+        let _ = APP.set(app.clone());
+        let mut slot = THREAD.lock();
+        if slot.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        std::thread::spawn(move || unsafe {
+            let mut msg = MSG::default();
+            let _ = PeekMessageW(&mut msg, HWND::default(), WM_USER, WM_USER, PM_NOREMOVE);
+            let hmod = GetModuleHandleW(PCWSTR::null())
+                .map(|m| HINSTANCE(m.0))
+                .unwrap_or_default();
+            match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0) {
+                Ok(hook) => {
+                    let _ = tx.send(GetCurrentThreadId());
+                    while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {}
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                Err(e) => {
+                    eprintln!("[pip] esc watch unavailable: {}", e);
+                    let _ = tx.send(0);
+                }
+            }
+        });
+        if let Ok(tid) = rx.recv_timeout(Duration::from_secs(2)) {
+            if tid != 0 {
+                *slot = Some(tid);
+            }
+        }
+    }
+
+    pub fn stop() {
+        if let Some(tid) = THREAD.lock().take() {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod esc {
+    use super::*;
+    pub fn start(_app: &AppHandle) {}
+    pub fn stop() {}
+}
+
+pub fn start_esc_watch(app: &AppHandle) {
+    esc::start(app);
+}
+
+pub fn stop_esc_watch() {
+    esc::stop();
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {

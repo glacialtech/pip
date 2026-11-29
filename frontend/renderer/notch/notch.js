@@ -406,13 +406,13 @@ function focusQuickInput(selectAll = false) {
   });
 }
 
-function selectTab(next, { selectAll = false } = {}) {
+function selectTab(next, { selectAll = false, focus = true } = {}) {
   const prev = tab;
   tab = next;
   for (const b of document.querySelectorAll('.tab')) { const on = b.dataset.tab === next; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
   for (const v of document.querySelectorAll('.view')) v.hidden = v.dataset.view !== next;
   notch.classList.toggle('quick-active', next === 'quick');
-  if (next === 'quick') {
+  if (next === 'quick' && focus) {
     quickLocked = true;
     quickOpenedAt = Date.now();
     focusQuickInput(selectAll);
@@ -739,8 +739,9 @@ function expand(on, preferredTab = null) {
   setInteractive(on || orbOpen);
   if (!on && notch.contains(document.activeElement)) document.activeElement.blur();
   if (on) {
-    const nextTab = preferredTab || (tab === 'quick' ? 'home' : tab);
-    selectTab(nextTab, { selectAll: preferredTab === 'quick' });
+    const resumeChat = !preferredTab && tab === 'quick' && Boolean(quickThreadId || quickBusy);
+    const nextTab = preferredTab || (tab === 'quick' && !resumeChat ? 'home' : tab);
+    selectTab(nextTab, { selectAll: preferredTab === 'quick', focus: !resumeChat });
     ensurePet(); if (pet) pet.setActive(true);
   } else {
     notch.classList.remove('quick-has-reply');

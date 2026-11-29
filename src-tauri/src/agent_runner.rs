@@ -702,6 +702,13 @@ pub async fn start_job(
     Ok(ui_record)
 }
 
+pub fn stop_all_jobs(state: &AppState, app: &AppHandle) {
+    let ids: Vec<String> = ACTIVE_TASKS.lock().keys().cloned().collect();
+    for id in ids {
+        let _ = stop_job(&id, state, app);
+    }
+}
+
 pub fn stop_job(id: &str, state: &AppState, app: &AppHandle) -> Result<(), String> {
     if let Some(t) = ACTIVE_TASKS.lock().remove(id) {
         t.cancel.store(true, Ordering::Relaxed);

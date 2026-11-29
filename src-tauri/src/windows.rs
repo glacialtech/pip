@@ -187,6 +187,16 @@ pub fn open_island(app: &AppHandle) {
     }
 }
 
+pub fn yield_to_desktop(app: &AppHandle) {
+    if let Some(s) = app.try_state::<crate::state::AppState>() {
+        s.runtime.lock().island_open = false;
+    }
+    if let Some(home) = app.get_webview_window("home") {
+        let _ = home.set_ignore_cursor_events(true);
+    }
+    let _ = app.emit_to("home", "island:close", serde_json::json!({}));
+}
+
 pub fn draw_desktop(app: &AppHandle, commands: &Value) {
     let b = primary_bounds(app);
     if app.get_webview_window("companion").is_none() {
@@ -241,6 +251,11 @@ pub fn draw_board(app: &AppHandle, commands: &Value) {
 pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     if let Some(s) = app.try_state::<crate::state::AppState>() {
         s.runtime.lock().control_on = on;
+    }
+    if on {
+        crate::runtime::start_esc_watch(app);
+    } else {
+        crate::runtime::stop_esc_watch();
     }
     if on {
         if let Some(comp) = app.get_webview_window("companion") {

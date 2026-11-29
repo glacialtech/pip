@@ -1324,6 +1324,12 @@ fn candidate_queries(q: &str) -> Vec<String> {
     let depunct = both.trim_matches(|c: char| "\"'`:.,;!?…".contains(c)).trim().to_string();
     push_uniq(&mut out, depunct);
 
+    let long_words: Vec<&str> = both.split_whitespace().collect();
+    if long_words.len() > 6 {
+        push_uniq(&mut out, long_words[..6].join(" "));
+        push_uniq(&mut out, long_words[..4].join(" "));
+    }
+
     for sep in [" > ", " » ", " / ", " | ", " - ", ": ", "›"] {
         if both.contains(sep) {
             let parts: Vec<&str> = both.split(sep).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
