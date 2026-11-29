@@ -64,13 +64,15 @@ pip is built and tested primarily on **Windows 11**. A **Linux (X11)** build is 
 
 ## Quick start (Windows)
 
-Install per-user (no admin), with a Start Menu shortcut. Re-running updates an existing install in place:
+Grab **`bootstrapper.exe`** from the [latest release](https://github.com/rinfys/pip/releases/latest) and run it. It installs pip per-user (no admin), drops a Start Menu shortcut, and launches it — run it again any time to update in place.
+
+Rather use the terminal? This one-liner still works:
 
 ```powershell
 irm https://raw.githubusercontent.com/rinfys/pip/main/install.ps1 | iex
 ```
 
-Or grab a prebuilt archive from the [latest release](https://github.com/rinfys/pip/releases/latest):
+Or just unzip it yourself:
 
 ```powershell
 Invoke-WebRequest https://github.com/rinfys/pip/releases/latest/download/Pip-windows-x64.zip -OutFile pip.zip
@@ -78,7 +80,7 @@ Expand-Archive pip.zip -DestinationPath pip
 .\pip\pip.exe
 ```
 
-On first launch, open **Settings** from the tray icon (or press `Ctrl+Shift+K` to open the chat island) and point pip at a provider — see [Configuration](#configuration).
+On first launch, open **Settings** from the tray icon (or hit `Ctrl+Shift+K` for the chat island) and point pip at a provider — see [Configuration](#configuration).
 
 ## Build from source
 
@@ -218,6 +220,7 @@ glacial/
 │  ├─ src/             lib.rs, windows.rs, chat.rs, tools.rs, desktop.rs, llm.rs, policy.rs, ...
 │  └─ shim/            pip-shim.js — the window.pip bridge injected into every webview
 ├─ rust/pip-native/    Native UIA/OCR daemon (win.rs/winrt.rs on Windows, linux.rs on X11)
+├─ rust/bootstrapper/  Windows installer app (bootstrapper.exe) — downloads + installs pip
 ├─ src/renderer/       Four webviews: notch, home (island + settings), companion, board
 ├─ src/skills/         Embedded skill playbooks
 ├─ scripts/            check.cjs, build.cjs, release.cjs, whisper-server/, audio/ (sidecars)
@@ -249,7 +252,7 @@ No macOS build. On Linux you need an **X11** session — Wayland can't be driven
 Yes — ask for multi-step research, comparisons, or file deliverables and pip spawns colored background "blob" agents. Say *"stop"* / *"pause"* / *"resume"* to control them.
 
 **How do I update?**
-On Windows, re-run the installer one-liner. From source, `git pull && npm run update` builds the latest code and installs it over your existing copy in place — no bootstrapper needed (see [Update from source](#update-from-source)).
+On Windows, just run `bootstrapper.exe` again — it reinstalls the latest over your existing copy. Building from source? `git pull && npm run update` does the same thing straight from your checkout (see [Update from source](#update-from-source)).
 
 ## Troubleshooting
 

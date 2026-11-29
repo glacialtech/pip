@@ -1,0 +1,20 @@
+[package]
+name = "bootstrapper"
+version = "0.1.1"
+edition = "2021"
+description = "pip bootstrapper — downloads and installs pip (glacial softworks)."
+
+[[bin]]
+name = "bootstrapper"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+anyhow = "1"
+mslnk = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

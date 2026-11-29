@@ -92,6 +92,18 @@ function main() {
   console.log('\nBuilding Rust release package...');
   run(process.execPath, [path.join('scripts', 'build.cjs')]);
 
+  // Windows bootstrapper (the installer app shipped as a release asset).
+  let bootstrapperExe = null;
+  if (host === 'win32') {
+    console.log('\nBuilding Windows bootstrapper...');
+    run('cargo', ['build', '--release', '--manifest-path', path.join('rust', 'bootstrapper', 'Cargo.toml')]);
+    const built = path.join(ROOT, 'rust', 'bootstrapper', 'target', 'release', 'bootstrapper.exe');
+    if (fs.existsSync(built)) {
+      bootstrapperExe = path.join(DIST, 'bootstrapper.exe');
+      fs.copyFileSync(built, bootstrapperExe);
+    }
+  }
+
   const winDir = path.join(DIST, 'pip-win32-x64');
   const linuxDir = path.join(DIST, 'pip-linux-x64');
   const winZip = path.join(DIST, 'Pip-windows-x64.zip');
@@ -101,7 +113,23 @@ function main() {
   if (fs.existsSync(winDir)) zipDir(winDir, winZip);
   if (fs.existsSync(linuxDir)) tarDir(DIST, 'pip-linux-x64', linuxTar);
 
-  const assets = [winZip, linuxTar, path.join(ROOT, 'install.sh'), path.join(ROOT, 'install.ps1')].filter((p) => fs.existsSync(p));
+  const assets = [winZip, linuxTar, bootstrapperExe, path.join(ROOT, 'install.sh')].filter((p) => p && fs.existsSync(p));
+
+  const notes = [
+    `**pip ${version} — say it, pip does it.**`,
+    '',
+    'A voice-first AI desktop companion for Windows and Linux, built in Rust + Tauri 2.',
+    '',
+    '### Install',
+    '',
+    '**Windows:** download `bootstrapper.exe` below and run it (installs per-user, adds a Start Menu shortcut, launches pip).',
+    '',
+    `**Linux:** \`curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | bash\``,
+    '',
+    'Or grab the archive for your OS from the assets and run `pip`.',
+    '',
+    'Made by **glacial softworks** · https://discord.gg/glacial',
+  ].join('\n');
 
   if (fs.existsSync(path.join(ROOT, '.git')) && has('git')) {
     try {
@@ -116,7 +144,7 @@ function main() {
   }
 
   if (has('gh')) {
-    run('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--latest', '--title', `Pip ${tag}`, '--notes', `Pip ${version}`]);
+    run('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--latest', '--title', `pip ${tag}`, '--notes', notes]);
     console.log(`\nPublished ${tag}.`);
   } else {
     console.log('\ngh CLI not found. Archives are built in dist/. Create the release manually:');
