@@ -88,21 +88,20 @@ function renderStatus(st) {
 
   if (st.installed) {
     $('launchTopBtn').hidden = false;
-    $('primaryBtn').textContent = 'Update pip';
-    const upToDate = st.checked && !st.updateAvailable;
-
-    $('primaryBtn').hidden = upToDate;
+    $('primaryBtn').hidden = false;
     if (st.updateAvailable) {
+      $('primaryBtn').textContent = 'Update pip';
       $('buildDetail').textContent = `Installed v${st.current} · update to v${st.latest} available`;
       setBadge($('buildBadge'), 'Update ready', 'warn');
       setState('ready', `Update available — pip ${st.latest}`, 'ready');
-    } else if (upToDate) {
+    } else if (st.checked && st.current) {
+      $('primaryBtn').textContent = 'Reinstall';
       $('buildDetail').textContent = `${st.installPath} · v${st.current} · up to date`;
       setBadge($('buildBadge'), 'Up to date', 'ok');
       setState('ready', `pip is up to date (v${st.current})`, 'happy');
     } else {
-
-      $('buildDetail').textContent = `${st.installPath}${st.current ? ' · v' + st.current : ''} · couldn’t check for updates`;
+      $('primaryBtn').textContent = 'Update pip';
+      $('buildDetail').textContent = `${st.installPath}${st.current ? ' · v' + st.current : ''} · tap Update to reinstall the latest`;
       setBadge($('buildBadge'), 'Installed', 'ok');
       setState('ready', 'pip is installed', 'ready');
     }
