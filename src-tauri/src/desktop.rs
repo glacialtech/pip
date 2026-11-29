@@ -1,9 +1,3 @@
-//! Windows desktop automation, pip-native bridge, Win32 input synthesis,
-//! real PNG screen capture, screen context, and system facts.
-//!
-//! Port of src/main/desktop.js, src/main/native-bridge.js,
-//! src/main/screen-context.js, src/main/sysinfo.js, and input helpers from tools.js.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -36,10 +30,6 @@ static LAST_SCREEN_CONTEXT: Lazy<Mutex<Option<Value>>> = Lazy::new(|| Mutex::new
 static THREAD_CONTEXT: Lazy<Mutex<HashMap<String, Vec<Value>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static CACHED_GPU: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
-
-// ---------------------------------------------------------------------------
-// Persistent pip-native.exe daemon bridge (UIA + WinRT OCR + fast Win32 ops)
-// ---------------------------------------------------------------------------
 
 struct NativeDaemon {
     child: Child,
@@ -225,10 +215,6 @@ pub fn run_powershell(script: &str, _timeout_ms: u64) -> String {
 fn ps_quote(s: &str) -> String {
     s.replace('\'', "''")
 }
-
-// ---------------------------------------------------------------------------
-// Mouse & Keyboard Input Synthesis
-// ---------------------------------------------------------------------------
 
 #[cfg(windows)]
 fn primary_monitor_px() -> (i32, i32, i32, i32) {
@@ -868,10 +854,6 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// App / URL / Path Launcher, Window Control, UIA & OCR
-// ---------------------------------------------------------------------------
-
 fn site_shortcut_url(lower: &str) -> Option<&'static str> {
     match lower {
         "youtube" => Some("https://www.youtube.com"),
@@ -1246,7 +1228,6 @@ pub fn ui_click_in(name: &str, ctrl_type: &str, text: Option<&str>, app: &str) -
         }
     }
 
-    // Fallback via Pip-excluded screen OCR when UIA misses custom-drawn / web / canvas controls
     if !cands.is_empty() {
         for cand in cands.iter().take(4) {
             let ocr_res = with_pip_excluded(|| click_text_only(cand, 1, "left", false));
@@ -1340,12 +1321,9 @@ fn candidate_queries(q: &str) -> Vec<String> {
     let both = tail_re.replace(&no_lead, "").trim().to_string();
     push_uniq(&mut out, both.clone());
 
-    // Trailing punctuation (quotes, colons, ellipses) sometimes wraps a label.
     let depunct = both.trim_matches(|c: char| "\"'`:.,;!?…".contains(c)).trim().to_string();
     push_uniq(&mut out, depunct);
 
-    // Menu/breadcrumb paths ("File > New", "Settings | Privacy", "a/b/c"): the last
-    // segment is usually the real control; also try the first, with and without trailing ellipses/punctuation.
     for sep in [" > ", " » ", " / ", " | ", " - ", ": ", "›"] {
         if both.contains(sep) {
             let parts: Vec<&str> = both.split(sep).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
@@ -1362,7 +1340,6 @@ fn candidate_queries(q: &str) -> Vec<String> {
         }
     }
 
-    // First few words (labels are short; a long descriptive phrase rarely matches OCR).
     let words: Vec<&str> = both.split_whitespace().collect();
     if words.len() > 3 {
         push_uniq(&mut out, words[..3].join(" "));
@@ -1399,8 +1376,7 @@ fn parse_norm_pair(s: &str) -> Option<(f64, f64)> {
 
 pub fn locate(query: &str) -> Option<(f64, f64)> {
     let cands = candidate_queries(query);
-    // 1. Fast, exact UI Automation lookup across visible app windows (MenuItems like "File",
-    //    Buttons, Tabs, Edit fields — immune to Pip's overlay and DPI mismatch).
+
     for cand in &cands {
         if let Ok(v) = native_request("ui_locate", json!({ "query": cand }), 3500) {
             if let Some(s) = v.as_str() {
@@ -1410,7 +1386,7 @@ pub fn locate(query: &str) -> Option<(f64, f64)> {
             }
         }
     }
-    // 2. WinRT OCR lookup with Pip's windows excluded from screen capture.
+
     for cand in &cands {
         let ocr = with_pip_excluded(|| native_request("locate_text", json!({ "query": cand }), 8000));
         if let Ok(v) = ocr {
@@ -1421,7 +1397,7 @@ pub fn locate(query: &str) -> Option<(f64, f64)> {
             }
         }
     }
-    // 3. Win32 taskbar / system tray / window chrome fallback.
+
     for cand in &cands {
         if let Ok(v) = native_request("locate", json!({ "query": cand }), 4000) {
             if let Some(s) = v.as_str() {
@@ -1433,10 +1409,6 @@ pub fn locate(query: &str) -> Option<(f64, f64)> {
     }
     None
 }
-
-// ---------------------------------------------------------------------------
-// Foreground Window & Capture Guard + Real PNG Screenshot
-// ---------------------------------------------------------------------------
 
 pub fn get_foreground_info() -> Value {
     if let Ok(v) = native_request("foreground", json!({}), 1200) {
@@ -1473,8 +1445,6 @@ pub fn get_foreground_info() -> Value {
     }
 }
 
-/// Capture the primary screen as a downscaled real PNG `data:image/png;base64,...` URL,
-/// hardware-excluding Pip's own windows via DWM WDA_EXCLUDEFROMCAPTURE so Pip never sees itself.
 pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -1533,7 +1503,6 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
             let out_h = ((h as f64 * scale).round() as u32).max(1);
             let mut rgba = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
 
-            // Fixed-point bilinear downsampling preserves 1px UI text strokes on 1080p/1440p/4K displays
             let w_usize = w as usize;
             let h_usize = h as usize;
             let ow_usize = out_w as usize;
@@ -1595,7 +1564,6 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
                 }
             };
 
-            // Subtle 0.1..0.9 edge ruler ticks along top and left borders for 0..1 coordinate grounding
             for tenth in 1..=9 {
                 let tx = ((ow_usize * tenth) / 10) as i32;
                 let ty = ((oh_usize * tenth) / 10) as i32;
@@ -1610,7 +1578,6 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
                 }
             }
 
-            // Hollow high-contrast cursor reticle (BitBlt omits the hardware mouse cursor)
             if cx_px >= ox && cx_px < ox + w && cy_px >= oy && cy_px < oy + h {
                 let mx = (((cx_px - ox) as f64 / w as f64) * out_w as f64).round() as i32;
                 let my = (((cy_px - oy) as f64 / h as f64) * out_h as f64).round() as i32;
@@ -1647,10 +1614,6 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
         Err("Screen capture only implemented for Windows".into())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Screen Context & System Facts Prompt
-// ---------------------------------------------------------------------------
 
 pub fn save_screen_context() -> Value {
     let fg = get_foreground_info();

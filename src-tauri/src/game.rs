@@ -1,4 +1,3 @@
-//! Bounded, request-scoped observations; no recorder, timers or persistent frames.
 use serde_json::{json, Value};
 use std::future::Future;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

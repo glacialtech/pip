@@ -1,10 +1,3 @@
-//! Full chat turn orchestration — port of src/main/ipc.js chat:send.
-//!
-//! Includes NL background task controls, full persona/sysinfo/tools/memory system prompt,
-//! ambient screenshot vision capture, 20-round native function-calling computer-use loop
-//! with visual verification, pip-pc fallback loop, and fenced pip-* action dispatching
-//! (draw, board, point, guide, job, remember, body).
-
 use crate::body;
 use crate::desktop;
 use crate::llm;
@@ -126,8 +119,6 @@ fn next_vis_delta(prev: &mut String, cur: &str) -> Option<String> {
     }
 }
 
-/// Pure single-step PC open shortcut ("open Calculator", "open YouTube", "launch Notepad")
-/// so direct app/site launches always succeed deterministically regardless of which LLM is selected.
 async fn try_direct_pc_shortcut(app: &AppHandle, state: &AppState, tid: &str, clean: &str) -> Option<Value> {
     let multi_re = regex::Regex::new(r"(?i)\b(and|then|type|write|paste|save|click|calculate|search|find|walk|guide|show\s+me|point|explain|summarize|research|compare|read|list|in\s+it|into)\b").unwrap();
     if multi_re.is_match(clean) {
@@ -400,7 +391,6 @@ pub async fn send(
     let force_board = pc_on && tools::wants_board(&clean);
     let native_ok = pc_on && (force_board || tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
 
-    // Memory & system prompt assembly
     let memories_val = state.db.list_memories().unwrap_or(json!([]));
     let mem_block = memories_val
         .as_array()
@@ -474,7 +464,6 @@ pub async fn send(
         clean.clone()
     };
 
-    // Ambient screen awareness when user asks about what's on screen or under their cursor
     let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|under (?:my |the )?(?:mouse|cursor|pointer)|hovering over|what(?:'s| is) (?:this|happening|on my screen|under my)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
     let is_screen_turn = asks_screen_re.is_match(&clean);
     if is_screen_turn {
@@ -645,7 +634,7 @@ pub async fn send(
                     if cancel_flag.load(Ordering::Relaxed) {
                         return;
                     }
-                    // When nudging for a missing board call after text was already streamed, suppress duplicate prose
+
                     if board_nudged && !did_board {
                         return;
                     }
@@ -704,9 +693,6 @@ pub async fn send(
         }
     }
 
-    // If every vision provider failed (e.g. text-only model like DeepSeek or local Ollama without llava pulled),
-    // strip attached image_url parts while preserving the rich [Active Window Controls] & [UI layout] text so
-    // multi-step computer use continues without aborting!
     if turn_res.is_none() && needs_vision && !cancel_flag.load(Ordering::Relaxed) {
         let text_only_convo: Vec<Value> = convo
             .iter()
@@ -842,10 +828,7 @@ pub async fn send(
                         continue 'rounds;
                     }
                 }
-                // The model stopped after changing something but may not have finished the task
-                // (the classic "opened Notepad, then asked what to do / promised to type and stopped").
-                // If this round's text is a stall rather than a real completion, nudge it once or
-                // twice to carry the task to completion instead of ending the turn here.
+
                 if did_mutate && stall_nudges < 2 && !cancel_flag.load(Ordering::Relaxed) {
                     let tl = turn.text.trim().to_lowercase();
                     let looks_stalled = turn.text.trim().ends_with('?')
@@ -1163,10 +1146,9 @@ pub async fn send(
         }
     }
 
-    // Fenced markdown + ```pip-pc``` loop (used when model doesn't support native tools or non-tool turn)
     if !used_native && !cancel_flag.load(Ordering::Relaxed) {
         if raw_streamed.is_empty() && pc_on {
-            // Ensure system prompt uses PC_TOOLS_PROMPT
+
             convo[0] = json!({ "role": "system", "content": build_sys(false) });
         }
         let stream_ok = {
@@ -1251,7 +1233,6 @@ pub async fn send(
     INFLIGHT.lock().remove(&tid);
     windows::set_control_border(&app, false, "", "");
 
-    // Parse & dispatch fenced ```pip-*``` actions from the complete reply
     let (_, draws) = extract_blocks(&raw_streamed, "draw");
     for body_str in draws {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
@@ -1280,7 +1261,6 @@ pub async fn send(
         }
     }
 
-    // Guarantee the whiteboard opens whenever the user asked to explain / use a whiteboard / draw
     if force_board && !is_screen_turn && !did_board && !cancel_flag.load(Ordering::Relaxed) {
         let prose_ctx = if !raw_streamed.trim().is_empty() {
             raw_streamed.clone()

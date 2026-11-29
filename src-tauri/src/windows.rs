@@ -1,8 +1,3 @@
-//! Window geometry and native-flag helpers — port of src/main/windows.js plus the
-//! window choreography that lived in main.js (showInactive, moveTop, content
-//! protection, click-through). Four frameless/transparent/always-on-top webviews:
-//! home (island), notch (pill), companion (full-screen cursor overlay), board.
-
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
 
@@ -14,7 +9,6 @@ pub struct Bounds {
     pub h: f64,
 }
 
-/// Logical bounds of the primary display (Electron's screen.getPrimaryDisplay().bounds).
 pub fn primary_bounds(app: &AppHandle) -> Bounds {
     if let Ok(Some(mon)) = app.primary_monitor() {
         let scale = mon.scale_factor();
@@ -35,13 +29,9 @@ pub fn island_bounds(b: Bounds) -> Bounds {
     let h = 920f64.min((b.h * 0.92).round());
     Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h }
 }
-// The notch window is permanently interactive (toggling click-through blanks a
-// transparent WebView2 window on Windows), so the window's *size* is its hit region.
-// Collapsed it's just the pill (tiny dead-zone at top-center); expanded it grows to the
-// panel footprint (max 660x238 in notch.css). We resize on expand/collapse instead.
+
 pub fn notch_collapsed_bounds(b: Bounds) -> Bounds {
-    // Exact 118x11 CSS footprint of the collapsed .notch pill so zero transparent pixels
-    // next to or below the pill intercept clicks meant for underlying app close/tab buttons.
+
     let w = 118f64.min(b.w);
     Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 11.0 }
 }
@@ -50,8 +40,6 @@ pub fn notch_expanded_bounds(b: Bounds) -> Bounds {
     Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 188.0 }
 }
 
-/// Resize the notch to its collapsed (pill) or expanded (panel) footprint, keeping it
-/// centered at the top. Called by notch_setInteractive as the renderer expands/collapses.
 pub fn set_notch_expanded(app: &AppHandle, expanded: bool) {
     let b = primary_bounds(app);
     let bb = if expanded { notch_expanded_bounds(b) } else { notch_collapsed_bounds(b) };
@@ -61,9 +49,6 @@ pub fn set_notch_expanded(app: &AppHandle, expanded: bool) {
     }
 }
 
-/// Resize the notch window to tightly fit its visible content (the 118x11 pill, plus the
-/// side-mascot dock / expanded panel when open), keeping it centered at the top with zero
-/// extra padding so adjacent window titlebars and X close buttons remain 100% clickable.
 pub fn set_notch_region(app: &AppHandle, _x: f64, _y: f64, w: f64, h: f64) {
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -93,7 +78,6 @@ fn place(win: &WebviewWindow, bb: Bounds) {
     let _ = win.set_position(LogicalPosition::new(bb.x, bb.y));
 }
 
-/// Whether Pip windows should be excluded from screen recordings.
 pub fn capture_preferred(cfg: &Value) -> bool {
     let hide = cfg.pointer("/awareness/hideFromCapture").and_then(|v| v.as_bool()).unwrap_or(true);
     let show_in_rec = cfg.pointer("/overlay/showInScreenRecordings").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -138,11 +122,7 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
                 let _ = companion.set_always_on_top(true);
                 let _ = companion.set_ignore_cursor_events(true);
                 let _ = companion.set_content_protected(protect);
-                // Match Electron: the full-screen cursor overlay stays HIDDEN while idle
-                // (it docks into the notch). A screen-covering always-on-top overlay at
-                // idle makes the whole UI feel unresponsive. It is shown on demand
-                // (draw_desktop / agent steps / cursor mascot), or only if the user turned
-                // off "dock when idle".
+
                 let enabled = cfg.pointer("/companion/enabled").and_then(|v| v.as_bool()).unwrap_or(true);
                 let dock_when_idle = cfg.pointer("/companion/dockWhenIdle").and_then(|v| v.as_bool()).unwrap_or(true);
                 if overlay_on && enabled && !dock_when_idle {
@@ -165,8 +145,6 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
     }
 }
 
-/// Position every pre-declared window and apply the native flags Electron set at
-/// creation time. Called once on setup; later phases re-run pieces on settings change.
 #[allow(dead_code)]
 pub fn configure_all(app: &AppHandle, cfg: &Value) {
     for label in ["home", "notch", "companion", "board"] {
@@ -174,9 +152,6 @@ pub fn configure_all(app: &AppHandle, cfg: &Value) {
     }
 }
 
-/// Show the chat island (home window) and tell the renderer to unfold it. The single
-/// entry point used by the notch click, the hotkey, and the tray — ported from
-/// main.js focusHome(). Logs the resulting visibility/geometry for diagnosis.
 pub fn open_island(app: &AppHandle) {
     let b = primary_bounds(app);
     if let Some(home) = app.get_webview_window("home") {
@@ -276,8 +251,6 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     );
 }
 
-// --- Win32-backed helpers for behaviours Tauri has no cross-platform API for ---
-
 #[cfg(windows)]
 fn hwnd_of(win: &WebviewWindow) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -332,14 +305,11 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
 
     if let Some(h) = hwnd_of(win) {
         unsafe {
-            // IMPORTANT: Never call DwmExtendFrameIntoClientArea with -1 margins here — on
-            // Windows 11, -1 margins extends DWM's translucent gray non-client frame across the
-            // entire HWND rectangle! Instead set 0 margins, suppress border/corner/backdrop,
-            // and keep tao's empty CreateRectRgn(0,0,-1,-1) blur region for pure per-pixel alpha.
-            let ncrp_default: u32 = 0; // DWMNCRP_USEWINDOWSTYLE
-            let corner_do_not_round: u32 = 1; // DWMWCP_DONOTROUND
-            let color_none: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-            let backdrop_none: u32 = 1; // DWMSBT_NONE
+
+            let ncrp_default: u32 = 0;
+            let corner_do_not_round: u32 = 1;
+            let color_none: u32 = 0xFFFFFFFE;
+            let backdrop_none: u32 = 1;
             let sz = std::mem::size_of::<u32>() as u32;
             let _ = DwmSetWindowAttribute(h.0, 2, &ncrp_default as *const _ as *const _, sz);
             let _ = DwmSetWindowAttribute(h.0, 33, &corner_do_not_round as *const _ as *const _, sz);
@@ -356,7 +326,7 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
 
             let rgn = CreateRectRgn(0, 0, -1, -1);
             let bb = DwmBlurBehind {
-                dw_flags: 0x00000001 | 0x00000002, // DWM_BB_ENABLE | DWM_BB_BLURREGION
+                dw_flags: 0x00000001 | 0x00000002,
                 f_enable: 1,
                 h_rgn_blur: rgn,
                 f_transition_on_maximized: 0,
@@ -371,7 +341,6 @@ pub fn strip_dwm_frame(win: &WebviewWindow) {
 #[cfg(not(windows))]
 pub fn strip_dwm_frame(_win: &WebviewWindow) {}
 
-/// Show a window without activating it (Electron's win.showInactive()).
 #[cfg(windows)]
 pub fn show_inactive(win: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
@@ -386,7 +355,6 @@ pub fn show_inactive(win: &WebviewWindow) {
     let _ = win.show();
 }
 
-/// Raise a window to the top of the z-order without activating it (win.moveTop()).
 #[cfg(windows)]
 pub fn move_top(win: &WebviewWindow) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};

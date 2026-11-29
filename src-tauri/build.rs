@@ -1,5 +1,5 @@
 fn main() {
-    let root = std::path::Path::new("../src/skills")
+    let root = std::path::Path::new("../frontend/skills")
         .canonicalize()
         .expect("bundled skills");
     println!("cargo:rerun-if-changed={}", root.display());

@@ -1,8 +1,3 @@
-//! Audio services: manages local Python voice sidecars (Kokoro TTS and Whisper STT).
-//!
-//! Spawns scripts/audio/tts_server.py at 127.0.0.1:8124 and scripts/whisper-server/server.py at 127.0.0.1:8123.
-//! Exposes status, voice catalogs, speech synthesis, and transcription.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -15,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceStatus {
-    pub state: String, // "idle", "starting", "ready", "error", "disabled", "external"
+    pub state: String,
     pub message: String,
     pub endpoint: String,
     pub owned: bool,
@@ -151,7 +146,7 @@ pub fn start_sidecars(app: AppHandle) {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        // Brief delay so WebView2 boot stays snappy while Whisper loads promptly.
+
         tokio::time::sleep(Duration::from_millis(800)).await;
         let root = find_project_root();
         let py = python_executable(&root);
@@ -172,7 +167,6 @@ pub fn start_sidecars(app: AppHandle) {
             })
             .unwrap_or_else(|| "small.en".to_string());
 
-        // 1. Start Kokoro TTS (127.0.0.1:8124)
         let tts_script = root.join("scripts/audio/tts_server.py");
         if tts_script.exists() {
             let mut cmd = Command::new(&py);
@@ -191,7 +185,6 @@ pub fn start_sidecars(app: AppHandle) {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
 
-            // Check if already up first
             if let Some(h) = probe_health("http://127.0.0.1:8124/health").await {
                 if h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
                     let mut s = AUDIO_STATE.lock();
@@ -215,7 +208,6 @@ pub fn start_sidecars(app: AppHandle) {
             }
         }
 
-        // 2. Start Whisper STT (127.0.0.1:8123)
         let stt_script = root.join("scripts/whisper-server/server.py");
         if stt_script.exists() {
             let mut cmd = Command::new(&py);
@@ -275,13 +267,11 @@ pub fn start_sidecars(app: AppHandle) {
 
         let _ = app.emit("audio:status-changed", get_status());
 
-        // Background monitor loop
         let mut stt_miss_ticks: u32 = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(2000)).await;
             let mut changed = false;
 
-            // Check TTS health
             if let Some(h) = probe_health("http://127.0.0.1:8124/health").await {
                 let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mut s = AUDIO_STATE.lock();
@@ -293,7 +283,6 @@ pub fn start_sidecars(app: AppHandle) {
                 }
             }
 
-            // Check STT health
             if let Some(h) = probe_health("http://127.0.0.1:8123/health").await {
                 stt_miss_ticks = 0;
                 let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -353,7 +342,7 @@ pub async fn list_voices() -> Value {
             }
         }
     }
-    // Return standard Kokoro default voice roster if server is still starting
+
     json!([
         { "id": "af_heart", "name": "Heart", "language": "English (US)", "gender": "Female" },
         { "id": "af_bella", "name": "Bella", "language": "English (US)", "gender": "Female" },
@@ -439,7 +428,7 @@ pub(crate) fn kill_pid_fast(pid: u32) {
             let _ = CloseHandle(h);
         }
     }
-    // Fire-and-forget tree cleanup for any child worker processes without blocking UI exit
+
     let _ = Command::new("taskkill")
         .args(["/pid", &pid.to_string(), "/t", "/f"])
         .creation_flags(CREATE_NO_WINDOW)

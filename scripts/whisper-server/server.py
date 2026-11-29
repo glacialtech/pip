@@ -18,7 +18,6 @@ active_model = MODEL
 model_lock = threading.Lock()
 state = {"ok": False, "state": "loading", "service": "pip-whisper", "model": MODEL, "message": "Loading the local transcriber (first launch may download its model)"}
 
-
 def load():
     global model
     try:
@@ -29,7 +28,6 @@ def load():
     except Exception as exc:
         state.update(ok=False, state="error", message=str(exc))
         print("[pip-whisper] " + str(exc), flush=True)
-
 
 @app.post("/audio/transcriptions")
 @app.post("/v1/audio/transcriptions")
@@ -71,18 +69,15 @@ def transcribe():
         except OSError:
             pass
 
-
 @app.get("/health")
 def health():
     return jsonify(state), (200 if state["ok"] else 503)
-
 
 @app.get("/v1/models")
 def models():
     return jsonify(object="list", data=[{"id": name, "object": "model", "active": name == active_model,
                    "language": "English" if name.endswith(".en") else "Multilingual"}
                   for name in available_models()])
-
 
 if __name__ == "__main__":
     threading.Thread(target=load, daemon=True).start()

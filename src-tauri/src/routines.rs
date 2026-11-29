@@ -1,7 +1,3 @@
-//! Routine scheduler daemon: executes scheduled prompts and recurring agent jobs.
-//!
-//! Port of src/main/routines.js.
-
 use crate::db::{compute_next_run_ms, now};
 use crate::state::AppState;
 use serde_json::{json, Value};
@@ -31,10 +27,8 @@ pub fn start_scheduler(app: AppHandle) {
 
                         log::info!("[pip] Executing routine: {} ({})", name, id);
 
-                        // Trigger execution via agent runner
                         let _ = crate::agent_runner::start_job(app.clone(), prompt, name, None, None, None).await;
 
-                        // Reschedule based on routine schedule
                         let next = compute_next_run_ms(r.get("schedule").unwrap_or(&Value::Null), current_time);
                         let _ = state.db.save_routine(&json!({
                             "id": id,

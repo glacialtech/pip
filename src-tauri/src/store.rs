@@ -1,8 +1,3 @@
-//! Settings store — faithful port of src/main/store.js (ConfigStore / DEFAULTS / PERSONA).
-//!
-//! `raw()` keeps secrets (API keys); `get()` strips them and reports `hasApiKey`.
-//! Persisted as pretty JSON at <userData>/config.json.
-
 use once_cell::sync::Lazy;
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -26,7 +21,7 @@ pub const PERSONA: &str = concat!(
 
 static DEFAULTS: Lazy<Value> = Lazy::new(|| {
     let mut api = json!({ "provider": "local", "routingMode": "dynamic", "fallback": "" });
-    // providerDefaults() is merged in once providers.rs is ported; empty is a safe base.
+
     if let (Some(a), Some(d)) = (api.as_object_mut(), crate::providers::provider_defaults().as_object()) {
         for (k, v) in d {
             a.insert(k.clone(), v.clone());
@@ -63,8 +58,6 @@ static DEFAULTS: Lazy<Value> = Lazy::new(|| {
     })
 });
 
-/// Recursive object merge (arrays and scalars in `patch` replace wholesale), matching
-/// the deepMerge() in store.js.
 pub fn deep_merge(base: &Value, patch: &Value) -> Value {
     match (base, patch) {
         (Value::Object(b), Value::Object(p)) => {
@@ -122,7 +115,7 @@ impl ConfigStore {
                 api_obj.insert("fallback".into(), json!(""));
             }
         }
-        // configVersion < 2: reset local-only stt/tts blocks to defaults.
+
         let version = valid.get("configVersion").and_then(|v| v.as_i64()).unwrap_or(0);
         if version < 2 {
             for kind in ["stt", "tts"] {
@@ -144,12 +137,10 @@ impl ConfigStore {
         data
     }
 
-    /// Full settings with secrets (never sent to the renderer).
     pub fn raw(&self) -> Value {
         self.data.clone()
     }
 
-    /// Renderer-safe view: API keys removed, `hasApiKey` booleans added.
     pub fn get(&self) -> Value {
         let mut d = self.data.clone();
         if let Some(api) = d.get_mut("api").and_then(|v| v.as_object_mut()) {
@@ -171,7 +162,6 @@ impl ConfigStore {
         d
     }
 
-    /// Merge a patch, preserving stored API keys the patch leaves out; persist; return get().
     pub fn set(&mut self, mut patch: Value) -> Value {
         if let Some(obj) = patch.as_object_mut() {
             obj.remove("ollamaInstalled");

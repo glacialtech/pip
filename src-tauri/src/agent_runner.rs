@@ -1,10 +1,3 @@
-//! Autonomous background agent runner and multi-step execution engine.
-//!
-//! Port of src/main/agent-runner.js and src/main/agents.js.
-//! Manages multi-step background tasks with real LLM planning, native & fenced
-//! tool execution (computer use, web fetch, file deliverables), live Nordic blob
-//! updates (Fenrir, Baldr, Freya, Heimdall...), pause/resume/stop, and DB checkpoints.
-
 use crate::body;
 use crate::db::{now, uid};
 use crate::desktop;
@@ -98,7 +91,6 @@ pub fn list_skills() -> Value {
     crate::skills::list()
 }
 
-/// Return currently active running agents only (`[]` when idle), matching src/main/agents.js.
 pub fn list_agents() -> Value {
     let tasks = ACTIVE_TASKS.lock();
     let list: Vec<Value> = tasks
@@ -147,7 +139,6 @@ pub async fn start_job(
     }
     let state = app.state::<AppState>();
 
-    // Resolve or create thread
     let mut tid = thread_id.unwrap_or_default();
     let exists = !tid.is_empty() && !state.db.get_thread(&tid)?.is_null();
     if !exists {
@@ -270,14 +261,12 @@ pub async fn start_job(
         json!({ "id": id, "thread_id": tid, "prompt": prompt_clean, "status": "queued", "details": details }),
     );
 
-    // Spawn autonomous agent loop
     let task_id = id.clone();
     let app_handle = app.clone();
 
     tauri::async_runtime::spawn(async move {
         let st = app_handle.state::<AppState>();
 
-        // 1. Plan 1..5 steps using LLM
         update_active_say(&app_handle, &task_id, "thinking", "planning steps…");
         details["phase"] = json!("planning");
         let _ = st.db.update_task_details(&task_id, &details.to_string(), "running");
@@ -530,8 +519,6 @@ pub async fn start_job(
                     break;
                 }
 
-                // Cancel can land during the (slow) model call above; bail before emitting
-                // another agent:step or running any tool, so a stopped task shows no mascot.
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
@@ -622,8 +609,7 @@ pub async fn start_job(
             details["artifacts"] = json!(artifacts);
             details["completedToolCalls"] = json!(tool_count);
             details["step"] = json!(step_idx + 1);
-            // Don't write "running" back if we were cancelled — it would resurrect the
-            // task card (the UI filters on details.phase).
+
             if !cancel.load(Ordering::Relaxed) {
                 let _ = st.db.update_task_details(&task_id, &details.to_string(), "running");
             }
@@ -634,8 +620,7 @@ pub async fn start_job(
         let _ = app_handle.emit_to("companion", "agent:step", json!({ "taskId": task_id, "done": true, "usingComputer": false }));
 
         if cancel.load(Ordering::Relaxed) {
-            // Persist a real "stopped" phase so the task list drops the card. The UI
-            // filters by details.phase first, so status alone is not enough.
+
             details["phase"] = json!("stopped");
             details["mood"] = json!("stopped");
             details["currentAction"] = json!("");
@@ -647,7 +632,6 @@ pub async fn start_job(
         }
         let _ = app_handle.emit("agents:changed", list_agents());
 
-        // Summarize final verified result
         details["phase"] = json!("verifying");
         details["currentAction"] = json!("Summarizing verified results");
         let _ = app_handle.emit(
@@ -725,8 +709,6 @@ pub fn stop_job(id: &str, state: &AppState, app: &AppHandle) -> Result<(), Strin
     windows::set_control_border(app, false, "", "");
     let _ = app.emit_to("companion", "agent:step", json!({ "taskId": id, "done": true, "usingComputer": false }));
 
-    // Mark the task stopped in BOTH status and details.phase. The task list filters by
-    // details.phase first, so updating only the status column leaves a "working" card.
     let mut details = state
         .db
         .get_task(id)

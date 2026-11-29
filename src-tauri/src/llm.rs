@@ -1,7 +1,3 @@
-//! LLM + STT/TTS clients — port of src/main/llm.js to reqwest.
-//! streamChat (OpenAI-compatible + Anthropic SSE), a demo fallback when unconfigured,
-//! provider fallback, transcription and neural TTS.
-
 use crate::providers::{by_id, clear_provider_error, mark_provider_error, needs_key, normalize_model_id, record_provider_usage};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -57,7 +53,6 @@ mod vision_tests {
     }
 }
 
-/// Stream a chat turn. Calls `on_delta` with each text chunk; returns the full text.
 pub async fn stream_chat(
     cfg: &Value,
     messages: &[Value],
@@ -244,7 +239,6 @@ async fn stream_anthropic(
     Ok(full)
 }
 
-/// Shared SSE reader. `pick` extracts the text chunk from one JSON data frame.
 async fn read_sse<F>(
     res: reqwest::Response,
     cancel: &AtomicBool,
@@ -312,16 +306,11 @@ fn estimate_chars(messages: &[Value]) -> usize {
     messages.iter().map(|m| m.get("content").map(|c| text_of(c).len()).unwrap_or(0)).sum()
 }
 
-/// Message that warrants trying a fallback provider (ported from FALLBACK_WORTHY).
 pub fn fallback_worthy(msg: &str) -> bool {
     regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|cannot read screenshots|model_not_found|does not exist|not supported|invalid.*model|returned (5\d\d|429|400|401|402|403|404)|fetch failed|ECONN|timed out")
         .unwrap()
         .is_match(msg)
 }
-
-// ---------------------------------------------------------------------------
-// Native Tool Calling (OpenAI tool_calls & Anthropic tool_use SSE)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -622,7 +611,6 @@ pub async fn stream_chat_tools(
         return Ok(ToolTurn { text, calls });
     }
 
-    // OpenAI-compatible SSE tool calling
     let chat_path = slot
         .get("chatPath")
         .and_then(|v| v.as_str())
@@ -737,8 +725,6 @@ pub async fn stream_chat_tools(
     Ok(ToolTurn { text, calls })
 }
 
-// --- STT / TTS (api mode) ---------------------------------------------------
-
 pub async fn transcribe(cfg: &Value, audio: &[u8], mime: &str, prompt: &str) -> Result<String, String> {
     let stt = cfg.get("stt").cloned().unwrap_or(json!({}));
     if stt.get("mode").and_then(|v| v.as_str()) != Some("api") {
@@ -786,7 +772,6 @@ pub async fn transcribe(cfg: &Value, audio: &[u8], mime: &str, prompt: &str) -> 
     Ok(json.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string())
 }
 
-/// Returns (audio bytes, mime). Caller base64-encodes for the renderer.
 pub async fn speak(cfg: &Value, text: &str) -> Result<(Vec<u8>, String), String> {
     let tts = cfg.get("tts").cloned().unwrap_or(json!({}));
     if tts.get("mode").and_then(|v| v.as_str()) != Some("api") {

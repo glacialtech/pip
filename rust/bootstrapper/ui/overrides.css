@@ -1,0 +1,11 @@
+html,
+body {
+  background: var(--m3-surface);
+}
+
+.island {
+  border-radius: 0;
+  box-shadow: none;
+  width: 100%;
+  height: 100%;
+}

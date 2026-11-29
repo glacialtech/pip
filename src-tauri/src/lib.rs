@@ -1,10 +1,3 @@
-//! pip — Tauri (Rust) application entry. Port of the Electron main process.
-//!
-//! This turn establishes the bootable shell: the four frameless/transparent/
-//! always-on-top webviews rendering the existing renderer unchanged (via the
-//! window.pip shim injected as an init script), with the settings store, runtime
-//! state and the full command surface registered. Backend modules are ported in.
-
 mod agent_runner;
 mod attachments;
 mod audio;
@@ -34,7 +27,6 @@ mod windows;
 use state::AppState;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// The window.pip compatibility shim, injected into every webview before page scripts.
 const SHIM: &str = include_str!("../shim/pip-shim.js");
 
 static BOOT_START: once_cell::sync::Lazy<std::time::Instant> =
@@ -45,7 +37,7 @@ pub fn elapsed_ms() -> u128 {
 }
 
 fn user_data_dir() -> std::path::PathBuf {
-    // Matches Electron's app.getPath('userData') for productName "pip": %APPDATA%\pip.
+
     let dir = dirs::config_dir()
         .map(|p| p.join("pip"))
         .unwrap_or_else(|| std::env::temp_dir().join("pip"));
@@ -57,11 +49,7 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
     if app.get_webview_window(label).is_some() {
         return Ok(());
     }
-    // NOTE: Do NOT call .background_color(Color(0,0,0,0)) on WebviewWindowBuilder!
-    // wry already sets WebView2's DefaultBackgroundColor to (0,0,0,0) when .transparent(true)
-    // is set, whereas Tauri forwards .background_color(...) to tao's Win32 WM_ERASEBKGND
-    // handler, which calls GDI FillRect(CreateSolidBrush(RGB(0,0,0))) (alpha-blind!) across
-    // the entire HWND rectangle.
+
     let mut wb = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("pip")
         .decorations(false)
@@ -118,9 +106,6 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            // Build only the primary boot window synchronously so the notch pill shows ASAP;
-            // build home + companion immediately afterwards off the critical setup path, and
-            // create board lazily on demand when drawing on the whiteboard.
             let cfg = app.state::<AppState>().config.lock().raw();
             let overlay_on = cfg.pointer("/overlay/enabled").and_then(|v| v.as_bool()).unwrap_or(true);
             let smoke_mode = std::env::var("PIP_SMOKE").is_ok();
@@ -170,20 +155,15 @@ pub fn run() {
                 });
             }
 
-            // Start background voice sidecars (deferred inside start_sidecars so startup stays fast)
             audio::start_sidecars(handle.clone());
 
-            // Start routine scheduler daemon
             routines::start_scheduler(handle.clone());
 
-            // Sync Ollama (will only run if manageOllama is true in settings)
             let c = cfg.clone();
             tauri::async_runtime::spawn(async move {
                 ollama::sync_ollama(&c).await;
             });
 
-            // Diagnostic: PIP_SELFTEST=1 opens the island ~2.5s after boot and logs
-            // whether it actually became visible + its geometry.
             if std::env::var("PIP_SELFTEST").is_ok() {
                 let h = handle.clone();
                 std::thread::spawn(move || {
@@ -195,12 +175,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // settings + state
+
             ipc::settings_get,
             ipc::settings_set,
             ipc::state_get,
             ipc::state_set,
-            // window / app control
+
             ipc::win_focusHome,
             ipc::win_openSettings,
             ipc::win_talk,
@@ -216,7 +196,7 @@ pub fn run() {
             ipc::pip_log,
             ipc::onboarding_done,
             ipc::board_idle,
-            // providers / account
+
             ipc::providers_list,
             ipc::providers_usage,
             ipc::providers_resetUsage,
@@ -224,7 +204,7 @@ pub fn run() {
             ipc::providers_health,
             ipc::audio_models,
             ipc::audio_voices,
-            // db: threads / messages / projects
+
             ipc::threads_list,
             ipc::threads_create,
             ipc::threads_rename,
@@ -234,21 +214,21 @@ pub fn run() {
             ipc::threads_project,
             ipc::projects_list,
             ipc::projects_create,
-            // memory
+
             ipc::memory_add,
             ipc::memory_list,
             ipc::memory_search,
             ipc::memory_update,
             ipc::memory_delete,
             ipc::memory_clear,
-            // attachments / artifacts
+
             ipc::attachments_pick,
             ipc::attachments_add,
             ipc::attachments_list,
             ipc::artifact_open,
             ipc::artifact_reveal,
             ipc::artifact_drag,
-            // screen / guide
+
             ipc::screen_context,
             ipc::screen_clear,
             ipc::screen_precapture,
@@ -256,31 +236,31 @@ pub fn run() {
             ipc::guide_start,
             ipc::guide_continue,
             ipc::guide_stop,
-            // browser bridge
+
             ipc::browser_status,
             ipc::browser_pairing,
             ipc::browser_extensionFolder,
-            // integrations
+
             ipc::connections_list,
             ipc::connections_save,
             ipc::connections_remove,
             ipc::connections_connect,
-            // routines
+
             ipc::routines_list,
             ipc::routines_save,
             ipc::routines_remove,
             ipc::routines_pause,
             ipc::routines_run,
-            // voice / chat
+
             ipc::voice_dictate,
             ipc::chat_send,
             ipc::chat_cancel,
-            // body / audio
+
             ipc::body_get,
             ipc::audio_status,
             ipc::stt_transcribe,
             ipc::tts_speak,
-            // agents / jobs / skills
+
             ipc::agents_list,
             ipc::job_start,
             ipc::job_stop,
@@ -292,7 +272,7 @@ pub fn run() {
             ipc::job_followup,
             ipc::job_list,
             ipc::skills_list,
-            // notch / companion
+
             ipc::notch_setInteractive,
             ipc::notch_hit_region,
             ipc::notch_focus,

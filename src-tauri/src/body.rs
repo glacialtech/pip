@@ -1,7 +1,3 @@
-//! Mascot body state, persona prompt, pip-body parser, and visible text filter.
-//!
-//! Port of src/main/body.js and src/renderer/shared/mascot.js.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -110,7 +106,6 @@ pub fn apply_action(app: &AppHandle, action: &Value) {
     let _ = app.emit("body:changed", &val);
 }
 
-/// Strip complete ```pip-xxx ... ``` fenced blocks cleanly during streaming or final pass.
 pub fn visible_text(value: &str, final_mode: bool) -> String {
     let mut result = String::new();
     let mut cursor = 0usize;

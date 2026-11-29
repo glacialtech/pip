@@ -1,6 +1,4 @@
-//! Runtime glue that lived in main.js: the cursor-tracking loop (companion + island
 //! pointer), global hotkeys, and a tray icon (frameless windows have no taskbar entry,
-//! so the tray is how you summon or quit pip).
 
 use crate::state::AppState;
 use crate::windows as win;
@@ -45,9 +43,6 @@ fn cursor_pos() -> (i32, i32) {
     (0, 0)
 }
 
-/// Poll the cursor and feed the companion overlay (and the island when open) its
-/// position in each window's own CSS coordinates. ~25 Hz; a simplification of the
-/// adaptive-rate loop in main.js, enough for the mascot to track smoothly.
 fn start_cursor_loop(app: AppHandle) {
     std::thread::spawn(move || {
         let scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
@@ -121,7 +116,7 @@ fn register_hotkeys(app: &AppHandle) {
                 return;
             }
             match action {
-                // talk: start listening without opening the island (reply via bubble)
+
                 "talk" => {
                     let _ = app.emit_to("home", "hotkey:toggle-listen", json!(null));
                 }

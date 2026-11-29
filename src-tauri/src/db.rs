@@ -1,7 +1,3 @@
-//! SQLite layer — port of src/main/db.js from sql.js (WASM) to rusqlite (native).
-//! Opens the same <userData>/pip.db file with the same schema, migrations and query
-//! shapes, so rows reach the renderer with identical field names.
-
 use parking_lot::Mutex;
 use rusqlite::{params_from_iter, types::ValueRef, Connection};
 use serde_json::{json, Map, Value};
@@ -42,7 +38,6 @@ pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// Short unique id, equivalent in spirit to db.js uid() (base36 time + random).
 pub fn uid() -> String {
     let mut n = now() as u64;
     let mut s = String::new();
@@ -77,7 +72,7 @@ impl Db {
         let conn = Connection::open(file)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
-        // Column migrations (ALTER TABLE ADD COLUMN) — mirrors db.js.
+
         for (table, column, definition) in [
             ("threads", "project_id", "TEXT"),
             ("threads", "summary", "TEXT NOT NULL DEFAULT ''"),
@@ -99,8 +94,6 @@ impl Db {
         }
         Ok(Db { conn: Mutex::new(conn) })
     }
-
-    // --- row helpers ---------------------------------------------------------
 
     fn rows(&self, sql: &str, params: &[Value]) -> Result<Vec<Value>, String> {
         let conn = self.conn.lock();
@@ -129,8 +122,6 @@ impl Db {
     fn one(&self, sql: &str, params: &[Value]) -> Result<Value, String> {
         Ok(self.rows(sql, params)?.into_iter().next().unwrap_or(Value::Null))
     }
-
-    // --- threads -------------------------------------------------------------
 
     pub fn create_thread(&self, title: Option<&str>, project_id: Option<&str>) -> Result<Value, String> {
         let id = uid();
@@ -174,8 +165,6 @@ impl Db {
         Ok(())
     }
 
-    // --- messages ------------------------------------------------------------
-
     pub fn add_message(&self, thread_id: &str, role: &str, content: &str) -> Result<Value, String> {
         if !["user", "assistant", "system"].contains(&role) {
             return Err("bad role".into());
@@ -197,8 +186,6 @@ impl Db {
             &[json!(thread_id), json!(limit)],
         )?))
     }
-
-    // --- memories ------------------------------------------------------------
 
     pub fn add_memory(&self, content: &str, kind: &str, project_id: Option<&str>, tags: &Value) -> Result<Value, String> {
         let id = uid();
@@ -246,8 +233,6 @@ impl Db {
         self.run("DELETE FROM memories", &[])
     }
 
-    // --- projects ------------------------------------------------------------
-
     pub fn create_project(&self, name: &str, description: &str) -> Result<Value, String> {
         if name.trim().is_empty() {
             return Err("Name your project.".into());
@@ -266,8 +251,6 @@ impl Db {
     pub fn list_projects(&self) -> Result<Value, String> {
         Ok(Value::Array(self.rows("SELECT * FROM projects ORDER BY updated_at DESC", &[])?))
     }
-
-    // --- routines ------------------------------------------------------------
 
     pub fn list_routines(&self) -> Result<Value, String> {
         let rows = self.rows("SELECT * FROM routines ORDER BY created_at DESC", &[])?;
@@ -319,8 +302,6 @@ impl Db {
     pub fn delete_routine(&self, id: &str) -> Result<(), String> {
         self.run("DELETE FROM routines WHERE id = ?", &[json!(id)])
     }
-
-    // --- tasks (used by agent-runner; ported early since routines reference them) -
 
     pub fn list_tasks(&self) -> Result<Value, String> {
         let rows = self.rows("SELECT * FROM tasks ORDER BY updated_at DESC LIMIT 100", &[])?;
@@ -496,7 +477,6 @@ fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
-/// Bind a JSON scalar as a SQLite value.
 fn json_to_sql(v: &Value) -> rusqlite::types::Value {
     use rusqlite::types::Value as S;
     match v {
@@ -514,7 +494,6 @@ fn json_to_sql(v: &Value) -> rusqlite::types::Value {
     }
 }
 
-/// Convert a SQLite cell to JSON (column-name keyed by the caller).
 fn sql_to_json(v: ValueRef) -> Value {
     match v {
         ValueRef::Null => Value::Null,

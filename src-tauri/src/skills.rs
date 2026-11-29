@@ -1,4 +1,3 @@
-//! Portable knowledge library. No analysis engines or resident services are started.
 use serde_json::{json, Value};
 include!(concat!(env!("OUT_DIR"), "/bundled_skills.rs"));
 
@@ -63,7 +62,7 @@ pub fn relevant(text: &str) -> bool {
 
 fn matching(text: &str) -> Vec<&'static str> {
     static ROUTES: once_cell::sync::Lazy<Vec<(String, regex::Regex, Option<regex::Regex>)>> = once_cell::sync::Lazy::new(|| {
-        let rows: Vec<Value> = serde_json::from_str(include_str!("../../src/skills/routes.json")).expect("skill routes");
+        let rows: Vec<Value> = serde_json::from_str(include_str!("../../frontend/skills/routes.json")).expect("skill routes");
         rows.iter().map(|row| (row["name"].as_str().unwrap().to_string(),
             regex::Regex::new(&format!("(?i){}", row["pattern"].as_str().unwrap())).expect("skill route regex"),
             row["exclude"].as_str().map(|pattern|regex::Regex::new(&format!("(?i){}",pattern)).expect("skill exclusion regex")))).collect()
@@ -162,7 +161,7 @@ mod tests {
     }
     #[test]
     fn fifty_new_skills_are_embedded_routed_and_explicitly_selectable() {
-        let pack: Vec<Value> = serde_json::from_str(include_str!("../../src/skills/expansion-50.json")).unwrap();
+        let pack: Vec<Value> = serde_json::from_str(include_str!("../../frontend/skills/expansion-50.json")).unwrap();
         assert_eq!(pack.len(),50);
         assert!(list().as_array().unwrap().len()>=60);
         let mut names = std::collections::HashSet::new();

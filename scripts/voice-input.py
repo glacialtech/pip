@@ -10,7 +10,6 @@ ALIASES = {"ctrl": 17, "control": 17, "commandorcontrol": 17, "cmdorctrl": 17,
            "shift": 16, "alt": 18, "option": 18, "space": 32, "enter": 13,
            "tab": 9, "escape": 27, "esc": 27}
 
-
 def chord(value):
     keys = []
     for part in str(value).lower().split("+"):
@@ -27,10 +26,8 @@ def chord(value):
         raise ValueError("A shortcut needs a letter, number, function key or Space")
     return keys
 
-
 def emit(**event):
     print(json.dumps(event, ensure_ascii=True), flush=True)
-
 
 def main():
     parser = argparse.ArgumentParser()
@@ -209,7 +206,6 @@ def main():
             except Exception:
                 pass
         time.sleep(0.035)
-
 
 if __name__ == "__main__":
     try:

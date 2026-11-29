@@ -1,7 +1,3 @@
-//! Notch presence, Quick Ask streaming, and companion docking.
-//!
-//! Port of src/main/presence.js and src/main/notch-events.js.
-
 use crate::state::AppState;
 use parking_lot::Mutex;
 use serde_json::json;
@@ -23,7 +19,6 @@ pub async fn ask_notch(app: AppHandle, text: String, thread_id: Option<String>) 
 
     let _ = app.emit_to("notch", "notch:quick-open", json!({ "text": clean }));
 
-    // Stream a quick response using the chat pipeline or llm
     let _state = app.state::<AppState>();
     let app_handle = app.clone();
 
@@ -31,7 +26,6 @@ pub async fn ask_notch(app: AppHandle, text: String, thread_id: Option<String>) 
         let tid = thread_id.unwrap_or_else(crate::db::uid);
         let _ = app_handle.emit_to("notch", "notch:quick-delta", json!({ "threadId": tid, "delta": "Thinking..." }));
 
-        // Use send to stream or deliver response
         match crate::chat::send(app_handle.clone(), Some(tid.clone()), clean, None).await {
             Ok(_) => {
                 let _ = app_handle.emit_to("notch", "notch:quick-done", json!({ "threadId": tid }));

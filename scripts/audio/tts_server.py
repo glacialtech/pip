@@ -17,7 +17,6 @@ state = {"ok": False, "state": "loading", "service": "pip-kokoro", "model": "kok
 engine = None
 synthesis_lock = threading.Lock()
 
-
 def load():
     global engine
     try:
@@ -32,16 +31,13 @@ def load():
         state.update(ok=False, state="error", message=str(exc))
         print("[pip-kokoro] " + str(exc), flush=True)
 
-
 @app.get("/health")
 def health():
     return jsonify(state), (200 if state["ok"] else 503)
 
-
 @app.get("/v1/models")
 def models():
     return jsonify(object="list", data=[{"id": "kokoro", "object": "model"}])
-
 
 @app.get("/v1/audio/voices")
 @app.get("/voices")
@@ -53,7 +49,6 @@ def voices():
     return jsonify(voices=[{"id": name, "name": name.split("_", 1)[-1].replace("_", " ").title(),
                            "language": languages.get(name[0], name[0]), "gender": "Female" if name[1:2] == "f" else "Male"}
                           for name in sorted(engine.get_voices())])
-
 
 @app.post("/v1/audio/speech")
 def speech():
@@ -88,7 +83,6 @@ def speech():
     except Exception as exc:
         app.logger.exception("Speech synthesis failed")
         return jsonify(error="Local speech failed: " + str(exc)), 500
-
 
 if __name__ == "__main__":
     threading.Thread(target=load, daemon=True).start()

@@ -1,10 +1,3 @@
-//! Ollama lifecycle management.
-//!
-//! IMPORTANT (per user configuration):
-//! Ollama is ONLY ever spawned if the user has explicitly enabled `manageOllama: true`
-//! in settings. If `manageOllama` is false/unset, pip will NEVER start `ollama serve`;
-//! it will only connect to an already-running Ollama instance or report that it is not running.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -15,7 +8,6 @@ use std::time::Duration;
 static STARTED_PID: Lazy<Mutex<Option<u32>>> = Lazy::new(|| Mutex::new(None));
 static LAST_PROVIDER: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
 
-/// Locate the Ollama binary on disk (standard install paths + PATH) without spawning any process.
 pub fn find_binary() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -67,8 +59,6 @@ pub fn is_binary_installed() -> bool {
     find_binary().is_some()
 }
 
-/// Returns false if the user installed pip without Ollama (`ollamaIncluded == false`)
-/// OR if no Ollama binary is installed on the machine.
 pub fn is_available(cfg: &Value) -> bool {
     if cfg.get("ollamaIncluded").and_then(|v| v.as_bool()) == Some(false) {
         return false;
@@ -101,8 +91,6 @@ pub async fn is_running(base: &str) -> bool {
     false
 }
 
-/// Spawns Ollama ONLY if Ollama is installed/included, the user explicitly enabled
-/// `manageOllama: true` in settings, AND the current provider is "local".
 pub async fn ensure_ollama(cfg: &Value) {
     if !is_available(cfg) {
         return;
@@ -113,7 +101,6 @@ pub async fn ensure_ollama(cfg: &Value) {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    // If the user has not chosen to manage Ollama, NEVER spawn it.
     if !manage_ollama {
         return;
     }
@@ -131,7 +118,6 @@ pub async fn ensure_ollama(cfg: &Value) {
         return;
     }
 
-    // Spawn windowless ollama serve
     let bin = find_binary().unwrap_or_else(|| PathBuf::from("ollama"));
     let mut cmd = Command::new(bin);
     cmd.arg("serve");
@@ -185,7 +171,6 @@ pub async fn ensure_ollama_ready(cfg: &Value) -> Result<(), String> {
     Err("Ollama did not start in time. Is it installed?".into())
 }
 
-/// Unload models to release GPU VRAM.
 pub async fn unload_local_models(cfg: &Value) {
     let base = ollama_base(cfg);
     let client = match reqwest::Client::builder().timeout(Duration::from_millis(2500)).build() {
@@ -214,7 +199,6 @@ pub async fn unload_local_models(cfg: &Value) {
     }
 }
 
-/// Stop the Ollama process if Pip started it (non-blocking).
 pub fn stop_started_ollama() {
     let mut pid_lock = STARTED_PID.lock();
     if let Some(pid) = pid_lock.take() {
@@ -228,7 +212,6 @@ pub fn stop_started_ollama() {
     }
 }
 
-/// Sync Ollama state when settings/provider changes.
 pub async fn sync_ollama(cfg: &Value) {
     let provider = cfg
         .pointer("/api/provider")

@@ -1,7 +1,3 @@
-//! Attachments vault and artifact management.
-//!
-//! Port of src/main/attachments.js and artifact handlers.
-
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +14,7 @@ fn vault_dir() -> PathBuf {
 pub fn pick_files() -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
-        // Use PowerShell OpenFileDialog to ensure clean Windows picker without missing libs
+
         let ps_script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $f = New-Object System.Windows.Forms.OpenFileDialog

@@ -1,6 +1,6 @@
 # Contributing to Pip
 
-Thanks for your interest! Pip is built in **Rust & Tauri 2** (`src-tauri/` + `rust/pip-native/`) with a lightweight vanilla JavaScript & CSS frontend (`src/renderer/` — no bundler, no `node_modules`).
+Thanks for your interest! Pip is built in **Rust & Tauri 2** (`src-tauri/` + `rust/pip-native/`) with a lightweight vanilla JavaScript & CSS frontend (`frontend/renderer/` — no bundler, no `node_modules`).
 
 ## Prerequisites
 
@@ -25,7 +25,7 @@ Config and local database are stored in `%APPDATA%\pip\` (never inside the repos
 Run both before opening a PR:
 
 ```powershell
-npm run check   # syntax-checks all JS files in src/renderer, src-tauri/shim, browser-extension, and scripts
+npm run check   # syntax-checks all JS files in frontend/renderer, src-tauri/shim, browser-extension, and scripts
 npm test        # runs cargo test + Rust readiness & pip-native daemon checks
 ```
 

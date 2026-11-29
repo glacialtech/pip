@@ -1,26 +1,13 @@
-// pip — window.pip compatibility shim (Tauri backend).
-// Injected into every window as an initialization script so the existing Electron
-// renderer runs byte-for-byte unchanged. It recreates the exact surface the old
-// Electron preload (src/preload/preload.js) exposed, mapped onto Tauri's invoke/event.
-//
-// Conventions agreed with the Rust side (src-tauri/src/ipc.rs):
-//   - every command takes a single argument named `payload` (any JSON value or null)
-//   - event channel names are identical to the old Electron IPC channel names
 (function () {
   'use strict';
   if (window.pip) return;
 
-  // Resolve the Tauri API LAZILY (at call time, not at init time). The global-tauri
-  // script and our init script both run at document-start and their order is not
-  // guaranteed — so we must never depend on __TAURI__ existing the moment this runs.
-  // window.pip is always defined; each call resolves the API when it actually fires.
   function T() {
     var t = window.__TAURI__;
     if (!t || !t.core || !t.event) throw new Error('[pip-shim] Tauri API not ready');
     return t;
   }
 
-  // Forward renderer errors to the Rust log so UI breakage is visible during the port.
   function report(kind, msg) {
     try { T().core.invoke('pip_log', { payload: { kind: kind, msg: String(msg).slice(0, 500) } }); } catch (e) {}
   }
@@ -31,8 +18,6 @@
     report('reject', (e.reason && e.reason.message) || e.reason || '');
   });
 
-  // Fire a backend command. Always wraps the value as { payload } so every Rust
-  // command has the same simple signature.
   function inv(cmd, payload) {
     try {
       return T().core.invoke(cmd, { payload: payload === undefined ? null : payload });
@@ -41,8 +26,7 @@
       return Promise.reject(err);
     }
   }
-  // Subscribe to a backend event. Returns a synchronous unsubscribe fn (matches the
-  // old preload's `sub`), even though Tauri's listen() resolves asynchronously.
+
   function on(channel, cb) {
     var unlisten = null, cancelled = false;
     try {
@@ -87,8 +71,6 @@
     listProjects: function () { return inv('projects_list'); },
     createProject: function (o) { o = o || {}; return inv('projects_create', { name: o.name, description: o.description }); },
 
-    // Electron exposed a synchronous path from a dropped File via webUtils; Tauri
-    // delivers dropped paths through its own drag-drop event instead. Best-effort here.
     getFilePath: function (file) { try { return (file && file.name) || ''; } catch (e) { return ''; } },
     pickAttachments: function (threadId) { return inv('attachments_pick', threadId); },
     addAttachments: function (paths, threadId) { return inv('attachments_add', { paths: paths, threadId: threadId }); },
@@ -145,7 +127,7 @@
     onAudioStatus: function (cb) { return on('audio:status-changed', cb); },
 
     transcribe: function (arrayBuffer, mime) {
-      // Send bytes as a plain array so they survive JSON IPC.
+
       var bytes = arrayBuffer ? Array.from(new Uint8Array(arrayBuffer)) : [];
       return inv('stt_transcribe', { data: bytes, mime: mime });
     },

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>pip bootstrapper</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="m3.css" />
+  <link rel="stylesheet" href="bootstrapper.css" />
+  <link rel="stylesheet" href="overrides.css" />
+</head>
+<body>
+  <div id="island" class="island" data-state="idle">
+    <header class="isl-bar" data-tauri-drag-region>
+      <div class="bar-side">
+        <span class="bar-version">pip setup</span>
+      </div>
+      <div class="bar-id">
+        <img id="barMascot" class="bar-mascot" src="mascot/neutral.svg" alt="" />
+        <span class="bar-title">pip bootstrapper</span>
+        <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+        <span id="stateText" class="bar-state">Checking PC…</span>
+      </div>
+      <div class="bar-side right">
+        <button id="minBtn" class="bar-btn" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>
+        </button>
+        <button id="closeBtn" class="bar-btn close-btn" title="Close (Esc)" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="isl-body">
+      <div class="sv-main">
+        <header class="sv-top">
+          <div class="hero-left">
+            <div class="hero-mascot-wrap">
+              <img id="heroMascot" class="hero-mascot" src="mascot/neutral.svg" alt="pip mascot" />
+            </div>
+            <div>
+              <h1 id="heroTitle" class="sv-cat-title">pip bootstrapper</h1>
+              <p id="heroDesc" class="sv-cat-desc">Downloads the latest pip, installs it on this PC, and creates your shortcuts.</p>
+            </div>
+          </div>
+          <div class="sv-top-right">
+            <span id="topStatus" class="sv-status" role="status"></span>
+            <button id="launchTopBtn" class="btn small" type="button" hidden>Open pip</button>
+            <button id="primaryBtn" class="gel" type="button">Install pip</button>
+          </div>
+        </header>
+
+        <div class="sv-scroll">
+          <div class="sv-label">Environment</div>
+          <div class="card">
+            <div class="set-row first">
+              <span class="set-text">
+                <b>Internet connection</b>
+                <small id="nodeDetail">Checking connection to download pip…</small>
+              </span>
+              <span id="nodeBadge" class="badge">Checking</span>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <b>Python &amp; Local Voice</b>
+                <small id="pythonDetail">Checking Python for local Whisper STT and Kokoro TTS…</small>
+              </span>
+              <span id="pythonBadge" class="badge">Checking</span>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <b>Ollama Local Model</b>
+                <small id="ollamaDetail">Optional local model runtime (runs only when selected)…</small>
+              </span>
+              <span id="ollamaBadge" class="badge">Checking</span>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <b>Install location</b>
+                <small id="rustDetail">Checking where pip is installed…</small>
+              </span>
+              <span id="rustBadge" class="badge">Checking</span>
+            </div>
+            <div class="set-row">
+              <span class="set-text">
+                <b>pip desktop app</b>
+                <small id="buildDetail">Checking installed pip.exe and desktop shortcuts…</small>
+              </span>
+              <span id="buildBadge" class="badge">Checking</span>
+            </div>
+          </div>
+
+          <div class="sv-label">Progress &amp; Activity</div>
+          <div class="card progress-card">
+            <div class="usage-head">
+              <div class="usage-head-text">
+                <b id="stepTitle">Ready</b>
+                <small id="stepSub">Click Install or Update to download and set up pip on this PC.</small>
+              </div>
+              <span id="pctBadge" class="badge">Idle</span>
+            </div>
+            <div class="usage-stack-bar" aria-hidden="true">
+              <div id="progressBar" class="usage-seg"></div>
+            </div>
+            <pre id="logBox" class="boot-log" aria-live="polite">pip bootstrapper ready.</pre>
+          </div>
+
+          <div class="boot-foot">
+            <div class="boot-foot-left">
+              <button id="refreshBtn" class="btn small" type="button">Check status</button>
+              <button id="repairBtn" class="btn small" type="button">Repair</button>
+              <button id="uninstallBtn" class="btn small danger-text" type="button">Uninstall</button>
+            </div>
+            <span class="boot-foot-note">Runs 100% locally on your PC</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Uninstall confirmation overlay -->
+      <div id="uninstallModal" class="modal-backdrop" hidden>
+        <div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="uninstallTitle">
+          <b id="uninstallTitle" class="modal-title">Uninstall pip?</b>
+          <p class="modal-desc">Choose whether to keep your saved API keys, conversations, and memories in <code>%APPDATA%\pip</code>, or remove everything cleanly.</p>
+          <div class="modal-actions">
+            <button id="uninstallCancel" class="btn small" type="button">Cancel</button>
+            <button id="uninstallKeep" class="btn small" type="button">Keep settings &amp; data</button>
+            <button id="uninstallAll" class="btn small danger-fill" type="button">Remove everything</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="tauri-bridge.js"></script>
+  <script src="pixel-pet.js"></script>
+  <script src="bootstrapper.js"></script>
+</body>
+</html>

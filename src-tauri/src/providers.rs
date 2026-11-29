@@ -1,7 +1,3 @@
-//! LLM provider registry + routing — port of src/main/providers.js.
-//! Catalog, settings defaults, dynamic task-complexity routing, cooldowns, usage
-//! tracking, and model listing. Chat streaming itself lives in llm.rs.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use regex::Regex;
@@ -23,7 +19,7 @@ pub struct Provider {
     pub control_model: &'static str,
     pub no_vision: bool,
     pub models: &'static [&'static str],
-    pub kind: &'static str, // "openai" | "anthropic"
+    pub kind: &'static str,
 }
 
 macro_rules! p {
@@ -89,7 +85,6 @@ pub fn normalize_model_id(provider_id: &str, model: &str) -> String {
     }
 }
 
-/// Per-provider default config block merged into settings.api (store.rs DEFAULTS).
 pub fn provider_defaults() -> Value {
     let mut out = Map::new();
     for p in PROVIDERS.iter() {
@@ -127,8 +122,6 @@ pub fn public_catalog() -> Value {
             .collect(),
     )
 }
-
-// --- cooldowns --------------------------------------------------------------
 
 struct Cooldown {
     until: i64,
@@ -175,9 +168,6 @@ pub fn is_provider_cooling_down(id: &str) -> bool {
     false
 }
 
-// --- configured / routing ---------------------------------------------------
-
-/// Use the configured vision model for image turns, matching the Electron route.
 pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, String> {
     let p = by_id(id);
     let configured = cfg
@@ -212,7 +202,6 @@ pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, 
     Ok(norm)
 }
 
-/// Providers ready to use given current settings (ported from configuredProviders).
 pub fn configured_providers(cfg: &Value) -> Vec<Value> {
     let api = cfg.get("api").cloned().unwrap_or(json!({}));
     let ollama_ok = crate::ollama::is_available(cfg);
@@ -453,7 +442,6 @@ pub fn rank_providers_for_tier(cfg: &Value, tier: &str, exclude: &[String]) -> V
     candidates
 }
 
-/// Pick a provider for a task (ported from selectProviderForTask).
 pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
     let complexity = evaluate_task_complexity(text, "", 0);
     let dynamic = is_dynamic_mode(cfg);
@@ -508,8 +496,6 @@ pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
     build(best.clone(), true, Some(model))
 }
 
-// --- model listing (async, reqwest) -----------------------------------------
-
 pub async fn list_models(id: &str, slot: &Value) -> Result<Vec<String>, String> {
     let p = by_id(id).ok_or("Unknown provider.")?;
     let base = slot.get("baseUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
@@ -557,8 +543,6 @@ pub async fn list_models(id: &str, slot: &Value) -> Result<Vec<String>, String> 
     ids.dedup();
     Ok(ids)
 }
-
-// --- usage tracking ---------------------------------------------------------
 
 struct UsageStore {
     file: Option<PathBuf>,

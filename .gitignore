@@ -29,3 +29,6 @@ src-tauri/target/
 # OS
 .DS_Store
 Thumbs.db
+
+# Tauri generated schemas
+rust/*/gen/

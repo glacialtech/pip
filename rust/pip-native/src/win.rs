@@ -10,7 +10,6 @@ use std::ptr::null;
 use std::thread;
 use std::time::Duration;
 
-
 type HWND = isize;
 type HANDLE = isize;
 type HMONITOR = isize;
@@ -327,8 +326,7 @@ pub(crate) fn send_unicode_text(text: &str) -> usize {
     if text.is_empty() {
         return 0;
     }
-    // Send line-by-line with real VK_RETURN (0x0D) between lines so WinUI 3 Notepad,
-    // RichEdit, VS Code, and browsers never swallow KEYEVENTF_UNICODE '\n' scan codes.
+
     let mut total_units = 0usize;
     let lines: Vec<&str> = text.split('\n').collect();
     for (idx, raw_line) in lines.iter().enumerate() {

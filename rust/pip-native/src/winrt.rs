@@ -216,9 +216,6 @@ fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
     let buffer = CryptographicBuffer::CreateFromByteArray(&cap.px).ok()?;
     let bmp = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, cap.w, cap.h).ok()?;
 
-    // Prefer English OCR first so standard UI labels ("File", "Search", "Settings", "Save")
-    // aren't distorted by non-English regional dictionaries, then merge any extra lines from
-    // the user's profile OCR language when different.
     let en_engine = Language::CreateLanguage(&HSTRING::from("en-US"))
         .ok()
         .and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok())
@@ -387,7 +384,7 @@ fn find_hits(lines: &[OcrLine], q: &str) -> Vec<Hit> {
         if ws.is_empty() {
             continue;
         }
-        // 1. Exact/phrase word-window scan
+
         if ws.len() >= m {
             for i in 0..=(ws.len() - m) {
                 let mut parts = Vec::with_capacity(m);
@@ -416,7 +413,7 @@ fn find_hits(lines: &[OcrLine], q: &str) -> Vec<Hit> {
                 }
             }
         }
-        // 2. Fallback span scan for OCR-merged ("SignIn") or OCR-split ("Set" + "tings") words
+
         if !q_compact.is_empty() && q_compact.len() >= 2 {
             for i in 0..ws.len() {
                 let mut acc = String::new();
@@ -931,7 +928,7 @@ pub fn ui_locate(query: &str) -> Option<String> {
             if score >= 999 {
                 continue;
             }
-            // Prefer interactive menu/button/tab controls over static container groups
+
             let role_bonus = match tname {
                 "MenuItem" | "Button" | "SplitButton" | "TabItem" | "Hyperlink" => 0,
                 "CheckBox" | "RadioButton" | "ComboBox" | "Edit" | "ListItem" | "TreeItem" => 2,
@@ -1140,7 +1137,7 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>, app_hint: &
             if match_score >= 999 {
                 continue;
             }
-            // Prefer real interactive controls (Button, MenuItem, Edit, TabItem) over outer Group/Text wrappers!
+
             let role_pen = if set_text.is_some() {
                 match tname {
                     "Edit" | "ComboBox" | "Document" => 0,
@@ -1172,7 +1169,6 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<&str>, app_hint: &
         }
     };
 
-    // Bring the target window to the front before invoking/clicking so unfocused windows don't eat clicks
     crate::win::focus_hwnd(matched_hwnd.0 as isize);
     sleep_ms(40);
 
@@ -1375,8 +1371,6 @@ unsafe fn focus_notepad_editor(el: &IUIAutomationElement) {
     }
 }
 
-/// Wait up to 4.5s for Windows 11 Notepad to render its UIA editor, bring it to front,
-/// open a clean blank note tab if Notepad was already open or has any existing/restored tabs, and focus the editor.
 pub fn notepad_new_note(force_new: bool) -> String {
     let Some(uia) = uia() else {
         return "error: UIA unavailable".into();
@@ -1423,7 +1417,6 @@ pub fn notepad_new_note(force_new: bool) -> String {
         let before_tabs = tab_count;
         let mut created = false;
 
-        // 1. Try UIA Invoke on AddButton and verify tab count actually increased.
         if let Some(ref btn) = add_btn_el {
             if let Some(inv) = unsafe {
                 btn.GetCurrentPattern(UIA_InvokePatternId)
@@ -1444,7 +1437,6 @@ pub fn notepad_new_note(force_new: bool) -> String {
             }
         }
 
-        // 2. If Invoke didn't add a tab, physically click AddButton and verify tab count.
         if !created {
             if let Some(ref btn) = add_btn_el {
                 let br = unsafe { btn.CurrentBoundingRectangle().unwrap_or_default() };
@@ -1474,7 +1466,6 @@ pub fn notepad_new_note(force_new: bool) -> String {
             }
         }
 
-        // 3. Language-independent fallback: ensure editor has keyboard focus, then send Ctrl+N.
         if !created {
             crate::win::focus_hwnd(hwnd.0 as isize);
             if let Some(ref ed) = editor_el {
@@ -1501,7 +1492,6 @@ pub fn notepad_new_note(force_new: bool) -> String {
     format!("Opened Notepad with a clean blank note tab ({})", win_title)
 }
 
-/// Focus Notepad's active RichEditD2DPT / Document editor via UIA and type multi-line text cleanly.
 pub fn notepad_type(text: &str) -> String {
     if text.is_empty() {
         return "error: empty text".into();

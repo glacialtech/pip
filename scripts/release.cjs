@@ -92,7 +92,6 @@ function main() {
   console.log('\nBuilding Rust release package...');
   run(process.execPath, [path.join('scripts', 'build.cjs')]);
 
-  // Windows bootstrapper (the installer app shipped as a release asset).
   let bootstrapperExe = null;
   if (host === 'win32') {
     console.log('\nBuilding Windows bootstrapper...');

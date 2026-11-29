@@ -1,8 +1,3 @@
-//! Loopback HTTP bridge for the paired Chrome MV3 browser extension.
-//!
-//! Port of src/main/browser-bridge.js.
-//! Provides pairing, status queries, active tab observation, and extension path resolution.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};

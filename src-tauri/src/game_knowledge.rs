@@ -1,8 +1,7 @@
-//! A small, compiled, request-scoped game reference lookup. No network or models.
 use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 
-static CATALOG: Lazy<Value> = Lazy::new(|| serde_json::from_str(include_str!("../../src/skills/pc-game-understanding/profiles.json")).expect("game profiles"));
+static CATALOG: Lazy<Value> = Lazy::new(|| serde_json::from_str(include_str!("../../frontend/skills/pc-game-understanding/profiles.json")).expect("game profiles"));
 fn normalize(text: &str) -> String {
     text.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }

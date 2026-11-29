@@ -1,8 +1,3 @@
-//! Voice input & smart dictation handling.
-//!
-//! Port of src/main/voice-input.js: types transcribed text into the foreground window,
-//! or falls back to copying it to clipboard if foreground focus changed.
-
 use serde_json::{json, Value};
 use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;

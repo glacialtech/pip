@@ -17,10 +17,8 @@ ASSETS = {
 }
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 
-
 def progress(stage, message):
     print("PIP_AUDIO " + json.dumps({"stage": stage, "message": message}), flush=True)
-
 
 def download(name, size):
     target = MODELS / name
@@ -39,7 +37,6 @@ def download(name, size):
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
-
 
 def main():
     parser = argparse.ArgumentParser()
@@ -80,7 +77,6 @@ def main():
             download(name, size)
     progress("prepared", "Local speech dependencies are ready")
     return 0
-
 
 if __name__ == "__main__":
     try:

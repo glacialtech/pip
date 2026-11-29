@@ -6,7 +6,7 @@
 
 ## 1. Core Constraints & User Preferences
 
-- **Stack**: Rust + Tauri 2 (`src-tauri/`) + native Win32/UIA/WinRT helper (`rust/pip-native/`) + vanilla JS/CSS renderer (`src/renderer/`). **Not a git repo.**
+- **Stack**: Rust + Tauri 2 (`src-tauri/`) + native Win32/UIA/WinRT helper (`rust/pip-native/`) + vanilla JS/CSS renderer (`frontend/renderer/`). **Not a git repo.**
 - **UI**: Approved off-black (`#0a0b10`, accent `#4c8dff`) HeyClicky-inspired design (plain monochrome icons, rounded cards, no traffic lights, no title text). **Do not restyle.**
 - **Process hygiene**: Spawned helpers must be headless (`pythonw.exe` + `CREATE_NO_WINDOW`). Ollama runs only when selected (`manageOllama`). Never commit or print API keys from `%APPDATA%\pip\config.json`.
 - **Sandbox desktop trap**: Agent terminal commands run on an isolated Windows desktop (`WinSta0\exebox-...`), not the user's visible desktop. **Never leave `pip.exe` running from shell commands** (it holds Tauri's single-instance lock and blocks the user from launching it). Always kill `pip` and `pip-native` after smoke tests.
@@ -26,9 +26,9 @@
 | `src-tauri/src/desktop.rs` | Persistent `pip-native.exe` JSON-line daemon bridge, `resolve_coord`, `candidate_queries`, `with_pip_excluded` (`WDA_EXCLUDEFROMCAPTURE`), bilinear marked screenshots, Notepad launch/typing. |
 | `src-tauri/src/llm.rs` & `providers.rs` | OpenAI-compatible + Anthropic SSE streaming, tool-call parsing, provider fallback, vision model routing, Whisper STT & Kokoro TTS HTTP clients. |
 | `src-tauri/src/audio.rs`, `runtime.rs`, `voice_input.rs` | Local Whisper (`127.0.0.1:8123`) & Kokoro (`127.0.0.1:8124`) sidecar lifecycle, cursor loop, tray, global hotkeys (`hotkey`, `askHotkey`, `dictationHotkey`, `textHotkey`), dictation typing + clipboard fallback. |
-| `src-tauri/src/agent_runner.rs`, `db.rs`, `skills.rs`, `game_knowledge.rs` | Autonomous background job blobs, SQLite (`%APPDATA%\pip\pip.db`), 69 embedded playbooks (`src/skills/`), 50-game profile library. |
+| `src-tauri/src/agent_runner.rs`, `db.rs`, `skills.rs`, `game_knowledge.rs` | Autonomous background job blobs, SQLite (`%APPDATA%\pip\pip.db`), 69 embedded playbooks (`frontend/skills/`), 50-game profile library. |
 | `rust/pip-native/src/{main,win,winrt}.rs` | Native Win32/UIA/WinRT OCR daemon (`--daemon`): dual `en-US` + profile OCR, span matching, role-scored `ui_click`/`ui_list`, `ui_at_cursor`, `ui_layout`, `notepad_new`/`notepad_type`, smooth `drag`. |
-| `src/renderer/{notch,home,companion,board,shared}/` | Four webviews (`notch`, `home` island + settings, `companion` overlay, `board` whiteboard). Bridge is `src-tauri/shim/pip-shim.js` (`window.pip`). |
+| `frontend/renderer/{notch,home,companion,board,shared}/` | Four webviews (`notch`, `home` island + settings, `companion` overlay, `board` whiteboard). Bridge is `src-tauri/shim/pip-shim.js` (`window.pip`). |
 | `scripts/` | `check.cjs` (JS syntax), `build.cjs` (stages `dist/pip-win32-x64/pip.exe`), `rust-readiness.test.js`, `whisper-server/` (with `.venv`), `audio/tts_server.py`. |
 
 ---

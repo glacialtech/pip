@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/renderer/assets/pip-banner-split.png" alt="pip — say it, pip does it" width="100%">
+  <img src="frontend/renderer/assets/pip-banner-split.png" alt="pip — say it, pip does it" width="100%">
 </p>
 
 <p align="center">
@@ -221,8 +221,8 @@ glacial/
 │  └─ shim/            pip-shim.js — the window.pip bridge injected into every webview
 ├─ rust/pip-native/    Native UIA/OCR daemon (win.rs/winrt.rs on Windows, linux.rs on X11)
 ├─ rust/bootstrapper/  Windows installer app (bootstrapper.exe) — downloads + installs pip
-├─ src/renderer/       Four webviews: notch, home (island + settings), companion, board
-├─ src/skills/         Embedded skill playbooks
+├─ frontend/renderer/       Four webviews: notch, home (island + settings), companion, board
+├─ frontend/skills/         Embedded skill playbooks
 ├─ scripts/            check.cjs, build.cjs, release.cjs, whisper-server/, audio/ (sidecars)
 ├─ browser-extension/  Optional companion browser extension
 └─ HANDOFF.md          Detailed engineering notes & invariants

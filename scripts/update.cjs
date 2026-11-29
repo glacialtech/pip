@@ -1,13 +1,4 @@
 'use strict';
-// Update an installed pip in place by building from source — no bootstrapper,
-// no GitHub download. Builds the portable release (scripts/build.cjs), stops any
-// running pip, copies the fresh build over the install directory the installers
-// use, and refreshes the launcher. Your settings/data live in a separate config
-// directory and are never touched.
-//
-//   node scripts/update.cjs        (or: npm run update)
-//
-// Override the target with PIP_INSTALL_DIR=<dir> for a non-standard location.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +23,6 @@ function copyDir(src, dst) {
   }
 }
 
-// Where the installers place pip (install.ps1 / install.sh), honoring the same env vars.
 function installDir() {
   if (process.env.PIP_INSTALL_DIR) return path.resolve(process.env.PIP_INSTALL_DIR);
   if (isWin) {
@@ -56,8 +46,6 @@ function stopRunning() {
   } catch {}
 }
 
-// Best-effort: (re)create the Start Menu shortcut / bin symlink + .desktop so a
-// build-only install still has a launcher. Never fails the update.
 function refreshLauncher(dest, exe) {
   try {
     if (isWin) {
@@ -103,7 +91,7 @@ function main() {
 
   const fresh = !fs.existsSync(dest);
   console.log(`3/3 ${fresh ? 'Installing' : 'Updating'} pip at ${dest} ...`);
-  // Clean the target so removed files don't linger, then copy the fresh build in.
+
   fs.rmSync(dest, { recursive: true, force: true });
   copyDir(stageDir, dest);
 

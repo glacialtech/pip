@@ -1,0 +1,167 @@
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 500;
+  src: url('fonts/ShantellSans-SemiBold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 600;
+  src: url('fonts/ShantellSans-SemiBold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Shantell Sans';
+  font-style: normal;
+  font-weight: 700;
+  src: url('fonts/ShantellSans-Bold.ttf') format('truetype');
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  font-family: 'Shantell Sans', 'Comic Neue', 'Patrick Hand', 'Comic Sans MS', cursive, sans-serif;
+}
+
+body {
+  display: flex;
+  box-sizing: border-box;
+  padding: 0;
+}
+
+.board-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fbf9f4;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.board-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  padding: 0 14px;
+  background: #f4f0e4;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+  -webkit-app-region: drag;
+}
+
+.board-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.04);
+  color: #8c897f;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  -webkit-app-region: no-drag;
+}
+
+.board-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38d26b;
+}
+
+.board-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #78756c;
+  letter-spacing: .01em;
+  user-select: none;
+  max-width: 55%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.board-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.board-tool-btn {
+  font-family: inherit;
+  background: transparent;
+  border: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #8c897f;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+
+.board-tool-btn:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #222;
+}
+
+.board-close-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.board-close-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.board-surface {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background-color: #fbf9f4;
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: 0 0;
+}
+
+#board {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pen-tip {
+  position: absolute;
+  pointer-events: none;
+  width: 28px;
+  height: 28px;
+  transform-origin: 2px 24px;
+  transform: translate(-2px, -24px) rotate(-15deg);
+  transition: opacity .15s ease;
+  z-index: 10;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.25));
+}
+
+.pen-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

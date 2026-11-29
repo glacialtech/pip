@@ -1,7 +1,3 @@
-//! Native local text-to-speech. Replaces the bundled Python Kokoro server with the
-//! OS speech engine (Windows WinRT SpeechSynthesizer), returning WAV bytes the renderer
-//! plays exactly as before. Used when TTS is configured for a local address.
-
 #[cfg(windows)]
 pub fn synthesize_wav(text: &str) -> Result<Vec<u8>, String> {
     use windows::core::HSTRING;
@@ -9,7 +5,6 @@ pub fn synthesize_wav(text: &str) -> Result<Vec<u8>, String> {
     use windows::Storage::Streams::DataReader;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
-    // WinRT needs an initialized apartment on this thread; harmless if already done.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }

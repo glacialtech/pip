@@ -1,4 +1,3 @@
-// All work is explicitly requested by the authenticated local desktop app.
 'use strict';
 let looping = false, generation = 0, activeController = null;
 const presenceTabs = new Set();
@@ -29,7 +28,7 @@ async function loop() {
     await status('Connected to Pip');
     while (ownGeneration === generation) {
       activeController = new AbortController();
-      // Each poll returns in 20 seconds, under Chrome's 30-second fetch limit.
+
       const command = await request(saved, '/poll', undefined, activeController.signal);
       await chrome.runtime.getPlatformInfo();
       if (!command || ownGeneration !== generation) continue;
@@ -68,7 +67,7 @@ async function perform({ taskId, taskTitle = '', call }) {
     const { tabs } = await taskTabs(taskId); let groupId;
     for (const id of tabs) { try { const existing = await chrome.tabs.get(id); if (existing.groupId !== -1 && existing.windowId === tab.windowId) { groupId = existing.groupId; break; } } catch {} }
     const label = String(taskTitle || call.taskTitle || taskId || 'Task').trim().slice(0, 25);
-    try { groupId = await chrome.tabs.group({ tabIds: tab.id, ...(groupId == null ? {} : { groupId }) }); await chrome.tabGroups.update(groupId, { title: 'Pip · ' + label, color: 'blue', collapsed: true }); } catch { /* Grouping unavailable in some Chromium builds. */ }
+    try { groupId = await chrome.tabs.group({ tabIds: tab.id, ...(groupId == null ? {} : { groupId }) }); await chrome.tabGroups.update(groupId, { title: 'Pip · ' + label, color: 'blue', collapsed: true }); } catch {  }
     await remember(taskId, tab.id); return { tabId: tab.id, title: tab.title || '', url: tab.url || call.url, groupId, opened: true };
   }
   if (call.action === 'finish') {
@@ -81,7 +80,7 @@ async function perform({ taskId, taskTitle = '', call }) {
         continue;
       }
       presenceTabs.delete(id);
-      try { await chrome.tabs.remove(id); closedCount++; } catch { /* already closed */ }
+      try { await chrome.tabs.remove(id); closedCount++; } catch {  }
     }
     delete tabMap[taskId]; delete keptMap[taskId];
     await chrome.storage.session.set({ taskTabs: tabMap, keptTabs: keptMap });
@@ -93,7 +92,7 @@ async function perform({ taskId, taskTitle = '', call }) {
     if (tab.groupId != null && tab.groupId !== -1) { try { await chrome.tabGroups.update(tab.groupId, { collapsed: false }); } catch {} }
     return { tabId: tab.id, kept: true, why: call.why || 'result' };
   }
-  // observe/extract are read-only and may run on any http(s) tab; everything else must be a task-owned tab.
+
   const readOnly = call.action === 'observe' || call.action === 'extract';
   const tab = readOnly ? await settledTab(call.tabId) : await ownedTab(taskId, call.tabId);
   httpUrl(tab.url);
@@ -114,8 +113,6 @@ async function perform({ taskId, taskTitle = '', call }) {
   return { tabId: tab.id, ...result };
 }
 
-// Runs in the page's isolated world (async). Page content cannot access our pairing token.
-// Returns a COMPACT snapshot: ref/role/name + non-default state flags + delta markers.
 async function pageAction(call) {
   try {
     const MAX_ELEMENTS = 60, NODE_BUDGET = 9000, OFFSCREEN_MARGIN = 0.75;
@@ -139,7 +136,6 @@ async function pageAction(call) {
     };
     const hidden = (el) => { const s = styleOf(el); return !s || s.visibility === 'hidden' || s.display === 'none' || Number(s.opacity) === 0; };
 
-    // Closed Shadow-DOM presence overlay: subtle page glow, floating cursor arrow, and "Pip · doing…" pill with Stop button.
     const ensurePresence = () => {
       if (globalThis.__pipPresence) return globalThis.__pipPresence;
       if (typeof document.createElement !== 'function') return null;
@@ -431,7 +427,6 @@ async function pageAction(call) {
       throw new Error('Unsupported page action.');
     };
 
-    // ---- dispatch ----
     checkStopped();
     if (call.action === 'observe') return await observe();
     if (call.action === 'extract') { const t = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').slice(0, 20000); return { title: document.title, url: location.href, text: t, truncated: (document.body?.innerText || '').length > 20000 }; }
@@ -453,7 +448,7 @@ async function pageAction(call) {
       for (let i = 0; i < steps.length; i++) {
         const res = await runStep(steps[i], `${i + 1}/${steps.length} · `);
         stepResults.push(res);
-        if (location.href !== startUrl) break; // navigated: stop so refs can be re-observed
+        if (location.href !== startUrl) break;
       }
       return { batch: true, completed: stepResults.length, total: steps.length, steps: stepResults, observation: await observe() };
     }

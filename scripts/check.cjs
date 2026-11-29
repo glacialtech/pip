@@ -16,7 +16,7 @@ function sources(dir) {
 }
 
 const files = [
-  ...sources(path.join(root, 'src', 'renderer')),
+  ...sources(path.join(root, 'frontend', 'renderer')),
   ...sources(path.join(root, 'src-tauri', 'shim')),
   ...sources(path.join(root, 'browser-extension')),
   ...sources(path.join(root, 'scripts')),

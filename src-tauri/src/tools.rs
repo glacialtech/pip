@@ -1,7 +1,3 @@
-//! Tool definitions, system prompts, and unified execution engine.
-//!
-//! Port of src/main/tool-defs.js, src/main/tools.js, and src/main/execution.js.
-
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -299,8 +295,6 @@ pub fn wants_visual(text: &str) -> bool {
     re.is_match(text)
 }
 
-/// Returns true when the user's message asks for a conceptual explanation or a whiteboard diagram
-/// ("explain...", "how does X work", "can you use a whiteboard", "draw*", "diagram...", "break down...").
 pub fn wants_board(text: &str) -> bool {
     let t = text.trim();
     if t.is_empty() {
@@ -315,8 +309,6 @@ pub fn wants_board(text: &str) -> bool {
     re.is_match(t)
 }
 
-/// Returns true when the user's prompt is a short meta-request asking to put the preceding topic on the whiteboard
-/// (e.g. "can you use a whiteboard", "use a whiteboard", "draw*", "draw it", "on the whiteboard").
 pub fn is_short_board_followup(text: &str) -> bool {
     let t = text.trim();
     if t.chars().count() > 64 {
@@ -511,7 +503,6 @@ pub fn normalize_draw_shape_indexed(c: &Value, idx: usize) -> Option<Value> {
     let mut out = obj.clone();
     out.insert("op".into(), json!(op));
 
-    // Normalize label / sub / text fields
     let primary_text = obj
         .get("label")
         .or_else(|| obj.get("text"))
@@ -698,7 +689,6 @@ pub fn normalize_draw_shape_indexed(c: &Value, idx: usize) -> Option<Value> {
     }
 }
 
-/// Extract and normalize an array of draw/board shapes from any reasonable LLM tool call arguments.
 pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
     let mut raw_items: Vec<Value> = Vec::new();
     let top_title = args
@@ -780,8 +770,6 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
         }
     }
 
-    // First pass: normalize non-arrow shapes and record their centers by id/label/index so
-    // arrows referencing box names/ids (e.g. from: "User Space", to: "Kernel Driver") resolve cleanly.
     let mut node_centers: Vec<(String, [f64; 2])> = Vec::new();
     let mut box_idx = 0usize;
     let mut pending: Vec<(usize, Value)> = Vec::new();
@@ -818,7 +806,7 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
             }
             pending.push((i, norm));
         } else if let Some(obj) = raw.as_object() {
-            // Check if it's an arrow with string references for from/to (e.g. from: "User Space", to: "Kernel Driver")
+
             let f_str = obj
                 .get("from")
                 .or_else(|| obj.get("source"))
@@ -885,7 +873,6 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
         }
     }
 
-    // If the model provided 2+ boxes and 0 arrows (and no table), automatically connect consecutive boxes with flow arrows
     let has_table = out
         .iter()
         .any(|s| matches!(s.get("op").and_then(|v| v.as_str()), Some("table" | "matrix" | "grid")));
@@ -923,9 +910,6 @@ pub fn extract_board_shapes(args: &Value) -> Vec<Value> {
     out
 }
 
-/// Deterministic fallback diagram synthesizer when a model omits or misformats `board` shapes
-/// on an explanation / whiteboard request. Extracts stages from the topic & explanation prose
-/// and lays out a clean multi-box + flow-arrow diagram.
 pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
     let clean_title = {
         let strip_re = regex::Regex::new(r"(?i)^(?:hey\s+|hi\s+|hello\s+)?(?:pip\s*,?\s*)?(?:can\s+you\s+|could\s+you\s+|please\s+|would\s+you\s+)?(?:explain(?:\s+to\s+me)?|teach\s+me|break\s+down|show\s+me|draw|diagram|sketch|visualize|illustrate|use\s+a\s+whiteboard(?:\s+to\s+explain)?|tell\s+me)\s*(?:what\s+(?:is|are)\s+(?:a\s+|an\s+|the\s+)?|how\s+(?:does|do)\s+(?:a\s+|an\s+|the\s+)?)?").unwrap();
@@ -939,7 +923,6 @@ pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
         }
     };
 
-    // Extract structured bullet/numbered points or bold key-value concepts from prose
     let mut items: Vec<(String, String)> = Vec::new();
     let bold_bullet_re = regex::Regex::new(r"(?m)^\s*(?:[-*•]|\d+[.)])\s*\*\*([^*:\n]{2,42})\*\*\s*[:—-]?\s*([^\n]+)").unwrap();
     for cap in bold_bullet_re.captures_iter(prose) {
@@ -962,7 +945,7 @@ pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
     }
 
     if items.len() < 2 {
-        // Split prose into clean sentences and derive 3-4 stages
+
         let clean_prose = regex::Regex::new(r"(?s)```.*?```").unwrap().replace_all(prose, "");
         let sents: Vec<&str> = clean_prose
             .split(|c| c == '.' || c == '\n')
@@ -1046,7 +1029,6 @@ pub fn synthesize_board_shapes(topic_hint: &str, prose: &str) -> Vec<Value> {
     shapes
 }
 
-/// Build a structured markdown breakdown from whiteboard shapes when the model omits prose.
 pub fn describe_board_shapes(topic: &str, shapes: &[Value]) -> String {
     let title = shapes
         .iter()
@@ -1092,7 +1074,6 @@ pub fn describe_board_shapes(topic: &str, shapes: &[Value]) -> String {
     }
 }
 
-/// Extract ```pip-pc``` JSON calls from streamed markdown prose.
 pub fn parse_pc(text: &str) -> (String, Vec<Value>) {
     let re = regex::Regex::new(r"(?si)```pip-pc\s*(.*?)```").unwrap();
     let mut calls = Vec::new();
@@ -1114,10 +1095,6 @@ pub fn parse_pc(text: &str) -> (String, Vec<Value>) {
     let clean = re.replace_all(text, "").trim().to_string();
     (clean, calls)
 }
-
-// ---------------------------------------------------------------------------
-// Path expansion, HTML snapshot fetcher, fallback browser tabs & skill reader
-// ---------------------------------------------------------------------------
 
 pub fn expand_path(raw: &str) -> PathBuf {
     let t = raw.trim();
@@ -1335,7 +1312,6 @@ async fn search_web_query(raw_query: &str) -> Result<Value, String> {
         }
     }
 
-    // Fallback to HN Algolia + Wikipedia OpenSearch JSON APIs if DDG HTML was rate-limited/empty
     if results.is_empty() {
         if let Ok(hn_url) = reqwest::Url::parse_with_params("https://hn.algolia.com/api/v1/search", &[("query", q), ("hitsPerPage", "6")]) {
             if let Ok(res) = client.get(hn_url).send().await {
@@ -1387,10 +1363,6 @@ async fn search_web_query(raw_query: &str) -> Result<Value, String> {
 
 static FALLBACK_TABS: Lazy<Mutex<Vec<Value>>> = Lazy::new(|| Mutex::new(Vec::new()));
 static NEXT_TAB_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(200);
-
-// ---------------------------------------------------------------------------
-// Unified Tool Executor
-// ---------------------------------------------------------------------------
 
 pub struct ExecBatchResult {
     pub results: Vec<Value>,
@@ -1445,8 +1417,6 @@ async fn execute_one(
         return json!({ "tool": tool, "ok": false, "error": "Computer access is turned off in Settings." });
     }
 
-    // Default-deny safety gate: refuse irreversible/dangerous actions unless the user
-    // has turned on "Let Pip run anything". (Ported from Jarvis's decideTool gate.)
     if let Err(reason) = crate::policy::decide(tool, args, &cfg) {
         return json!({ "tool": tool, "ok": false, "error": reason, "result": reason, "refused": true });
     }
@@ -1629,7 +1599,7 @@ async fn execute_one(
             let t_name = tool.to_string();
             let a_clone = args.clone();
             let res = tokio::task::spawn_blocking(move || {
-                // If an explicit expected app is supplied for type/key, focus it first
+
                 let mut target_is_notepad = false;
                 if (t_name == "type" || t_name == "key") && a_clone.get("app").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false) {
                     let app_hint = a_clone.get("app").and_then(|v| v.as_str()).unwrap_or("");

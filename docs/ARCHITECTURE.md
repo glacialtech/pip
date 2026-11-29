@@ -1,12 +1,12 @@
 # Architecture
 
-Pip is a native **Rust + Tauri 2** desktop application (`src-tauri/`) paired with four frameless transparent WebView2 windows (`src/renderer/`), a native Windows UIA/OCR daemon (`rust/pip-native/`), embedded domain playbooks (`src/skills/`), and optional local Python voice sidecars (`scripts/`).
+Pip is a native **Rust + Tauri 2** desktop application (`src-tauri/`) paired with four frameless transparent WebView2 windows (`frontend/renderer/`), a native Windows UIA/OCR daemon (`rust/pip-native/`), embedded domain playbooks (`frontend/skills/`), and optional local Python voice sidecars (`scripts/`).
 
 ## Processes & windows
 
 - **Rust Core (`src-tauri/src/`)** owns all privileged operations: config, SQLite database (`rusqlite`), DWM-stripped transparent windows, global hotkeys, system tray, native PC control, screen PNG capture, the browser bridge, LLM streaming + native tool calling, autonomous background jobs, routines, and MCP connections.
 - **Compatibility Shim (`src-tauri/shim/pip-shim.js`)** is injected at document-start into every WebView2 window, exposing a locked-down `window.pip` API backed by Tauri `invoke` and events — no Node, no raw secrets.
-- **Renderer windows (`src/renderer/`, managed in `src-tauri/src/windows.rs`)**:
+- **Renderer windows (`frontend/renderer/`, managed in `src-tauri/src/windows.rs`)**:
   - **notch** — the top Dynamic-Island pill; expands on hover and hosts the side-mascot background job dock.
   - **home** — the conversation island + settings drawer + microphone/TTS UI.
   - **companion** — full-screen click-through overlay for cursor mascot visits, live screen annotations (`draw`/`point`), and the PC-control aura.

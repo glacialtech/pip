@@ -1,8 +1,3 @@
-//! Tauri command layer — the Rust side of the window.pip shim.
-//!
-//! Every command takes a single `payload` argument (any JSON value or null), matching
-//! the shim's calling convention. Commands here are the port of the Electron IPC
-//! handlers in src/main/ipc.js + feature-ipc.js.
 #![allow(non_snake_case)]
 
 use crate::state::AppState;
@@ -13,10 +8,6 @@ use std::sync::atomic::AtomicBool;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type R = Result<Value, String>;
-
-// ---------------------------------------------------------------------------
-// Settings  (store.rs — real)
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub fn settings_get(state: State<AppState>) -> R {
@@ -38,10 +29,6 @@ pub async fn settings_set(payload: Value, state: State<'_, AppState>, app: AppHa
     Ok(next)
 }
 
-// ---------------------------------------------------------------------------
-// Runtime state  (main.js setState/getState — real)
-// ---------------------------------------------------------------------------
-
 #[tauri::command]
 pub fn state_get(state: State<AppState>) -> R {
     Ok(state.state_payload())
@@ -62,10 +49,6 @@ pub fn state_set(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     let _ = app.emit("state:changed", &out);
     Ok(out)
 }
-
-// ---------------------------------------------------------------------------
-// Window / app control  (main.js — light real behaviour)
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub fn win_focusHome(app: AppHandle) -> R {
@@ -121,18 +104,18 @@ pub fn win_toggleMaximize(app: AppHandle) -> R {
 }
 
 pub fn quit_immediately(app: &AppHandle) {
-    // 1. Hide every window immediately so Pip disappears off screen in < 5ms
+
     for label in ["notch", "home", "companion", "board"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.hide();
         }
     }
-    // 2. Non-blocking cleanup of native helper + audio/Ollama sidecars
+
     stop_active_guide_watcher();
     crate::desktop::stop_native_daemon();
     crate::audio::stop_sidecars();
     crate::ollama::stop_started_ollama();
-    // 3. Terminate immediately without blocking for seconds in WebView2 COM teardown
+
     std::process::exit(0);
 }
 
@@ -142,7 +125,6 @@ pub fn app_quit(app: AppHandle) -> R {
     Ok(Value::Null)
 }
 
-// island choreography (main.js ipc.on handlers)
 #[tauri::command]
 pub fn island_hit(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     let inside = payload.as_bool().unwrap_or(false);
@@ -173,7 +155,7 @@ pub fn island_collapsed(state: State<AppState>, app: AppHandle) -> R {
 pub fn home_ready(state: State<AppState>, app: AppHandle) -> R {
     use std::sync::atomic::{AtomicBool, Ordering};
     static READY: AtomicBool = AtomicBool::new(false);
-    // Boot to the notch pill, exactly as the original app did. No forced island.
+
     state.runtime.lock().booted_open = true;
     if !READY.swap(true, Ordering::Relaxed) && std::env::var("PIP_SMOKE").is_ok() {
         eprintln!("[pip-bench] stage4_home_ready_ms={}", crate::elapsed_ms());
@@ -188,8 +170,6 @@ pub fn home_ready(state: State<AppState>, app: AppHandle) -> R {
     Ok(Value::Null)
 }
 
-/// Renderer-side error sink: the shim forwards window.onerror / unhandledrejection
-/// here so we can see what breaks the UI inside the webview.
 #[tauri::command]
 pub fn pip_log(payload: Value) -> R {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("log");
@@ -212,11 +192,6 @@ pub fn board_idle(app: AppHandle) -> R {
     Ok(Value::Null)
 }
 
-// ---------------------------------------------------------------------------
-// Audio / Attachments / Screen Walkthroughs / MCP Connections
-// ---------------------------------------------------------------------------
-
-// providers.js / audio-services.js
 #[tauri::command]
 pub async fn audio_models(payload: Value) -> R {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("tts");
@@ -233,7 +208,6 @@ pub fn audio_status(_payload: Value) -> R {
     Ok(crate::audio::get_status())
 }
 
-// attachments.js
 #[tauri::command]
 pub fn attachments_pick(payload: Value) -> R {
     let thread_id = payload.as_str();
@@ -280,7 +254,6 @@ pub fn artifact_drag(payload: Value) -> R {
     Ok(json!(true))
 }
 
-// screen-context.js / guidance.js
 #[tauri::command]
 pub fn screen_context(_payload: Value) -> R {
     Ok(crate::desktop::get_last_screen_context())
@@ -613,7 +586,6 @@ fn spawn_guide_watcher(app: AppHandle, guide_id: String) {
             }
             baseline_sig = cur_sig;
 
-            // Load current guide state and verify whether the user completed the step
             let state = app.state::<AppState>();
             let file = state.user_data_dir.join("walkthroughs.json");
             let mut items = read_json_vec(&file);
@@ -683,7 +655,6 @@ pub(crate) async fn start_walkthrough_session(
 
     stop_active_guide_watcher();
 
-    // Auto-open the target app / Settings page if needed BEFORE observing Step 1
     let mut opened_label = String::new();
     if let Some((launch_target, focus_hint, nice_label)) = infer_walkthrough_target(&clean_goal, explicit_app) {
         let fh = focus_hint.clone();
@@ -712,7 +683,6 @@ pub(crate) async fn start_walkthrough_session(
         }
     }
 
-    // Fold unpinned chat island out of the way so the user can see and click the target window
     let _ = app.emit_to("home", "island:close", json!({}));
 
     let file = state.user_data_dir.join("walkthroughs.json");
@@ -872,7 +842,6 @@ pub fn guide_stop(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     Ok(stopped)
 }
 
-// browser-bridge.js
 #[tauri::command]
 pub fn browser_status(_payload: Value) -> R {
     Ok(crate::browser_bridge::get_status())
@@ -890,7 +859,6 @@ pub fn browser_extensionFolder(_payload: Value) -> R {
     Ok(Value::Null)
 }
 
-// integrations.js — MCP HTTP connections persistence & discovery
 fn sanitize_connection(c: &Value) -> Value {
     let has_token = c
         .get("token")
@@ -1084,20 +1052,17 @@ pub async fn connections_connect(payload: Value, state: State<'_, AppState>, app
     }
 }
 
-// voice-input.js
 #[tauri::command]
 pub async fn voice_dictate(payload: Value, app: AppHandle) -> R {
     let text = payload.as_str().unwrap_or("");
     crate::voice_input::dictate(text, &app).await
 }
 
-// body.js
 #[tauri::command]
 pub fn body_get(_payload: Value) -> R {
     Ok(crate::body::get_body_state())
 }
 
-// agents.js / agent-runner.js
 #[tauri::command]
 pub fn agents_list(_payload: Value) -> R {
     Ok(crate::agent_runner::list_agents())
@@ -1173,11 +1138,9 @@ pub fn job_list(_payload: Value, state: State<AppState>) -> R {
     state.db.list_tasks()
 }
 
-// notch-events.js / presence.js
 #[tauri::command]
 pub fn notch_hit_region(payload: Value, app: AppHandle) -> R {
-    // The renderer reports the bounding rect (CSS px) of the notch's visible content so we
-    // clip the window to it — the empty area around the pill stops eating clicks.
+
     let g = |k: &str| payload.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
     crate::windows::set_notch_region(&app, g("x"), g("y"), g("w"), g("h"));
     Ok(Value::Null)
@@ -1185,9 +1148,7 @@ pub fn notch_hit_region(payload: Value, app: AppHandle) -> R {
 
 #[tauri::command]
 pub fn notch_setInteractive(payload: Value, app: AppHandle) -> R {
-    // The renderer calls this true on expand, false on collapse. We never toggle
-    // click-through (that blanks the transparent window); instead we resize the window
-    // to the pill (collapsed) or the panel (expanded) so it only captures the mouse there.
+
     crate::windows::set_notch_expanded(&app, payload.as_bool().unwrap_or(false));
     Ok(Value::Null)
 }
@@ -1229,12 +1190,6 @@ pub fn companion_docked(payload: Value, app: AppHandle) -> R {
     let _ = app.emit_to("companion", "companion:docked", json!({ "docked": docked }));
     Ok(Value::Null)
 }
-
-// ---------------------------------------------------------------------------
-// DB-backed — threads / messages / projects / memory / routines
-// (db.js + feature-ipc.js). MemoryService semantic search and the RoutineScheduler
-// land in later phases; projects/memory are backed directly by the DB for now.
-// ---------------------------------------------------------------------------
 
 fn as_str(v: &Value) -> Option<&str> {
     v.as_str()
@@ -1324,7 +1279,7 @@ pub fn memory_list(state: State<AppState>) -> R {
 
 #[tauri::command]
 pub fn memory_search(payload: Value, state: State<AppState>) -> R {
-    // Substring match for now; MemoryService semantic/embedding search ports later.
+
     let query = payload.get("query").and_then(as_str).unwrap_or("").to_lowercase();
     let project_id = payload.get("projectId").and_then(as_str);
     let all = state.db.list_memories()?;
@@ -1397,10 +1352,6 @@ pub async fn routines_run(payload: Value, app: AppHandle) -> R {
     crate::routines::run_now(app, id).await
 }
 
-// ---------------------------------------------------------------------------
-// providers.js — catalog / usage / models / health
-// ---------------------------------------------------------------------------
-
 #[tauri::command]
 pub fn providers_list() -> R {
     Ok(crate::providers::public_catalog())
@@ -1422,7 +1373,7 @@ pub fn providers_resetUsage(app: AppHandle) -> R {
 pub async fn providers_models(payload: Value, state: State<'_, AppState>) -> R {
     let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let slot_in = payload.get("slot").cloned().unwrap_or(json!({}));
-    // saved config slot (with secrets) overlaid by non-empty passed values.
+
     let mut slot = state.config.lock().raw().pointer(&format!("/api/{}", id)).cloned().unwrap_or(json!({}));
     if let (Some(dst), Some(src)) = (slot.as_object_mut(), slot_in.as_object()) {
         for (k, v) in src {
@@ -1437,10 +1388,6 @@ pub async fn providers_models(payload: Value, state: State<'_, AppState>) -> R {
     let models = crate::providers::list_models(&id, &slot).await?;
     Ok(json!(models))
 }
-
-// ---------------------------------------------------------------------------
-// llm.js — chat streaming + STT/TTS
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub async fn chat_send(payload: Value, app: AppHandle) -> R {
@@ -1481,11 +1428,11 @@ pub async fn tts_speak(payload: Value, state: State<'_, AppState>) -> R {
     let local = base.is_empty() || base.contains("localhost") || base.contains("127.0.0.1") || base.contains("[::1]");
 
     let (bytes, mime) = if local {
-        // Try local Kokoro neural voice server first
+
         match crate::audio::speak_kokoro(&text, voice).await {
             Ok(res) => res,
             Err(_) => {
-                // Graceful fallback to native Windows OS speech engine
+
                 let t = text.clone();
                 let wav = tokio::task::spawn_blocking(move || crate::tts::synthesize_wav(&t))
                     .await
@@ -1504,8 +1451,7 @@ pub async fn tts_speak(payload: Value, state: State<'_, AppState>) -> R {
 
 #[tauri::command]
 pub async fn providers_health(payload: Value, state: State<'_, AppState>) -> R {
-    // Reachability + key/credit probe. The full one-token streamChat probe lands with
-    // llm.rs; for now we verify reachability via the models endpoint.
+
     let id = payload.as_str().unwrap_or("").to_string();
     let cfg = state.config.lock().raw();
     let p = crate::providers::by_id(&id);

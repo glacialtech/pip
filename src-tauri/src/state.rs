@@ -1,6 +1,3 @@
-//! Shared application state, Tauri-managed. Mirrors the mutable globals that lived at
-//! the top of src/main/main.js (config, runtime state, island/quitting flags).
-
 use crate::db::Db;
 use crate::store::ConfigStore;
 use parking_lot::Mutex;
@@ -8,7 +5,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 pub struct RuntimeState {
-    /// one of: idle | listening | thinking | speaking
+
     pub state: String,
     pub detail: Value,
     pub island_open: bool,
@@ -40,7 +37,7 @@ impl AppState {
         let config = ConfigStore::new(&user_data_dir);
         crate::providers::init_usage_store(&user_data_dir);
         let db = Db::open(&user_data_dir).expect("failed to open pip.db");
-        // Any job left running/queued from a previous session is marked stopped.
+
         let _ = db.mark_stale_jobs();
         AppState {
             user_data_dir,

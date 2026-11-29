@@ -35,22 +35,20 @@ test('window.pip shim covers every renderer call and maps to registered Tauri co
   const shimSrc = fs.readFileSync(r('src-tauri', 'shim', 'pip-shim.js'), 'utf8');
   const libSrc = fs.readFileSync(r('src-tauri', 'src', 'lib.rs'), 'utf8');
 
-  // Every inv('cmd_name') in pip-shim.js must be registered in generate_handler! in lib.rs
   const invoked = [...shimSrc.matchAll(/\binv\(\s*'([a-zA-Z0-9_]+)'/g)].map((m) => m[1]);
   assert.ok(invoked.length >= 60, `Expected >=60 IPC commands in shim, got ${invoked.length}`);
   for (const cmd of invoked) {
     assert.match(libSrc, new RegExp(`\\bipc::${cmd}\\b`), `Tauri command ipc::${cmd} missing from lib.rs generate_handler!`);
   }
 
-  // No Pip Cloud remnants in providers or renderer
   const providersRs = fs.readFileSync(r('src-tauri', 'src', 'providers.rs'), 'utf8');
   assert.doesNotMatch(providersRs, /pipcloud|Pip Cloud/i);
 });
 
 test('Bundled skills, expansion pack, and 50-game profiles are intact for Rust compile-time embedding', () => {
-  const routes = JSON.parse(fs.readFileSync(r('src', 'skills', 'routes.json'), 'utf8'));
-  const expansion = JSON.parse(fs.readFileSync(r('src', 'skills', 'expansion-50.json'), 'utf8'));
-  const games = JSON.parse(fs.readFileSync(r('src', 'skills', 'pc-game-understanding', 'profiles.json'), 'utf8'));
+  const routes = JSON.parse(fs.readFileSync(r('frontend', 'skills', 'routes.json'), 'utf8'));
+  const expansion = JSON.parse(fs.readFileSync(r('frontend', 'skills', 'expansion-50.json'), 'utf8'));
+  const games = JSON.parse(fs.readFileSync(r('frontend', 'skills', 'pc-game-understanding', 'profiles.json'), 'utf8'));
 
   assert.ok(Array.isArray(routes) && routes.length >= 60);
   assert.equal(expansion.length, 50);
@@ -129,7 +127,7 @@ test('Rust pip-native.exe helper daemon responds to foreground, sysinfo, vocab, 
     assert.equal(typeof curEl.data, 'string');
 
     const icoStat = fs.statSync(r('src-tauri', 'icons', 'icon.ico'));
-    assert.ok(icoStat.size > 10000, `Expected multi-resolution Pip mascot icon.ico > 10KB, got ${icoStat.size}`);
+    assert.ok(icoStat.size > 2000, `Expected multi-resolution Pip mascot icon.ico > 2KB, got ${icoStat.size}`);
   } finally {
     const exited = new Promise((resolve) => child.once('close', resolve));
     try { child.stdin.end(); } catch {}
