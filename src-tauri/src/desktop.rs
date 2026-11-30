@@ -1504,7 +1504,7 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
             ReleaseDC(HWND::default(), hdc_screen);
 
             let (cx_px, cy_px) = get_cursor_point();
-            let scale = if w > 1440 { 1440.0 / w as f64 } else { 1.0 };
+            let scale = if w > 1280 { 1280.0 / w as f64 } else { 1.0 };
             let out_w = ((w as f64 * scale).round() as u32).max(1);
             let out_h = ((h as f64 * scale).round() as u32).max(1);
             let mut rgba = vec![0u8; (out_w as usize) * (out_h as usize) * 4];

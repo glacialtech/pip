@@ -72,8 +72,10 @@ pub fn win_talk(app: AppHandle) -> R {
 
 #[tauri::command]
 pub fn win_askClipboard(app: AppHandle) -> R {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let text = app.clipboard().read_text().unwrap_or_default();
     crate::windows::open_island(&app);
-    crate::windows::emit_to_home(&app, "hotkey:ask-clipboard", json!({ "text": "" }));
+    crate::windows::emit_to_home(&app, "hotkey:ask-clipboard", json!({ "text": text }));
     Ok(Value::Null)
 }
 

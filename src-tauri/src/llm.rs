@@ -195,7 +195,7 @@ async fn stream_anthropic(
     let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
     let mut body = json!({ "model": use_model, "max_tokens": max_tokens, "stream": true, "messages": convo });
     if !system.is_empty() {
-        body["system"] = json!(system);
+        body["system"] = json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }]);
     }
     let base = if base_url.is_empty() { "https://api.anthropic.com" } else { base_url };
     let client = reqwest::Client::new();
@@ -517,6 +517,15 @@ pub async fn stream_chat_tools(
         .unwrap_or_default();
     let use_model = image_model(cfg, &provider, &raw_model, messages)?;
 
+    let tool_hint = messages
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(|v| v.as_str()) == Some("user"))
+        .and_then(|m| m.get("content"))
+        .map(text_of)
+        .unwrap_or_default();
+    let hint_opt = if tool_hint.trim().is_empty() { None } else { Some(tool_hint.as_str()) };
+
     if by_id(&provider).map(|p| p.kind) == Some("anthropic") {
         let system = messages
             .iter()
@@ -524,7 +533,7 @@ pub async fn stream_chat_tools(
             .filter_map(|m| m.get("content").and_then(|v| v.as_str()))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let tools = crate::tools::anthropic_tools(is_agent);
+        let tools = crate::tools::anthropic_tools_for(is_agent, hint_opt);
         let max_tokens = slot.get("maxTokens").and_then(|v| v.as_i64()).unwrap_or(1024).max(2048);
         let version = slot.get("version").and_then(|v| v.as_str()).unwrap_or("2023-06-01");
         let mut body = json!({
@@ -535,7 +544,7 @@ pub async fn stream_chat_tools(
             "messages": to_claude_messages(messages)
         });
         if !system.is_empty() {
-            body["system"] = json!(system);
+            body["system"] = json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }]);
         }
         let client = reqwest::Client::new();
         let res = client
@@ -617,7 +626,7 @@ pub async fn stream_chat_tools(
         .unwrap_or("/chat/completions");
     let endpoint = join_url(&base_url, chat_path);
     let model_name = if use_model.is_empty() { "gpt-4o-mini" } else { &use_model };
-    let tools = crate::tools::openai_tools(is_agent);
+    let tools = crate::tools::openai_tools_for(is_agent, hint_opt);
     let mut body = json!({
         "model": model_name,
         "stream": true,

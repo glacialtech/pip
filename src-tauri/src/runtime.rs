@@ -123,8 +123,10 @@ fn register_hotkeys(app: &AppHandle) {
                     win::emit_to_home(app, "hotkey:toggle-listen", json!(null));
                 }
                 "ask" => {
+                    use tauri_plugin_clipboard_manager::ClipboardExt;
+                    let text = app.clipboard().read_text().unwrap_or_default();
                     win::open_island(app);
-                    win::emit_to_home(app, "hotkey:ask-clipboard", json!({ "text": "" }));
+                    win::emit_to_home(app, "hotkey:ask-clipboard", json!({ "text": text }));
                 }
                 "text" => {
                     win::open_island(app);

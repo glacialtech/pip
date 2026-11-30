@@ -252,12 +252,73 @@ fn agent_only_defs() -> Vec<(&'static str, &'static str, Value)> {
     ]
 }
 
-pub fn openai_tools(is_agent: bool) -> Value {
+fn select_schema_defs(is_agent: bool, hint: Option<&str>) -> Vec<(&'static str, &'static str, Value)> {
     let mut defs = schema_defs();
     if is_agent {
         defs.retain(|(n, _, _)| !["draw", "point", "guide", "board", "job"].contains(n));
         defs.extend(agent_only_defs());
+        return defs;
     }
+    let Some(raw) = hint.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return defs;
+    };
+    let lower = raw.to_lowercase();
+    let is_board = wants_board(raw);
+    let is_game = regex::Regex::new(r"(?i)\b(game|minecraft|roblox|steam|valorant|fortnite|league|cs2|dota|elden|hud|fps|rpg|boss|quest|craft|inventory)\b")
+        .unwrap()
+        .is_match(&lower);
+    let is_screen = regex::Regex::new(r"(?i)\b(screen|display|desktop|cursor|pointer|mouse|hover|point|spot|locate|where(?:'?s| is)|walk\s*me|guide\s*me|step\s+by\s+step|annotate|highlight|look\s+at|what(?:'s| is)\s+(?:this|on\s+my\s+screen|under))\b")
+        .unwrap()
+        .is_match(&lower);
+    let is_pc = regex::Regex::new(r"(?i)\b(open|launch|start|focus|switch\s+to|window|click|press|tap|type|write|paste|key|shortcut|scroll|drag|move|clipboard|copy|notepad|calc|calculator|settings|explorer|button|menu|tab|field|box|shutdown|restart|sleep|lock|logoff|discord|spotify|youtube|chrome|edge|firefox)\b")
+        .unwrap()
+        .is_match(&lower);
+    let is_web_or_file = regex::Regex::new(r"(?i)\b(file|folder|dir|directory|read|write|save|list|run|cmd|command|powershell|terminal|code|build|search|web|url|http|browser|website|research|compare|summarize|analyze|report|draft|background|parallel|job|task|routine|schedule|remind|skill|memory|remember|youtube|google|github|reddit)\b|https?://")
+        .unwrap()
+        .is_match(&lower);
+
+    // Pure whiteboard/diagram turn: send only a tiny focused toolset (~85% fewer tool tokens)
+    if is_board && !is_screen && !is_pc && !is_game {
+        defs.retain(|(n, _, _)| ["board", "search_web", "memory", "job"].contains(n));
+        return defs;
+    }
+
+    let mut keep: std::collections::HashSet<&'static str> =
+        ["open", "focus", "windows", "screen", "wait", "memory", "job"].into_iter().collect();
+
+    if is_board {
+        keep.insert("board");
+    }
+    if is_screen {
+        for t in ["draw", "point", "guide", "screen_text", "click_text", "ui_list", "ui_click"] {
+            keep.insert(t);
+        }
+    }
+    if is_pc || (!is_board && !is_web_or_file && !is_screen && !is_game) {
+        for t in [
+            "screen_text", "click_text", "ui_list", "ui_click", "ui_type",
+            "click", "drag", "type", "key", "scroll", "move", "clipboard",
+            "navigate", "power", "write", "run",
+        ] {
+            keep.insert(t);
+        }
+    }
+    if is_web_or_file {
+        for t in ["run", "read", "list", "write", "search_web", "web_fetch", "browser", "skill", "routine"] {
+            keep.insert(t);
+        }
+    }
+    if is_game {
+        keep.insert("game_observe");
+        keep.insert("game_knowledge");
+    }
+
+    defs.retain(|(n, _, _)| keep.contains(n));
+    defs
+}
+
+pub fn openai_tools_for(is_agent: bool, hint: Option<&str>) -> Value {
+    let defs = select_schema_defs(is_agent, hint);
     Value::Array(
         defs.into_iter()
             .map(|(name, desc, params)| {
@@ -270,16 +331,20 @@ pub fn openai_tools(is_agent: bool) -> Value {
     )
 }
 
-pub fn anthropic_tools(is_agent: bool) -> Value {
-    let mut defs = schema_defs();
-    if is_agent {
-        defs.retain(|(n, _, _)| !["draw", "point", "guide", "board", "job"].contains(n));
-        defs.extend(agent_only_defs());
-    }
+pub fn anthropic_tools_for(is_agent: bool, hint: Option<&str>) -> Value {
+    let defs = select_schema_defs(is_agent, hint);
+    let len = defs.len();
     Value::Array(
         defs.into_iter()
-            .map(|(name, desc, params)| {
-                json!({ "name": name, "description": desc, "input_schema": params })
+            .enumerate()
+            .map(|(idx, (name, desc, params))| {
+                let mut obj = json!({ "name": name, "description": desc, "input_schema": params });
+                // Mark the last tool definition with Anthropic ephemeral prompt caching
+                // so the entire tool catalog is cached across rounds and turns.
+                if idx + 1 == len {
+                    obj["cache_control"] = json!({ "type": "ephemeral" });
+                }
+                obj
             })
             .collect(),
     )
@@ -2111,5 +2176,15 @@ mod board_tests {
         assert!(defs.iter().any(|(n, _, _)| *n == "search_web"));
         assert!(defs.iter().any(|(n, _, _)| *n == "memory"));
         assert!(defs.iter().any(|(n, _, _)| *n == "routine"));
+
+        // Dynamic tool subsetting drastically shrinks schemas on focused turns
+        let board_tools = openai_tools_for(false, Some("explain how TCP works"));
+        let board_arr = board_tools.as_array().unwrap();
+        assert!(board_arr.len() <= 5, "Expected <=5 tools for pure whiteboard turn, got {}", board_arr.len());
+        assert!(board_arr.iter().any(|t| t["function"]["name"] == "board"));
+
+        let anth_tools = anthropic_tools_for(false, Some("explain how TCP works"));
+        let last_anth = anth_tools.as_array().unwrap().last().unwrap();
+        assert_eq!(last_anth["cache_control"]["type"], "ephemeral");
     }
 }

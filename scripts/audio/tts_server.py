@@ -17,14 +17,32 @@ state = {"ok": False, "state": "loading", "service": "pip-kokoro", "model": "kok
 engine = None
 synthesis_lock = threading.Lock()
 
+def resolve_models_dir() -> Path:
+    candidates = []
+    env_dir = os.environ.get("PIP_AUDIO_MODELS_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.append(HERE / "models")
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        candidates.append(Path(appdata) / "pip" / "voice-runtime" / "scripts" / "audio" / "models")
+        candidates.append(Path(appdata) / "pip" / "runtime" / "scripts" / "audio" / "models")
+    for parent in list(HERE.parents)[:5]:
+        candidates.append(parent / "scripts" / "audio" / "models")
+    for cand in candidates:
+        if (cand / "kokoro-v1.0.int8.onnx").exists() and (cand / "voices-v1.0.bin").exists():
+            return cand
+    return HERE / "models"
+
 def load():
     global engine
     try:
+        models_dir = resolve_models_dir()
         options = ort.SessionOptions()
         options.intra_op_num_threads = min(4, os.cpu_count() or 2)
         options.inter_op_num_threads = 1
-        session = ort.InferenceSession(str(HERE / "models" / "kokoro-v1.0.int8.onnx"), sess_options=options, providers=["CPUExecutionProvider"])
-        engine = Kokoro.from_session(session, str(HERE / "models" / "voices-v1.0.bin"))
+        session = ort.InferenceSession(str(models_dir / "kokoro-v1.0.int8.onnx"), sess_options=options, providers=["CPUExecutionProvider"])
+        engine = Kokoro.from_session(session, str(models_dir / "voices-v1.0.bin"))
         engine.create("Hello.", voice="af_heart", speed=1.0, lang="en-us")
         state.update(ok=True, state="ready", message="Natural voice ready")
     except Exception as exc:

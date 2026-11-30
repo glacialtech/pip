@@ -123,7 +123,11 @@ fn sync_runtime_scripts(source_root: &Path, runtime_root: &Path) {
 }
 
 fn find_existing_venv(source_root: &Path, runtime_root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let mut roots: Vec<PathBuf> = vec![runtime_root.to_path_buf(), source_root.to_path_buf()];
+    let mut roots: Vec<PathBuf> = vec![runtime_root.to_path_buf()];
+    if let Some(cfg) = dirs::config_dir() {
+        roots.push(cfg.join("pip").join("runtime"));
+    }
+    roots.push(source_root.to_path_buf());
     if let Ok(exe) = std::env::current_exe() {
         let mut anc = exe.parent();
         for _ in 0..5 {
@@ -340,6 +344,33 @@ pub fn get_status() -> Value {
     })
 }
 
+#[cfg(windows)]
+fn kill_port_listener(port: u16) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let Ok(out) = Command::new("netstat")
+        .args(["-ano", "-p", "tcp"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return;
+    };
+    let needle = format!("127.0.0.1:{}", port);
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if !line.contains(&needle) || !line.contains("LISTENING") {
+            continue;
+        }
+        if let Some(pid) = line.split_whitespace().last().and_then(|s| s.parse::<u32>().ok()) {
+            if pid > 0 {
+                kill_pid_fast(pid);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn kill_port_listener(_port: u16) {}
+
 async fn probe_health(url: &str) -> Option<Value> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(1500))
@@ -430,6 +461,7 @@ pub fn start_sidecars(app: AppHandle) {
                 .current_dir(&root)
                 .env("PIP_AUDIO_HOST", "127.0.0.1")
                 .env("PIP_AUDIO_PORT", "8124")
+                .env("PIP_AUDIO_MODELS_DIR", root.join("scripts/audio/models"))
                 .env("PYTHONUTF8", "1")
                 .env("PYTHONUNBUFFERED", "1")
                 .env("HF_HUB_DISABLE_TELEMETRY", "1");
@@ -440,8 +472,12 @@ pub fn start_sidecars(app: AppHandle) {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
 
+            let mut need_spawn_tts = true;
             if let Some(h) = probe_health("http://127.0.0.1:8124/health").await {
-                if h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let srv_state = h.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                if is_ok {
+                    need_spawn_tts = false;
                     let mut s = AUDIO_STATE.lock();
                     s.tts = ServiceStatus {
                         state: "ready".into(),
@@ -449,17 +485,33 @@ pub fn start_sidecars(app: AppHandle) {
                         endpoint: "http://127.0.0.1:8124".into(),
                         owned: false,
                     };
+                } else if srv_state == "loading" || srv_state == "starting" {
+                    need_spawn_tts = false;
+                    let mut s = AUDIO_STATE.lock();
+                    s.tts = ServiceStatus {
+                        state: "starting".into(),
+                        message: "Starting the natural voice (Kokoro)...".into(),
+                        endpoint: "http://127.0.0.1:8124".into(),
+                        owned: false,
+                    };
+                } else {
+                    // Existing listener on 8124 is in an error state (e.g. stale broken process) — replace it!
+                    kill_port_listener(8124);
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-            } else if let Ok(child) = cmd.spawn() {
-                let pid = child.id();
-                let mut s = AUDIO_STATE.lock();
-                s.tts_child = Some(pid);
-                s.tts = ServiceStatus {
-                    state: "starting".into(),
-                    message: "Starting the natural voice (Kokoro)...".into(),
-                    endpoint: "http://127.0.0.1:8124".into(),
-                    owned: true,
-                };
+            }
+            if need_spawn_tts {
+                if let Ok(child) = cmd.spawn() {
+                    let pid = child.id();
+                    let mut s = AUDIO_STATE.lock();
+                    s.tts_child = Some(pid);
+                    s.tts = ServiceStatus {
+                        state: "starting".into(),
+                        message: "Starting the natural voice (Kokoro)...".into(),
+                        endpoint: "http://127.0.0.1:8124".into(),
+                        owned: true,
+                    };
+                }
             }
         }
 
@@ -481,20 +533,29 @@ pub fn start_sidecars(app: AppHandle) {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
 
+            let mut need_spawn_stt = true;
             if let Some(h) = probe_health("http://127.0.0.1:8123/health").await {
                 let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let mut s = AUDIO_STATE.lock();
-                s.stt = ServiceStatus {
-                    state: if is_ok { "ready".into() } else { "starting".into() },
-                    message: h
-                        .get("message")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(if is_ok { "Local speech ready" } else { "Loading whisper model..." })
-                        .to_string(),
-                    endpoint: "http://127.0.0.1:8123".into(),
-                    owned: false,
-                };
-            } else {
+                let srv_state = h.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                if is_ok || srv_state == "loading" || srv_state == "starting" {
+                    need_spawn_stt = false;
+                    let mut s = AUDIO_STATE.lock();
+                    s.stt = ServiceStatus {
+                        state: if is_ok { "ready".into() } else { "starting".into() },
+                        message: h
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(if is_ok { "Local speech ready" } else { "Loading whisper model..." })
+                            .to_string(),
+                        endpoint: "http://127.0.0.1:8123".into(),
+                        owned: false,
+                    };
+                } else {
+                    kill_port_listener(8123);
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+            if need_spawn_stt {
                 match cmd.spawn() {
                     Ok(child) => {
                         let pid = child.id();
@@ -529,11 +590,26 @@ pub fn start_sidecars(app: AppHandle) {
 
             if let Some(h) = probe_health("http://127.0.0.1:8124/health").await {
                 let is_ok = h.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                let srv_state = h.get("state").and_then(|v| v.as_str()).unwrap_or("");
+                let srv_msg = h.get("message").and_then(|v| v.as_str()).unwrap_or("");
                 let mut s = AUDIO_STATE.lock();
-                let new_state = if is_ok { "ready" } else { "starting" };
-                if s.tts.state != new_state {
+                let new_state = if is_ok {
+                    "ready"
+                } else if srv_state == "error" {
+                    "error"
+                } else {
+                    "starting"
+                };
+                let new_msg = if !srv_msg.is_empty() {
+                    srv_msg.to_string()
+                } else if is_ok {
+                    "Natural voice ready".into()
+                } else {
+                    "Loading voice model...".into()
+                };
+                if s.tts.state != new_state || s.tts.message != new_msg {
                     s.tts.state = new_state.into();
-                    s.tts.message = if is_ok { "Natural voice ready".into() } else { "Loading voice model...".into() };
+                    s.tts.message = new_msg;
                     changed = true;
                 }
             }

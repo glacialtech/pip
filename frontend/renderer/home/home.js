@@ -137,10 +137,152 @@ async function selectThread(id) {
   if (id !== currentThreadId) { navigationVersion++; composerVersion++; discardCapture(); stopSpeak(); }
   const version = ++selectVersion; currentThreadId = id; updateHeading(); drawThreads(); window.Features?.threadChanged(id); transcript.setAttribute('aria-busy', 'true');
   try { const messages = await g.listMessages(id); if (version !== selectVersion) return; transcript.replaceChildren(); if (!messages.length) showEmpty(); for (const m of messages) if (m.role !== 'system') addMsg(m.role, m.content); if (pending?.threadId === id) { pending.element = addMsg('assistant', pending.text, { streaming: true }); if (!pending.text) startThinking(pending); } scrollBottom(true); $('input').focus(); }
-  catch (error) { if (version === selectVersion) addMsg('error', error.message); } finally { if (version === selectVersion) updateComposer(); }
+  catch (error) { if (version === selectVersion) addMsg('error', error.message); } finally { if (version === selectVersion) { renderQueue(); updateComposer(); } }
 }
-function newConversation() { navigationVersion++; composerVersion++; discardCapture(); stopSpeak(); ++selectVersion; currentThreadId = null; window.Features?.threadChanged(null); showEmpty(); drawThreads(); $('input').value = ''; autoGrow($('input')); updateComposer(); $('input').focus(); }
+function newConversation() { navigationVersion++; composerVersion++; discardCapture(); stopSpeak(); ++selectVersion; currentThreadId = null; window.Features?.threadChanged(null); showEmpty(); drawThreads(); $('input').value = ''; autoGrow($('input')); renderQueue(); updateComposer(); $('input').focus(); }
 let cachedJobs = [];
+const messageQueues = new Map();
+let queueSeq = 0;
+function queueKey(tid = currentThreadId) { return tid || '__new__'; }
+function getQueue(tid = currentThreadId) {
+  const k = queueKey(tid);
+  if (!messageQueues.has(k)) messageQueues.set(k, []);
+  return messageQueues.get(k);
+}
+function migrateQueue(fromTid, toTid) {
+  const fk = queueKey(fromTid), tk = queueKey(toTid);
+  if (fk === tk || !messageQueues.has(fk)) return;
+  const src = messageQueues.get(fk);
+  if (!src?.length) return;
+  const dst = getQueue(toTid);
+  dst.push(...src);
+  messageQueues.delete(fk);
+}
+function enqueueMessage(text, extra = {}, tid = currentThreadId) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  getQueue(tid).push({ id: ++queueSeq, text: clean, extra });
+  renderQueue();
+  updateComposer();
+}
+function removeQueued(id, tid = currentThreadId) {
+  const q = getQueue(tid);
+  const idx = q.findIndex((it) => it.id === id);
+  if (idx >= 0) q.splice(idx, 1);
+  renderQueue();
+  updateComposer();
+}
+function editQueued(id, tid = currentThreadId) {
+  const q = getQueue(tid);
+  const idx = q.findIndex((it) => it.id === id);
+  if (idx < 0) return;
+  const [it] = q.splice(idx, 1);
+  const inp = $('input');
+  inp.value = it.text;
+  autoGrow(inp);
+  renderQueue();
+  updateComposer();
+  inp.focus();
+}
+async function sendQueuedNow(id, tid = currentThreadId) {
+  const q = getQueue(tid);
+  const idx = q.findIndex((it) => it.id === id);
+  if (idx < 0) return;
+  const [it] = q.splice(idx, 1);
+  renderQueue();
+  if (pending) {
+    try { await g.cancelChat(pending.threadId || currentThreadId); } catch {}
+    finishPending('Stopped.');
+  }
+  await send(it.text, { ...(it.extra || {}), _fromQueue: true, _targetThread: tid });
+}
+function drainQueue(tid) {
+  if (pending || submitting) return;
+  const q = getQueue(tid);
+  if (!q.length) return;
+  const next = q.shift();
+  renderQueue();
+  setTimeout(() => {
+    if (!pending && !submitting) {
+      send(next.text, { ...(next.extra || {}), _fromQueue: true, _targetThread: tid });
+    } else {
+      getQueue(tid).unshift(next);
+      renderQueue();
+    }
+  }, 60);
+}
+function renderQueue() {
+  const tray = $('queueTray');
+  if (!tray) return;
+  const tid = currentThreadId;
+  const q = getQueue(tid);
+  tray.hidden = !q.length;
+  tray.replaceChildren();
+  if (!q.length) return;
+
+  const head = document.createElement('div');
+  head.className = 'queue-head';
+  const title = document.createElement('span');
+  title.className = 'queue-title';
+  const dot = document.createElement('span');
+  dot.className = 'queue-dot';
+  title.append(dot, document.createTextNode(`Queued · ${q.length}`));
+  head.appendChild(title);
+  if (q.length > 1) {
+    const clr = document.createElement('button');
+    clr.type = 'button';
+    clr.className = 'queue-clear';
+    clr.textContent = 'Clear all';
+    clr.onclick = () => { q.length = 0; renderQueue(); updateComposer(); };
+    head.appendChild(clr);
+  }
+  tray.appendChild(head);
+
+  const list = document.createElement('div');
+  list.className = 'queue-list';
+  q.forEach((it, idx) => {
+    const row = document.createElement('div');
+    row.className = 'queue-item';
+    const num = document.createElement('span');
+    num.className = 'queue-num';
+    num.textContent = String(idx + 1);
+    const txt = document.createElement('span');
+    txt.className = 'queue-text';
+    txt.textContent = it.text;
+    txt.title = it.text;
+    const acts = document.createElement('div');
+    acts.className = 'queue-actions';
+
+    const sendNowBtn = document.createElement('button');
+    sendNowBtn.type = 'button';
+    sendNowBtn.className = 'queue-btn';
+    sendNowBtn.title = pending ? 'Interrupt current response and send now' : 'Send now';
+    sendNowBtn.setAttribute('aria-label', sendNowBtn.title);
+    sendNowBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+    sendNowBtn.onclick = () => sendQueuedNow(it.id, tid);
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'queue-btn';
+    editBtn.title = 'Edit queued message';
+    editBtn.setAttribute('aria-label', 'Edit queued message');
+    editBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+    editBtn.onclick = () => editQueued(it.id, tid);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'queue-btn del';
+    delBtn.title = 'Remove from queue';
+    delBtn.setAttribute('aria-label', 'Remove from queue');
+    delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    delBtn.onclick = () => removeQueued(it.id, tid);
+
+    acts.append(sendNowBtn, editBtn, delBtn);
+    row.append(num, txt, acts);
+    list.appendChild(row);
+  });
+  tray.appendChild(list);
+}
 function isJobLive(job) {
   const phase = job?.details?.phase || job?.status || '';
   return !['done', 'failed', 'stopped', 'paused', 'interrupted'].includes(phase);
@@ -169,12 +311,16 @@ async function stopActiveThreadJobs() {
 function updateComposer() {
   const threadJobs = activeThreadJobs();
   const hasInput = Boolean($('input').value.trim() || window.Features?.hasAttachments());
+  const queueMode = Boolean(pending || submitting) && hasInput;
   const jobStopMode = !pending && threadJobs.length > 0 && !hasInput;
-  const busy = Boolean(pending) || jobStopMode;
-  $('sendBtn').disabled = submitting || (!busy && !hasInput);
-  $('sendBtn').classList.toggle('is-stop', busy);
-  $('sendBtn').innerHTML = busy ? ICON.stop : ICON.send;
-  $('sendBtn').title = pending ? 'Stop response' : jobStopMode ? 'Stop background task (Esc)' : 'Send message';
+  const stopMode = (Boolean(pending) && !hasInput) || jobStopMode;
+  $('sendBtn').disabled = !queueMode && !stopMode && !hasInput;
+  $('sendBtn').classList.toggle('is-stop', stopMode);
+  $('sendBtn').classList.toggle('is-queue', queueMode);
+  $('sendBtn').innerHTML = stopMode ? ICON.stop : ICON.send;
+  $('sendBtn').title = queueMode
+    ? 'Queue message (sends when pip finishes)'
+    : pending ? 'Stop response (Esc)' : jobStopMode ? 'Stop background task (Esc)' : 'Send message';
   $('sendBtn').setAttribute('aria-label', $('sendBtn').title);
   transcript.setAttribute('aria-busy', String((Boolean(pending) && pending.threadId === currentThreadId) || threadJobs.length > 0));
   if (!listening && !pending) {
@@ -189,12 +335,37 @@ function updateComposer() {
   }
 }
 async function send(text, extra = {}) {
-  if (submitting) return;
-  if (pending) { if (text == null) await g.cancelChat(currentThreadId); else announce('Let this response finish, or stop it first.'); return; }
+  const typedText = String(text ?? $('input').value).trim();
+  const hasAtt = !extra._fromQueue && Boolean(window.Features?.hasAttachments());
+  if (submitting || pending) {
+    // Allow queueing follow-up messages while Pip is busy!
+    if (typedText || hasAtt) {
+      const queuedText = typedText || 'Help me with these attached files.';
+      const queuedExtra = { ...(window.Features?.sendOptions() || {}), ...extra };
+      delete queuedExtra._fromQueue;
+      delete queuedExtra._targetThread;
+      if (text == null) {
+        $('input').value = '';
+        autoGrow($('input'));
+        closeSlashMenu();
+      }
+      if (hasAtt) window.Features?.sent(queuedExtra.attachmentIds || []);
+      enqueueMessage(queuedText, queuedExtra, extra._targetThread ?? currentThreadId);
+      return;
+    }
+    if (pending && text == null) {
+      await g.cancelChat(currentThreadId);
+    }
+    return;
+  }
   if (text == null && !$('input').value.trim() && !window.Features?.hasAttachments() && activeThreadJobs().length) { await stopActiveThreadJobs(); return; }
-  const clean = String(text ?? $('input').value).trim() || (window.Features?.hasAttachments() ? 'Help me with these attached files.' : ''); if (!clean) return;
+  const clean = typedText || (hasAtt ? 'Help me with these attached files.' : ''); if (!clean) return;
 
-  const intendedThread = currentThreadId, intendedNavigation = navigationVersion, sendOptions = { ...(window.Features?.sendOptions() || {}), ...extra };
+  const intendedThread = extra._targetThread !== undefined ? extra._targetThread : currentThreadId;
+  const intendedNavigation = navigationVersion;
+  const sendOptions = { ...(extra._fromQueue ? {} : (window.Features?.sendOptions() || {})), ...extra };
+  delete sendOptions._fromQueue;
+  delete sendOptions._targetThread;
   composerVersion++; discardCapture(); stopSpeak(); closeSlashMenu(); $('input').value = ''; autoGrow($('input')); composerStatus('');
   let promptText = clean;
   if (clean.startsWith('/')) {
@@ -261,6 +432,7 @@ async function send(text, extra = {}) {
   submitting = true; updateComposer(); let item = null;
   try {
     const targetThread = intendedThread || (await g.createThread(clean.slice(0, 48))).id;
+    if (!intendedThread && targetThread) migrateQueue(null, targetThread);
     item = { threadId: targetThread, element: null, text: '', prompt: clean, navigation: intendedNavigation }; pending = item; voice.beginTurn();
     if (navigationVersion === intendedNavigation && currentThreadId === intendedThread) {
       currentThreadId = targetThread; ++selectVersion;
@@ -288,10 +460,12 @@ function completeResponse({ threadId, text, routed }) {
     scrollBottom();
     voice.complete(text);
   }
+  renderQueue();
   updateComposer();
   renderThreads().catch(() => {});
+  drainQueue(item.threadId);
 }
-g.onThreadCreated((t) => { if (pending) { const previous = pending.threadId; pending.threadId = t.id; if (pending.navigation === navigationVersion && currentThreadId === previous) currentThreadId = t.id; } renderThreads().catch(() => {}); });
+g.onThreadCreated((t) => { if (pending) { const previous = pending.threadId; pending.threadId = t.id; migrateQueue(previous, t.id); if (pending.navigation === navigationVersion && currentThreadId === previous) currentThreadId = t.id; renderQueue(); } renderThreads().catch(() => {}); });
 g.onChatDelta(({ threadId, delta }) => { if (!pending || (threadId && pending.threadId !== threadId)) return; if (pending.thinkTimer) stopThinking(pending); pending.text += delta; if (pending.threadId === currentThreadId && pending.navigation === navigationVersion) voice.delta(delta); if (pending.threadId === currentThreadId && pending.element?.isConnected) { const pinned = nearBottom(); pending.element.querySelector('.msg-content').textContent = pending.text; if (pinned) scrollBottom(true); } });
 g.onChatDone(completeResponse); g.onChatError(({ threadId, error }) => { if (!threadId || pending?.threadId === threadId) finishPending(error); });
 g.onChatRouting?.(({ threadId, providerName, model, dynamic }) => { if (!pending || (threadId && pending.threadId !== threadId)) return; pending.routing = { providerName, model, dynamic }; applyThinkingModel(pending); });
@@ -988,7 +1162,7 @@ async function init() {
         }
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); closeSlashMenu(); if (!pending) send(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); closeSlashMenu(); if (input.value.trim() || window.Features?.hasAttachments()) send(); }
   });
   document.addEventListener('keydown', (e) => { const mod = e.ctrlKey || e.metaKey; if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); closeSettingsView(); newConversation(); } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); toggleHistory(true); $('threadSearch').focus(); } else if (mod && e.key === ',') { e.preventDefault(); openSettingsView(); } else if (e.key === 'Escape') { if (!$('settingsView').classList.contains('hidden')) closeSettingsView(); else if (listening) stopListen(true); else if (pending) g.cancelChat(currentThreadId); else if (activeThreadJobs().length) { e.preventDefault(); stopActiveThreadJobs(); } else if (voice.isSpeaking()) stopSpeak(); else islandClose(); } });
   document.addEventListener('pointerdown', (e) => {
@@ -997,7 +1171,7 @@ async function init() {
     if (!e.target.closest('.composer')) closeSlashMenu();
   });
   g.onOpenSettings(openSettingsView); g.onHotkeyToggleListen(toggleListen);
-  g.onAskClipboard(({ text }) => { const value = String(text || '').trim(); if (!value) input.focus(); else send('About this:\n\n' + value.slice(0, 2000) + '\n\nWhat should I know or do with it?'); });
+  g.onAskClipboard(({ text }) => { const value = String(text || '').trim(); if (!value) { announce('Clipboard is empty — copy some text first.'); input.focus(); } else send('About this:\n\n' + value.slice(0, 2000) + '\n\nWhat should I know or do with it?'); });
   g.onSettingsChanged((next) => { settings = next; updateModeBadge(); });
   g.onThreadUpdated((payload) => { const tid = payload?.threadId || payload?.id; renderThreads().catch(() => {}); reloadMessages(tid).catch(() => {}); renderJobs().catch(() => {}); });
   g.onJobsSpawned(({ count, task, tasks }) => { const first = task || tasks?.[0]; if (!currentThreadId && first?.threadId) currentThreadId = first.threadId; announce(`${count} background task${count > 1 ? 's' : ''} started`); renderThreads().catch(() => {}); renderJobs().catch(() => {}); });

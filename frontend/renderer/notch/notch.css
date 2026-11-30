@@ -266,11 +266,13 @@ svg { flex: 0 0 auto; }
 .roam-mascot .pet-canvas { width: 64px; height: 44px; }
 .pet-food .pet-canvas { width: 28px; height: 16px; }
 .pet-fx { position: absolute; inset: 0; pointer-events: none; z-index: 7; overflow: hidden; }
-.pet-pop { position: absolute; transform: translate(-50%, 0); font-size: 12px; font-weight: 700; color: var(--st); white-space: nowrap; animation: petPop .95s ease-out forwards; }
-.pet-pop.heart { color: #ff6b9d; font-size: 16px; }
-.pet-pop.xp { color: #5ad18b; }
-.pet-pop.level { color: #ffd34e; font-size: 11px; letter-spacing: .04em; }
-@keyframes petPop { 0% { opacity: 0; transform: translate(-50%, 6px) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -24px) scale(1); } }
+.pet-px { position: absolute; pointer-events: none; image-rendering: pixelated; image-rendering: crisp-edges; transform: translate(-50%, 0); animation: petPx .92s steps(10, end) forwards; }
+@keyframes petPx {
+  0% { opacity: 0; transform: translate(-50%, 4px) scale(.8); }
+  15% { opacity: 1; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, -24px)) scale(1); }
+}
 
 .pet-hud {
   position: absolute;
@@ -395,7 +397,7 @@ svg { flex: 0 0 auto; }
 .pet-btn .pet-canvas {
   image-rendering: pixelated;
 }
-#petFeed .pet-canvas { width: 18px; height: 11px; }
+#petFeed .pet-canvas { width: 18px; height: 12px; }
 #petPet .pet-canvas { width: 14px; height: 12px; }
 .pet-btn .cd {
   position: absolute;

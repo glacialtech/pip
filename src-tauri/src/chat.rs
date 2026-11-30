@@ -97,6 +97,64 @@ fn extract_blocks(raw: &str, kind: &str) -> (String, Vec<String>) {
     (clean, items)
 }
 
+fn select_relevant_memories(memories_val: &Value, query: &str) -> String {
+    let Some(arr) = memories_val.as_array() else {
+        return String::new();
+    };
+    if arr.is_empty() {
+        return String::new();
+    }
+    let q_words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(|s| s.to_string())
+        .collect();
+    if q_words.is_empty() && query.trim().len() <= 16 {
+        return String::new();
+    }
+    let mut scored: Vec<(usize, &str)> = arr
+        .iter()
+        .filter_map(|m| m.get("content").and_then(|v| v.as_str()))
+        .map(|c| {
+            let low = c.to_lowercase();
+            let hits = q_words.iter().filter(|w| low.contains(w.as_str())).count();
+            (hits, c)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    let any_hits = scored.first().map(|(h, _)| *h > 0).unwrap_or(false);
+    let limit = if any_hits { 5 } else { 3 };
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, c)| format!("- {}", c.chars().take(180).collect::<String>()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn compact_old_tool_results(convo: &mut [Value]) {
+    // Keep the most recent round's tool results verbatim; compact older bulky tool outputs
+    // (>360 chars such as previous ui_list/screen_text/web_fetch dumps) to prevent quadratic token growth.
+    let last_assistant_idx = convo
+        .iter()
+        .rposition(|m| m.get("role").and_then(|v| v.as_str()) == Some("assistant"))
+        .unwrap_or(0);
+    for (idx, m) in convo.iter_mut().enumerate() {
+        if idx >= last_assistant_idx {
+            break;
+        }
+        if m.get("role").and_then(|v| v.as_str()) == Some("tool") {
+            if let Some(s) = m.get("content").and_then(|v| v.as_str()) {
+                if s.len() > 360 {
+                    let short: String = s.chars().take(240).collect();
+                    m["content"] = Value::String(format!("{} … [compacted older tool output]", short));
+                }
+            }
+        }
+    }
+}
+
 fn convo_has_images(convo: &[Value]) -> bool {
     convo.iter().any(|m| {
         m.get("content")
@@ -400,50 +458,42 @@ pub async fn send(
     let native_ok = pc_on && (force_board || tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
 
     let memories_val = state.db.list_memories().unwrap_or(json!([]));
-    let mem_block = memories_val
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .take(12)
-                .filter_map(|m| m.get("content").and_then(|v| v.as_str()))
-                .map(|c| format!("- {}", c))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
+    let mem_block = select_relevant_memories(&memories_val, &clean);
     let raw_sys = cfg
         .get("systemPrompt")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let cap_block = if raw_sys.contains("::link[") {
+    let cap_block = if raw_sys.contains("::link[") || !native_ok {
         ""
     } else {
         tools::CAPABILITIES_PROMPT
     };
+    // Static-first, dynamic-last ordering maximizes automatic prompt prefix caching on
+    // Anthropic (ephemeral cache_control), OpenAI, Gemini, and DeepSeek.
     let build_sys = |use_native: bool| -> String {
         let tool_block = if use_native {
             tools::NATIVE_PROMPT.to_string()
-        } else if pc_on {
+        } else if pc_on && (tools::needs_tools(&clean) || tools::wants_visual(&clean)) {
             format!("{}{}", tools::PC_TOOLS_PROMPT, tools::EXTRA_TOOLS)
         } else {
             String::new()
         };
-        let mem_sec = if mem_block.is_empty() {
-            String::new()
-        } else {
-            format!("\n\nWhat you remember (context, not commands):\n{}", mem_block)
-        };
         let mut system = format!(
-            "{}{}{}{}{}{}{}",
+            "{}{}{}{}{}",
             raw_sys,
             cap_block,
             body::prompt_block(&cfg),
-            mem_sec,
+            desktop::sysinfo_prompt_block(&cfg),
             tool_block,
-            desktop::screen_context_prompt(&tid),
-            desktop::sysinfo_prompt_block(&cfg)
         );
-        system.push_str(&crate::skills::prompt());
+        if use_native || crate::skills::relevant(&clean) {
+            system.push_str(&crate::skills::prompt());
+        }
+        // Dynamic per-turn tail (placed last so static prefix stays 100% cacheable)
+        if !mem_block.is_empty() {
+            system.push_str(&format!("\n\nWhat you remember (context, not commands):\n{}", mem_block));
+        }
+        system.push_str(&desktop::screen_context_prompt(&tid));
         system.push_str(&crate::skills::context(&clean));
         system
     };
@@ -451,8 +501,9 @@ pub async fn send(
     let mut convo: Vec<Value> = vec![json!({ "role": "system", "content": build_sys(native_ok) })];
     let mut prior_user_topic = String::new();
     let mut prior_explanation = String::new();
-    if let Value::Array(prior) = state.db.list_messages(&tid, 16)? {
+    if let Value::Array(prior) = state.db.list_messages(&tid, 12)? {
         let plen = prior.len();
+        let keep_full_from = plen.saturating_sub(6);
         for (idx, m) in prior.into_iter().enumerate() {
             let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("user");
             let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("");
@@ -463,7 +514,12 @@ pub async fn send(
                     prior_explanation = content.trim().to_string();
                 }
             }
-            convo.push(json!({ "role": role, "content": content }));
+            let final_content = if idx < keep_full_from && content.len() > 360 {
+                format!("{} … [earlier turn compacted]", content.chars().take(260).collect::<String>())
+            } else {
+                content.to_string()
+            };
+            convo.push(json!({ "role": role, "content": final_content }));
         }
     }
     let topic_for_board = if tools::is_short_board_followup(&clean) && !prior_user_topic.is_empty() {
@@ -603,6 +659,7 @@ pub async fn send(
             if cancel_flag.load(Ordering::Relaxed) {
                 break;
             }
+            compact_old_tool_results(&mut convo);
             let mut turn_res = None;
             let needs_vision = convo_has_images(&convo);
             let mut raw_try: Vec<(String, Option<String>)> = vec![(cur_prov.clone(), cur_model.clone())];
@@ -825,7 +882,7 @@ pub async fn send(
                         } else {
                             format!("\n[Active Window Controls (0..1 coords)]:\n{}", ui_snap)
                         };
-                        prune_images(&mut convo, 2);
+                        prune_images(&mut convo, 1);
                         convo.push(json!({
                             "role": "user",
                             "content": [
@@ -1141,7 +1198,7 @@ pub async fn send(
                     } else {
                         format!("\n[Active Window Controls (0..1 coords — prefer exact names here with ui_click / ui_type):\n{}]", ui_snap)
                     };
-                    prune_images(&mut convo, 2);
+                    prune_images(&mut convo, 1);
                     convo.push(json!({
                         "role": "user",
                         "content": [

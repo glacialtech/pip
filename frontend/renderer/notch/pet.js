@@ -12,10 +12,134 @@
   const CLOUD_A = ['....SSS...SS....', '..SSBBSS.SBBBS..', '.SBBBBBBBBBBBBB.', 'SBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBD', 'DBBBBBBBBBBBBBDD', '.DBBBBBBBBBBBBD.', '..DDDDDDDDDDDD..', '....DDDDDDDD....'];
   const CLOUD_B = ['.....SS..SSS....', '..SBBSS.SSBBBS..', '.SBBBBBBBBBBBBB.', 'SBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'DBBBBBBBBBBBBBBB', 'DDBBBBBBBBBBBBBD', '.DBBBBBBBBBBBBD.', '..DDDDDDDDDDDD..', '.....DDDDDDD....'];
   const CW = 16, CH = 11;
-  const FOOD = ['...kk..kk...', '..kKkkkKk...', '.gggggggggg.', 'gGwwwwwwwwGg', 'gGGGGGGGGGGg', '.gGGGGGGGGg.', '..gg.gg.gg..'];
-  const FPAL = { k: '#9a6327', K: '#73491a', g: '#7d848e', G: '#aeb4bd', w: '#cfd4db' };
+  const FOODS = [
+    {
+      name: 'Kibble Bowl',
+      crumbs: ['#9a6327', '#73491a', '#cfd4db'],
+      pal: { k: '#9a6327', K: '#73491a', g: '#7d848e', G: '#aeb4bd', w: '#cfd4db' },
+      rows: [
+        '............',
+        '...kk..kk...',
+        '..kKkkkKk...',
+        '.gggggggggg.',
+        'gGwwwwwwwwGg',
+        'gGGGGGGGGGGg',
+        '.gGGGGGGGGg.',
+        '..gg.gg.gg..'
+      ]
+    },
+    {
+      name: 'Burger',
+      crumbs: ['#e6a247', '#5ad18b', '#7c4223', '#ffd34e'],
+      pal: { b: '#e6a247', s: '#fff0c2', l: '#5ad18b', c: '#ffd34e', m: '#7c4223', d: '#b87628' },
+      rows: [
+        '..bbbbbbbb..',
+        '.bbsbbbbbsb.',
+        'bbbbbbbbbbbb',
+        '.llllllllll.',
+        '.cccccccccc.',
+        '.mmmmmmmmmm.',
+        '.dddddddddd.',
+        '..dddddddd..'
+      ]
+    },
+    {
+      name: 'Pizza Slice',
+      crumbs: ['#ffd34e', '#e85a4f', '#d48d3b'],
+      pal: { r: '#d48d3b', c: '#ffd34e', p: '#e85a4f', h: '#fff0a6' },
+      rows: [
+        '.rrrrrrrrrr.',
+        '.rccccccccr.',
+        '..ccppccch..',
+        '...ccchcc...',
+        '...cpccpc...',
+        '....cccc....',
+        '.....cc.....',
+        '.....c......'
+      ]
+    },
+    {
+      name: 'Strawberry Cake',
+      crumbs: ['#fff5f8', '#ff7bac', '#ff4d6d'],
+      pal: { s: '#ff4d6d', g: '#5ad18b', w: '#fff5f8', p: '#ff7bac', b: '#f2c078' },
+      rows: [
+        '.....gs.....',
+        '....sss.....',
+        '..wwwwwwww..',
+        '.wwwwwwwwww.',
+        '.pppppppppp.',
+        '.bbbbbbbbbb.',
+        '.pppppppppp.',
+        '.bbbbbbbbbb.'
+      ]
+    },
+    {
+      name: 'Onigiri',
+      crumbs: ['#f5f7fb', '#2a303c', '#ff8c7a'],
+      pal: { w: '#f5f7fb', s: '#d7dfec', n: '#2a303c', f: '#ff8c7a' },
+      rows: [
+        '.....ww.....',
+        '....wwww....',
+        '...wwffww...',
+        '..wwwwwwww..',
+        '.wwwnnnnwww.',
+        '.wwwnnnnwww.',
+        'sswwnnnnwwss',
+        '.sssnnnnsss.'
+      ]
+    },
+    {
+      name: 'Watermelon',
+      crumbs: ['#ff5c6c', '#5ad18b', '#263238'],
+      pal: { r: '#ff5c6c', k: '#263238', w: '#e8f5e9', g: '#38d26b', d: '#1f8a4c' },
+      rows: [
+        '.....rr.....',
+        '....rrrr....',
+        '...rrkrrr...',
+        '..rrrrrkrr..',
+        '.rrkrrrrrrr.',
+        '.wwwwwwwwww.',
+        'gggggggggggg',
+        '.dddddddddd.'
+      ]
+    },
+    {
+      name: 'Glazed Donut',
+      crumbs: ['#ff7bac', '#e6a247', '#5ac8fa', '#ffd34e'],
+      pal: { p: '#ff7bac', b: '#e6a247', y: '#ffd34e', c: '#5ac8fa', w: '#ffffff' },
+      rows: [
+        '...pppppp...',
+        '..ppwppcpp..',
+        '.ppyppppppp.',
+        '.pppb..bppp.',
+        '.pbbb..bbpp.',
+        '.bbbbbbbbbb.',
+        '..bbbbbbbb..',
+        '...bbbbbb...'
+      ]
+    },
+    {
+      name: 'Ramen Bowl',
+      crumbs: ['#ffd34e', '#e85a4f', '#5ad18b', '#fff5d6'],
+      pal: { n: '#ffd34e', e: '#fff5d6', y: '#ff9f43', g: '#5ad18b', r: '#e85a4f', d: '#b03a32' },
+      rows: [
+        '..n.n..g.n..',
+        '.nnnn.eenng.',
+        '.nnnyeeennn.',
+        'rrrrrrrrrrrr',
+        'rdddddddddd.',
+        '.rrrrrrrrrr.',
+        '..rrrrrrrr..',
+        '...dddddd...'
+      ]
+    }
+  ];
+  const FPAL = FOODS[0].pal;
   const HEART = ['.PP.PP.', 'PPPPPPP', 'PPPPPPP', '.PPPPP.', '..PPP..', '...P...'];
   const HPAL = { P: '#ff7bac' };
+  const HEART_SM = ['.P.P.', 'PPPPP', '.PPP.', '..P..'];
+  const STAR_PX = ['..Y..', '.YYY.', 'YYYYY', '.YYY.', '..Y..'];
+  const SWIRL_PX = ['.CCC.', 'C...C', 'C.CC.', 'C....', '.CCC.'];
 
   const BOLT_ICON = [
     '..11.',
@@ -42,7 +166,8 @@
     '4': ['101', '101', '111', '001', '001'], '5': ['111', '100', '111', '001', '111'],
     '6': ['111', '100', '111', '101', '111'], '7': ['111', '001', '010', '010', '010'],
     '8': ['111', '101', '111', '101', '111'], '9': ['111', '101', '111', '001', '111'],
-    'L': ['100', '100', '100', '100', '111'], 'V': ['101', '101', '101', '101', '010'], ' ': ['000', '000', '000', '000', '000']
+    'L': ['100', '100', '100', '100', '111'], 'V': ['101', '101', '101', '101', '010'],
+    '+': ['000', '010', '111', '010', '000'], ' ': ['000', '000', '000', '000', '000']
   };
 
   function paint(ctx, rows, pal) {
@@ -126,8 +251,31 @@
 
     const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH; cv.className = 'pet-canvas'; host.appendChild(cv);
     const ctx = cv.getContext('2d');
-    if (foodEl) { const fc = document.createElement('canvas'); fc.width = 12; fc.height = 7; fc.className = 'pet-canvas'; foodEl.appendChild(fc); paint(fc.getContext('2d'), FOOD, FPAL); }
-    if (feedBtn) { const bc = document.createElement('canvas'); bc.width = 12; bc.height = 7; bc.className = 'pet-canvas'; feedBtn.insertBefore(bc, feedBtn.firstChild); paint(bc.getContext('2d'), FOOD, FPAL); }
+    let foodIdx = Math.floor(Math.random() * FOODS.length);
+    let activeFood = FOODS[foodIdx];
+    let foodCv = null, feedBtnCv = null;
+    function drawFoodOn(canvas, item) {
+      if (!canvas || !item) return;
+      const fctx = canvas.getContext('2d');
+      fctx.clearRect(0, 0, canvas.width, canvas.height);
+      paint(fctx, item.rows, item.pal);
+    }
+    function syncFeedIcon() {
+      const next = FOODS[foodIdx];
+      drawFoodOn(feedBtnCv, next);
+      if (feedBtn && next) {
+        feedBtn.title = `Feed (${next.name})`;
+        feedBtn.setAttribute('aria-label', `Feed ${next.name}`);
+      }
+    }
+    function nextFoodIndex() {
+      if (FOODS.length <= 1) return 0;
+      let n = Math.floor(Math.random() * (FOODS.length - 1));
+      if (n >= foodIdx) n += 1;
+      return n;
+    }
+    if (foodEl) { foodCv = document.createElement('canvas'); foodCv.width = 12; foodCv.height = 8; foodCv.className = 'pet-canvas'; foodEl.appendChild(foodCv); drawFoodOn(foodCv, activeFood); }
+    if (feedBtn) { feedBtnCv = document.createElement('canvas'); feedBtnCv.width = 12; feedBtnCv.height = 8; feedBtnCv.className = 'pet-canvas'; feedBtn.insertBefore(feedBtnCv, feedBtn.firstChild); syncFeedIcon(); }
     if (petBtn) { const hc = document.createElement('canvas'); hc.width = 7; hc.height = 6; hc.className = 'pet-canvas'; petBtn.insertBefore(hc, petBtn.firstChild); paint(hc.getContext('2d'), HEART, HPAL); }
     const lctx = lvlCv ? (lvlCv.width = 16, lvlCv.height = 5, lvlCv.getContext('2d')) : null;
 
@@ -196,12 +344,97 @@
       if (happyEl) happyEl.style.height = Math.round(happyRatio * 100) + '%';
     }
 
-    function pop(txt, cls) { if (!fx) return; const s = document.createElement('span'); s.className = 'pet-pop' + (cls ? ' ' + cls : ''); s.textContent = txt; s.style.left = (x + pw / 2) + 'px'; s.style.top = (y + 2) + 'px'; fx.appendChild(s); setTimeout(() => s.remove(), 950); }
-    function gain(n) { st.xp += n; let up = false; while (st.xp >= need(st.level)) { st.xp -= need(st.level); st.level++; up = true; } persist(); hud(); if (up) { drawLevel(); if (lvlCv) { lvlCv.classList.remove('pop'); void lvlCv.offsetWidth; lvlCv.classList.add('pop'); } pop('LEVEL ' + st.level, 'level'); } }
+    function spawnPixelSprite(rows, pal, scale, ox, oy, delayMs = 0) {
+      if (!fx) return;
+      const h = rows.length, w = rows[0].length;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.className = 'pet-canvas pet-px';
+      c.style.width = (w * scale) + 'px';
+      c.style.height = (h * scale) + 'px';
+      c.style.left = (x + pw / 2 + ox) + 'px';
+      c.style.top = (y + 4 + oy) + 'px';
+      c.style.setProperty('--dx', Math.round(rnd(-14, 14)) + 'px');
+      c.style.setProperty('--dy', Math.round(rnd(-28, -16)) + 'px');
+      if (delayMs) c.style.animationDelay = delayMs + 'ms';
+      paint(c.getContext('2d'), rows, pal);
+      fx.appendChild(c);
+      setTimeout(() => c.remove(), 980 + delayMs);
+    }
+    function spawnPixelText(str, color, ox = 0, oy = -4) {
+      if (!fx) return;
+      const up = String(str || '').toUpperCase();
+      const w = Math.max(4, up.length * 4 - 1), h = 5;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.className = 'pet-canvas pet-px';
+      c.style.width = (w * 2) + 'px';
+      c.style.height = (h * 2) + 'px';
+      c.style.left = (x + pw / 2 + ox) + 'px';
+      c.style.top = (y + oy) + 'px';
+      c.style.setProperty('--dx', '0px');
+      c.style.setProperty('--dy', '-24px');
+      text(c.getContext('2d'), up, color);
+      fx.appendChild(c);
+      setTimeout(() => c.remove(), 980);
+    }
+    function spawnPixelDots(colors, count = 6, ox = 0, oy = 4) {
+      if (!fx || !colors.length) return;
+      for (let i = 0; i < count; i++) {
+        const col = colors[i % colors.length];
+        const sz = Math.random() < 0.5 ? 2 : 3;
+        const c = document.createElement('canvas');
+        c.width = 1; c.height = 1;
+        c.className = 'pet-canvas pet-px';
+        c.style.width = sz + 'px';
+        c.style.height = sz + 'px';
+        c.style.left = (x + pw / 2 + ox + rnd(-10, 10)) + 'px';
+        c.style.top = (y + oy + rnd(-4, 8)) + 'px';
+        c.style.setProperty('--dx', Math.round(rnd(-22, 22)) + 'px');
+        c.style.setProperty('--dy', Math.round(rnd(-26, -10)) + 'px');
+        c.style.animationDelay = (i * 35) + 'ms';
+        const dctx = c.getContext('2d');
+        dctx.fillStyle = col;
+        dctx.fillRect(0, 0, 1, 1);
+        fx.appendChild(c);
+        setTimeout(() => c.remove(), 980 + i * 35);
+      }
+    }
+    function burstPetPixels() {
+      spawnPixelSprite(HEART_SM, { P: '#ff7bac' }, 2, -8, -2, 0);
+      spawnPixelSprite(HEART_SM, { P: '#ffb3d1' }, 2, 8, -6, 70);
+      spawnPixelSprite(STAR_PX, { Y: '#ffe08a' }, 2, 0, -10, 120);
+      spawnPixelDots(['#ff7bac', '#ffb3d1', '#eef4ff', '#ffe08a'], 6, 0, 2);
+    }
+    function burstFeedPixels(item) {
+      const cols = item?.crumbs || ['#ffd34e', '#5ad18b', '#ff7bac'];
+      spawnPixelText('+8', '#5ad18b', 0, -6);
+      spawnPixelSprite(STAR_PX, { Y: '#ffe08a' }, 2, -10, -2, 40);
+      spawnPixelSprite(STAR_PX, { Y: '#5ad18b' }, 2, 10, -4, 90);
+      spawnPixelDots(cols, 8, 0, 6);
+    }
+    function gain(n) { st.xp += n; let up = false; while (st.xp >= need(st.level)) { st.xp -= need(st.level); st.level++; up = true; } persist(); hud(); if (up) { drawLevel(); if (lvlCv) { lvlCv.classList.remove('pop'); void lvlCv.offsetWidth; lvlCv.classList.add('pop'); } spawnPixelText('LV ' + st.level, '#ffd34e', 0, -10); spawnPixelSprite(STAR_PX, { Y: '#ffd34e' }, 2, -14, -4, 50); spawnPixelSprite(STAR_PX, { Y: '#8fb6ff' }, 2, 14, -4, 110); } }
     function setMood(m, ms) { mood = m; moodUntil = now() + (ms || 1000); }
-    function doPet() { if (busy || grabbed) return; if (now() < petCd) { squish = 0.5; return; } petCd = now() + PET_CD; st.happy = clamp01(st.happy + 0.25); setMood(Math.random() < 0.4 ? 'love' : 'happy', 1200); squish = 1; pop('♥', 'heart'); gain(3); pauseUntil = now() + 400; }
-    function feed() { if (busy || food || now() < feedCd) return; feedCd = now() + FEED_CD; const fxp = rnd(28, Math.min(95, W * 0.24)); food = { x: fxp }; if (foodEl) { foodEl.hidden = false; foodEl.classList.remove('eaten'); foodEl.style.left = fxp + 'px'; foodEl.style.top = (ground + ph - 15) + 'px'; } phase = 'toFood'; }
-    function eat() { phase = 'walk'; food = null; st.hunger = clamp01(st.hunger + 0.45); st.happy = clamp01(st.happy + 0.1); if (foodEl) { foodEl.classList.add('eaten'); setTimeout(() => { foodEl.hidden = true; }, 280); } setMood('happy', 1200); squish = 1; pop('+8', 'xp'); gain(8); pauseUntil = now() + 650; }
+    function doPet() { if (busy || grabbed) return; if (now() < petCd) { squish = 0.5; return; } petCd = now() + PET_CD; st.happy = clamp01(st.happy + 0.25); setMood(Math.random() < 0.4 ? 'love' : 'happy', 1200); squish = 1; burstPetPixels(); gain(3); pauseUntil = now() + 400; }
+    function feed() {
+      if (busy || food || now() < feedCd) return;
+      feedCd = now() + FEED_CD;
+      activeFood = FOODS[foodIdx];
+      drawFoodOn(foodCv, activeFood);
+      foodIdx = nextFoodIndex();
+      syncFeedIcon();
+      const fxp = rnd(28, Math.min(95, W * 0.24));
+      food = { x: fxp, item: activeFood };
+      if (foodEl) { foodEl.hidden = false; foodEl.classList.remove('eaten'); foodEl.style.left = fxp + 'px'; foodEl.style.top = (ground + ph - 16) + 'px'; }
+      phase = 'toFood';
+    }
+    function eat() {
+      const eatenItem = food?.item || activeFood;
+      phase = 'walk'; food = null;
+      st.hunger = clamp01(st.hunger + 0.45); st.happy = clamp01(st.happy + 0.1);
+      if (foodEl) { foodEl.classList.add('eaten'); setTimeout(() => { foodEl.hidden = true; }, 280); }
+      setMood('happy', 1200); squish = 1; burstFeedPixels(eatenItem); gain(8); pauseUntil = now() + 650;
+    }
 
     function eyes(bx, ey, kind) {
       if (kind === 'shock') { ctx.fillStyle = PAL.W; ctx.fillRect(bx - 1, ey - 1, 3, 3); ctx.fillStyle = PAL.K; ctx.fillRect(bx, ey, 1, 1); }
@@ -278,7 +511,7 @@
     function up(e) {
       if (!grabbed) return; grabbed = false;
       try { host.releasePointerCapture(e.pointerId); } catch {  }
-      if (dragMoved) { mood = 'dizzy'; dizzyUntil = now() + 1600; phase = 'walk'; tx = x; ty = Math.min(ground, y); pauseUntil = now() + 3200; pop('@', 'level'); }
+      if (dragMoved) { mood = 'dizzy'; dizzyUntil = now() + 1600; phase = 'walk'; tx = x; ty = Math.min(ground, y); pauseUntil = now() + 3200; spawnPixelSprite(SWIRL_PX, { C: '#ffd34e' }, 2, 0, -6, 0); spawnPixelDots(['#ffd34e', '#8fb6ff'], 5, 0, 0); }
       else doPet();
     }
 
