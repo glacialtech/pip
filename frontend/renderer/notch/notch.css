@@ -217,16 +217,12 @@ svg { flex: 0 0 auto; }
   transition: opacity 1.2s ease-in-out;
   will-change: opacity;
 }
-.meadow-layer.day {
+.notch.expanded .roam.is-day .meadow-layer.day {
   background-image: url('meadow-day.png');
-}
-.meadow-layer.night {
-  background-image: url('meadow-night.png');
-}
-.roam.is-day .meadow-layer.day {
   opacity: 1;
 }
-.roam.is-night .meadow-layer.night {
+.notch.expanded .roam.is-night .meadow-layer.night {
+  background-image: url('meadow-night.png');
   opacity: 1;
 }
 .roam.instant-theme .meadow-layer {

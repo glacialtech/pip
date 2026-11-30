@@ -2,8 +2,9 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -87,8 +88,42 @@ fn find_project_root() -> PathBuf {
     cur
 }
 
-fn python_executable(root: &Path) -> PathBuf {
-    let mut roots: Vec<PathBuf> = vec![root.to_path_buf()];
+fn user_voice_runtime_root() -> PathBuf {
+    dirs::config_dir()
+        .map(|p| p.join("pip").join("voice-runtime"))
+        .unwrap_or_else(|| std::env::temp_dir().join("pip-voice-runtime"))
+}
+
+fn sync_runtime_scripts(source_root: &Path, runtime_root: &Path) {
+    let files = [
+        "scripts/audio/setup.py",
+        "scripts/audio/tts_server.py",
+        "scripts/audio/requirements.txt",
+        "scripts/whisper-server/server.py",
+        "scripts/whisper-server/requirements.txt",
+    ];
+    for rel in files {
+        let src = source_root.join(rel);
+        if !src.exists() {
+            continue;
+        }
+        let dst = runtime_root.join(rel);
+        if let Some(parent) = dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let need_copy = match (std::fs::metadata(&src), std::fs::metadata(&dst)) {
+            (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
+            (Ok(_), Err(_)) => true,
+            _ => false,
+        };
+        if need_copy {
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
+}
+
+fn find_existing_venv(source_root: &Path, runtime_root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut roots: Vec<PathBuf> = vec![runtime_root.to_path_buf(), source_root.to_path_buf()];
     if let Ok(exe) = std::env::current_exe() {
         let mut anc = exe.parent();
         for _ in 0..5 {
@@ -109,19 +144,192 @@ fn python_executable(root: &Path) -> PathBuf {
     }
 
     for base in &roots {
-        for rel in [
-            "scripts/whisper-server/.venv/Scripts/pythonw.exe",
-            "scripts/whisper-server/.venv/Scripts/python.exe",
-            "scripts/audio/.venv/Scripts/pythonw.exe",
-            "scripts/audio/.venv/Scripts/python.exe",
+        for (pyw, py) in [
+            (
+                "scripts/whisper-server/.venv/Scripts/pythonw.exe",
+                "scripts/whisper-server/.venv/Scripts/python.exe",
+            ),
+            (
+                "scripts/audio/.venv/Scripts/pythonw.exe",
+                "scripts/audio/.venv/Scripts/python.exe",
+            ),
         ] {
-            let cand = base.join(rel);
-            if cand.exists() {
-                return cand;
+            let p_py = base.join(py);
+            let p_pyw = base.join(pyw);
+            if p_py.exists() || p_pyw.exists() {
+                let chosen = if p_pyw.exists() { p_pyw } else { p_py };
+                return Some((base.clone(), chosen));
             }
         }
     }
-    PathBuf::from("python")
+    None
+}
+
+fn is_supported_python_310_313(exe: &Path) -> bool {
+    let s = exe.to_string_lossy().to_ascii_lowercase();
+    if s.contains("windowsapps") {
+        return false;
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(["-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let Ok(out) = cmd.output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    matches!(ver.as_str(), "3.10" | "3.11" | "3.12" | "3.13")
+}
+
+fn find_system_python_310_313() -> Option<PathBuf> {
+    let mut cands: Vec<PathBuf> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        for v in ["Python313", "Python312", "Python311", "Python310"] {
+            cands.push(PathBuf::from(&local).join("Programs").join("Python").join(v).join("python.exe"));
+        }
+    }
+    for root in ["C:\\Program Files", "C:\\"] {
+        for v in ["Python313", "Python312", "Python311", "Python310"] {
+            cands.push(PathBuf::from(root).join(v).join("python.exe"));
+        }
+    }
+    for c in cands {
+        if c.exists() && is_supported_python_310_313(&c) {
+            return Some(c);
+        }
+    }
+    // Check Windows py launcher for 3.13..3.10
+    for ver in ["-3.13", "-3.12", "-3.11", "-3.10"] {
+        let mut cmd = Command::new("py");
+        cmd.args([ver, "-c", "import sys; print(sys.executable)"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+                if p.exists() && is_supported_python_310_313(&p) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let fallback = PathBuf::from("python");
+    if is_supported_python_310_313(&fallback) {
+        return Some(fallback);
+    }
+    None
+}
+
+fn venv_has_voice_deps(py: &Path, root: &Path) -> bool {
+    let model_ok = root.join("scripts/audio/models/kokoro-v1.0.int8.onnx").exists()
+        && root.join("scripts/audio/models/voices-v1.0.bin").exists();
+    if !model_ok {
+        return false;
+    }
+    // Use python.exe sibling when checking imports so exit code is reliable
+    let check_py = if py
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.eq_ignore_ascii_case("pythonw.exe"))
+        .unwrap_or(false)
+    {
+        let sibling = py.with_file_name("python.exe");
+        if sibling.exists() { sibling } else { py.to_path_buf() }
+    } else {
+        py.to_path_buf()
+    };
+    let mut cmd = Command::new(&check_py);
+    cmd.args(["-c", "import flask, faster_whisper, waitress, kokoro_onnx, soundfile"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+fn run_voice_setup_blocking(app: &AppHandle, sys_py: &Path, runtime_root: &Path) -> Result<(), String> {
+    let setup_py = runtime_root.join("scripts/audio/setup.py");
+    if !setup_py.exists() {
+        return Err("Voice setup script is missing.".into());
+    }
+    {
+        let mut s = AUDIO_STATE.lock();
+        s.stt.state = "installing".into();
+        s.stt.message = "Setting up local Whisper & Kokoro (first launch)...".into();
+        s.tts.state = "installing".into();
+        s.tts.message = "Setting up local Whisper & Kokoro (first launch)...".into();
+    }
+    let _ = app.emit("audio:status-changed", get_status());
+
+    let mut cmd = Command::new(sys_py);
+    cmd.arg("-u")
+        .arg(&setup_py)
+        .arg("--tts")
+        .current_dir(runtime_root)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONUNBUFFERED", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not run voice setup: {}", e))?;
+
+    let mut last_err = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(json_part) = line.strip_prefix("PIP_AUDIO ") {
+                if let Ok(v) = serde_json::from_str::<Value>(json_part) {
+                    let stage = v.get("stage").and_then(|x| x.as_str()).unwrap_or("installing");
+                    let msg = v.get("message").and_then(|x| x.as_str()).unwrap_or("");
+                    if stage == "error" && !msg.is_empty() {
+                        last_err = msg.to_string();
+                    }
+                    let mut s = AUDIO_STATE.lock();
+                    if stage != "error" && !msg.is_empty() {
+                        s.stt.state = stage.into();
+                        s.stt.message = msg.to_string();
+                        s.tts.state = stage.into();
+                        s.tts.message = msg.to_string();
+                    }
+                    drop(s);
+                    let _ = app.emit("audio:status-changed", get_status());
+                }
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Voice setup failed: {}", e))?;
+    if !status.success() {
+        return Err(if last_err.is_empty() {
+            "Local voice setup failed. Check internet connection and Python 3.10–3.13.".into()
+        } else {
+            last_err
+        });
+    }
+    Ok(())
 }
 
 pub fn get_status() -> Value {
@@ -148,8 +356,55 @@ pub fn start_sidecars(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
 
         tokio::time::sleep(Duration::from_millis(800)).await;
-        let root = find_project_root();
-        let py = python_executable(&root);
+        let source_root = find_project_root();
+        let runtime_root = user_voice_runtime_root();
+        sync_runtime_scripts(&source_root, &runtime_root);
+
+        // Reuse an already-provisioned venv (dev repo or %APPDATA%\pip\voice-runtime);
+        // otherwise auto-provision in writable %APPDATA%\pip\voice-runtime on first launch!
+        let app_for_setup = app.clone();
+        let src_c = source_root.clone();
+        let rt_c = runtime_root.clone();
+        let resolved: Result<(PathBuf, PathBuf), String> = tokio::task::spawn_blocking(move || {
+            if let Some((venv_root, venv_py)) = find_existing_venv(&src_c, &rt_c) {
+                if venv_has_voice_deps(&venv_py, &venv_root) {
+                    return Ok((venv_root, venv_py));
+                }
+            }
+            let Some(sys_py) = find_system_python_310_313() else {
+                return Err(
+                    "Local Whisper needs Python 3.10–3.13 (install Python 3.12 from python.org, then restart Pip).".into(),
+                );
+            };
+            run_voice_setup_blocking(&app_for_setup, &sys_py, &rt_c)?;
+            find_existing_venv(&rt_c, &rt_c)
+                .ok_or_else(|| "Voice environment was created but python executable was not found.".into())
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+
+        let (root, py) = match resolved {
+            Ok(pair) => pair,
+            Err(msg) => {
+                {
+                    let mut s = AUDIO_STATE.lock();
+                    s.stt = ServiceStatus {
+                        state: "error".into(),
+                        message: msg,
+                        endpoint: "http://127.0.0.1:8123".into(),
+                        owned: false,
+                    };
+                    s.tts = ServiceStatus {
+                        state: "ready".into(),
+                        message: "Using Windows built-in voice (install Python 3.12 for Kokoro)".into(),
+                        endpoint: "http://127.0.0.1:8124".into(),
+                        owned: false,
+                    };
+                }
+                let _ = app.emit("audio:status-changed", get_status());
+                return;
+            }
+        };
         let configured_stt_model = app
             .try_state::<crate::state::AppState>()
             .map(|st| {

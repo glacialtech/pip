@@ -60,24 +60,26 @@ pub fn win_focusHome(app: AppHandle) -> R {
 #[tauri::command]
 pub fn win_openSettings(app: AppHandle) -> R {
     crate::windows::open_island(&app);
-    let _ = app.emit_to("home", "ui:openSettings", Value::Null);
+    crate::windows::emit_to_home(&app, "ui:openSettings", Value::Null);
     Ok(Value::Null)
 }
 
 #[tauri::command]
 pub fn win_talk(app: AppHandle) -> R {
-    let _ = app.emit_to("home", "hotkey:toggle-listen", Value::Null);
+    crate::windows::emit_to_home(&app, "hotkey:toggle-listen", Value::Null);
     Ok(Value::Null)
 }
 
 #[tauri::command]
 pub fn win_askClipboard(app: AppHandle) -> R {
-    let _ = app.emit_to("home", "hotkey:ask-clipboard", json!({ "text": "" }));
+    crate::windows::open_island(&app);
+    crate::windows::emit_to_home(&app, "hotkey:ask-clipboard", json!({ "text": "" }));
     Ok(Value::Null)
 }
 
 #[tauri::command]
-pub fn win_close(app: AppHandle) -> R {
+pub fn win_close(state: State<AppState>, app: AppHandle) -> R {
+    state.runtime.lock().island_open = false;
     if let Some(home) = app.get_webview_window("home") {
         let _ = home.hide();
     }
@@ -105,7 +107,6 @@ pub fn win_toggleMaximize(app: AppHandle) -> R {
 }
 
 pub fn quit_immediately(app: &AppHandle) {
-
     for label in ["notch", "home", "companion", "board"] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.hide();
@@ -158,6 +159,7 @@ pub fn home_ready(state: State<AppState>, app: AppHandle) -> R {
     static READY: AtomicBool = AtomicBool::new(false);
 
     state.runtime.lock().booted_open = true;
+    crate::windows::mark_home_ready(&app);
     if !READY.swap(true, Ordering::Relaxed) && std::env::var("PIP_SMOKE").is_ok() {
         eprintln!("[pip-bench] stage4_home_ready_ms={}", crate::elapsed_ms());
         eprintln!("[pip] smoke ok: config + db + windows started");
@@ -1232,7 +1234,7 @@ pub fn thread_open(payload: Value, state: State<AppState>, app: AppHandle) -> R 
         return Err("Conversation not found.".into());
     }
     crate::windows::open_island(&app);
-    let _ = app.emit_to("home", "ui:openThread", json!({ "threadId": id }));
+    crate::windows::emit_to_home(&app, "ui:openThread", json!({ "threadId": id }));
     Ok(json!(true))
 }
 

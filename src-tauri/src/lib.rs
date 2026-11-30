@@ -61,7 +61,7 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
         .maximizable(false)
         .visible(false)
         .focused(false)
-        .additional_browser_args("--js-flags=--max-old-space-size=128 --enable-features=TrimOnMemoryPressure --disable-features=msSmartScreenProtection,Translate --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad")
+        .additional_browser_args("--renderer-process-limit=1 --process-per-site --js-flags=--max-old-space-size=64 --enable-features=TrimOnMemoryPressure,QuickIntensiveWakeUpThrottlingAfterLoading --disable-features=msSmartScreenProtection,Translate,MediaRouter,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad --disk-cache-size=10485760")
         .initialization_script(SHIM);
     if let Some(ic) = app.default_window_icon() {
         wb = wb.icon(ic.clone())?;
@@ -133,19 +133,29 @@ pub fn run() {
                 });
             }
 
+            // Build `home` off the UI thread at startup (building a WebView2 synchronously inside
+            // a UI button IPC command deadlocks WebView2 on Windows). Keep `companion` (when
+            // docked) and `board` lazy on demand; all windows share one Chromium renderer process.
+            let companion_on = cfg.pointer("/companion/enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            let dock_when_idle = cfg.pointer("/companion/dockWhenIdle").and_then(|v| v.as_bool()).unwrap_or(true);
             {
                 let h = handle.clone();
                 let c = cfg.clone();
+                let need_home = overlay_on;
+                let need_comp = overlay_on && companion_on && !dock_when_idle;
                 std::thread::spawn(move || {
-                    for (label, url) in [
-                        ("home", "home/index.html"),
-                        ("companion", "companion/index.html"),
-                        ("board", "board/index.html"),
-                    ] {
-                        if let Err(e) = build_window(&h, label, url) {
-                            log::error!("[pip] failed to build window {}: {}", label, e);
+                    if need_home {
+                        if let Err(e) = build_window(&h, "home", "home/index.html") {
+                            log::error!("[pip] failed to build window home: {}", e);
                         } else {
-                            windows::configure_window(&h, &c, label);
+                            windows::configure_window(&h, &c, "home");
+                        }
+                    }
+                    if need_comp {
+                        if let Err(e) = build_window(&h, "companion", "companion/index.html") {
+                            log::error!("[pip] failed to build window companion: {}", e);
+                        } else {
+                            windows::configure_window(&h, &c, "companion");
                         }
                     }
                 });

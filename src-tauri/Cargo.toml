@@ -1,7 +1,7 @@
 [package]
 name = "pip"
-version = "0.1.5"
-description = "pip — a voice-first AI desktop companion (your own backend, your own data)."
+version = "0.1.6"
+description = "pip â€” a voice-first AI desktop companion (your own backend, your own data)."
 authors = ["pip"]
 edition = "2021"
 rust-version = "1.77"

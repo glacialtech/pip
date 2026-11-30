@@ -58,6 +58,9 @@ Get-Process pip, pip-native -ErrorAction SilentlyContinue | Stop-Process -Force
 
 ## 4. Critical Invariants (Do Not Regress)
 
+- **Low-RAM Idle WebView2 Lifecycle (`lib.rs`, `windows.rs`, `ipc.rs`, `runtime.rs`, `notch.css/.js`)**:
+  - `notch` and `home` build at startup (`home` on a background thread so sync UI commands like Conversations/Settings never deadlock WebView2); `companion` (when docked) and `board` are lazy-created on demand. Do **not** `destroy()`/recreate WebView2 windows or build `home` inside a sync `#[tauri::command]`.
+  - WebView2 runs with `--renderer-process-limit=1 --process-per-site --js-flags=--max-old-space-size=64` so all webviews share one Chromium renderer process, and `notch` defers meadow PNG textures and `ensurePet()` until first expand. On collapse, `notch.js` waits `480ms` for the `.46s` CSS spring animation before shrinking the HWND to `118×12` (1px bottom anti-alias margin preserves the `7px` rounded corners).
 - **Zero-Box Windows 11 WebView2 Transparency (`lib.rs`, `windows.rs`)**:
   - **Never** call `.background_color(Color(0,0,0,0))` on `WebviewWindowBuilder` (causes `tao`'s alpha-blind `WM_ERASEBKGND` `FillRect` box; `wry` already sets transparent WebView2 background when `.transparent(true)`).
   - **Never** use `DwmExtendFrameIntoClientArea(-1)` (paints a DWM glass box) or `DWMNCRP_DISABLED` (classic borders). `strip_dwm_frame` must keep `Margins { 0, 0, 0, 0 }` + `DwmEnableBlurBehindWindow(CreateRectRgn(0, 0, -1, -1))`.
@@ -71,8 +74,9 @@ Get-Process pip, pip-native -ErrorAction SilentlyContinue | Stop-Process -Force
   - **Post-action feedback & text-only models**: Every post-action check attaches `[Active Window Controls]` (`ui_list`), and `chat.rs` strips `image_url` to text automatically if no vision provider is available/pulled.
 - **Bosnian Windows 11 Notepad (`winrt.rs`, `desktop.rs`)**:
   - `open_target("Notepad")` waits `400ms` on fresh launch and calls `notepad_new` with `forceNew: true`. `notepad_new_note` matches `AddButton` + English/Bosnian labels (`"Dodaj novu karticu"`, `"Bez naslova"`), focuses `RichEditD2DPT` *before* creating a tab, and verifies `tab_count` increases via `Invoke()` → physical click → focused `Ctrl+N`.
-- **Local Whisper STT & Dictation (`audio.rs`, `runtime.rs`, `voice_input.rs`)**:
-  - `python_executable` walks ancestor directories of `current_exe()`, `current_dir()`, and `CARGO_MANIFEST_DIR` so `dist/pip-win32-x64/pip.exe` finds `scripts/whisper-server/.venv/Scripts/pythonw.exe` (which has `faster_whisper`, `flask`, `waitress`; `small.en` cached).
+- **Local Whisper STT, Kokoro TTS & Fresh-Install Auto-Provisioning (`audio.rs`, `tts.rs`, `runtime.rs`, `voice_input.rs`, `install.ps1`)**:
+  - `audio::start_sidecars` syncs voice scripts into writable `%APPDATA%\pip\voice-runtime\scripts\`, reuses any already-provisioned venv, or automatically discovers real Python 3.10–3.13 (skipping 0-byte `WindowsApps` stubs) and runs `setup.py --tts` on first launch (streaming `PIP_AUDIO` progress to the UI) to create `.venv`, install `faster-whisper` + `kokoro-onnx`, and download Kokoro models.
+  - `tts::synthesize_wav` cascades Kokoro → WinRT `SpeechSynthesizer` → Windows SAPI5 (`System.Speech`) so AI speech never errors even on fresh/stripped Windows PCs without Python. `install.ps1` also installs per-user Python 3.12 via `winget` when missing.
   - `dictationHotkey` (`Control+Alt+Shift+D`) supports both press-and-hold (`>=450ms`) and tap-to-toggle; `voice_input::dictate` falls back to real clipboard write when Pip is focused or typing fails.
 - **Whiteboard, Walkthroughs & Rust Regex Safety (`board.js`, `tools.rs`, `ipc.rs`)**:
   - Whiteboard arrows anchor to container borders (never inside a single box), route around obstacles, and never auto-inject onto `table` shapes.

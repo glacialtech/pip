@@ -55,7 +55,11 @@ fn start_cursor_loop(app: AppHandle) {
             }
             lx = logx;
             ly = logy;
-            let _ = app.emit_to("companion", "cursor:pos", json!({ "x": logx - b.x, "y": logy - b.y }));
+            if let Some(comp) = app.get_webview_window("companion") {
+                if comp.is_visible().unwrap_or(false) {
+                    let _ = app.emit_to("companion", "cursor:pos", json!({ "x": logx - b.x, "y": logy - b.y }));
+                }
+            }
             let cx = b.x + b.w * 0.5;
             if logy <= b.y + 300.0 && logy >= b.y - 40.0 && (logx - cx).abs() <= 420.0 {
                 if let Some(notch) = app.get_webview_window("notch") {
@@ -92,10 +96,10 @@ fn register_hotkeys(app: &AppHandle) {
                     ShortcutState::Pressed => {
                         if !DICTATING.swap(true, Ordering::SeqCst) {
                             DICTATION_STARTED_MS.store(now_ms(), Ordering::SeqCst);
-                            let _ = app.emit_to("home", "voice:command", json!({ "phase": "start", "mode": "dictation" }));
+                            win::emit_to_home(app, "voice:command", json!({ "phase": "start", "mode": "dictation" }));
                         } else {
                             DICTATING.store(false, Ordering::SeqCst);
-                            let _ = app.emit_to("home", "voice:command", json!({ "phase": "end", "mode": "dictation" }));
+                            win::emit_to_home(app, "voice:command", json!({ "phase": "end", "mode": "dictation" }));
                         }
                     }
                     ShortcutState::Released => {
@@ -103,7 +107,7 @@ fn register_hotkeys(app: &AppHandle) {
                             let held = now_ms().saturating_sub(DICTATION_STARTED_MS.load(Ordering::SeqCst));
                             if held >= 450 {
                                 DICTATING.store(false, Ordering::SeqCst);
-                                let _ = app.emit_to("home", "voice:command", json!({ "phase": "end", "mode": "dictation" }));
+                                win::emit_to_home(app, "voice:command", json!({ "phase": "end", "mode": "dictation" }));
                             }
                         }
                     }
@@ -116,14 +120,11 @@ fn register_hotkeys(app: &AppHandle) {
             match action {
 
                 "talk" => {
-                    let _ = app.emit_to("home", "hotkey:toggle-listen", json!(null));
+                    win::emit_to_home(app, "hotkey:toggle-listen", json!(null));
                 }
                 "ask" => {
-                    if let Some(h) = app.get_webview_window("home") {
-                        let _ = h.show();
-                        let _ = h.set_focus();
-                    }
-                    let _ = app.emit_to("home", "hotkey:ask-clipboard", json!({ "text": "" }));
+                    win::open_island(app);
+                    win::emit_to_home(app, "hotkey:ask-clipboard", json!({ "text": "" }));
                 }
                 "text" => {
                     win::open_island(app);

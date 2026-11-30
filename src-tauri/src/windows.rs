@@ -1,5 +1,62 @@
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+
+static HOME_READY: AtomicBool = AtomicBool::new(false);
+static PENDING_HOME_EVENTS: Lazy<Mutex<Vec<(String, Value)>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+pub fn ensure_home(app: &AppHandle) -> bool {
+    if app.get_webview_window("home").is_some() {
+        return false;
+    }
+    HOME_READY.store(false, Ordering::Release);
+    if let Err(e) = crate::build_window(app, "home", "home/index.html") {
+        log::error!("[pip] failed to lazily build home: {}", e);
+        return false;
+    }
+    if let Some(s) = app.try_state::<crate::state::AppState>() {
+        let cfg = s.config.lock().raw();
+        configure_window(app, &cfg, "home");
+    }
+    true
+}
+
+pub fn emit_to_home(app: &AppHandle, event: &str, payload: Value) {
+    ensure_home(app);
+    if HOME_READY.load(Ordering::Acquire) {
+        let _ = app.emit_to("home", event, payload);
+    } else {
+        PENDING_HOME_EVENTS.lock().push((event.to_string(), payload));
+    }
+}
+
+pub fn mark_home_ready(app: &AppHandle) {
+    HOME_READY.store(true, Ordering::Release);
+    let queued: Vec<(String, Value)> = {
+        let mut q = PENDING_HOME_EVENTS.lock();
+        std::mem::take(&mut *q)
+    };
+    for (event, payload) in queued {
+        let _ = app.emit_to("home", &event, payload);
+    }
+}
+
+pub fn ensure_companion(app: &AppHandle) -> bool {
+    if app.get_webview_window("companion").is_some() {
+        return false;
+    }
+    if let Err(e) = crate::build_window(app, "companion", "companion/index.html") {
+        log::error!("[pip] failed to lazily build companion: {}", e);
+        return false;
+    }
+    if let Some(s) = app.try_state::<crate::state::AppState>() {
+        let cfg = s.config.lock().raw();
+        configure_window(app, &cfg, "companion");
+    }
+    true
+}
 
 #[derive(Clone, Copy)]
 pub struct Bounds {
@@ -31,9 +88,10 @@ pub fn island_bounds(b: Bounds) -> Bounds {
 }
 
 pub fn notch_collapsed_bounds(b: Bounds) -> Bounds {
-
+    // Tight 118x12 CSS footprint (1px bottom anti-alias margin so the 7px bottom border-radius
+    // never clips flat on fractional DPI, while keeping adjacent titlebar X buttons clickable).
     let w = 118f64.min(b.w);
-    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 11.0 }
+    Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h: 12.0 }
 }
 pub fn notch_expanded_bounds(b: Bounds) -> Bounds {
     let w = 480f64.min(b.w);
@@ -55,7 +113,7 @@ pub fn set_notch_region(app: &AppHandle, _x: f64, _y: f64, w: f64, h: f64) {
     }
     let b = primary_bounds(app);
     let new_w = w.ceil().clamp(118.0, b.w);
-    let new_h = h.ceil().clamp(11.0, (b.h - 20.0).max(60.0));
+    let new_h = h.ceil().clamp(12.0, (b.h - 20.0).max(60.0));
     let new_x = (b.x + (b.w - new_w) / 2.0).round();
     if let Some(notch) = app.get_webview_window("notch") {
         strip_dwm_frame(&notch);
@@ -162,6 +220,7 @@ pub fn configure_all(app: &AppHandle, cfg: &Value) {
 }
 
 pub fn open_island(app: &AppHandle) {
+    ensure_home(app);
     let b = primary_bounds(app);
     if let Some(home) = app.get_webview_window("home") {
         place(&home, island_bounds(b));
@@ -175,7 +234,7 @@ pub fn open_island(app: &AppHandle) {
         if let Some(s) = app.try_state::<crate::state::AppState>() {
             s.runtime.lock().island_open = true;
         }
-        let _ = app.emit_to("home", "island:open", serde_json::json!({ "from": "pill" }));
+        emit_to_home(app, "island:open", serde_json::json!({ "from": "pill" }));
         eprintln!(
             "[pip] open_island: visible={:?} pos={:?} size={:?}",
             home.is_visible(),
@@ -199,13 +258,7 @@ pub fn yield_to_desktop(app: &AppHandle) {
 
 pub fn draw_desktop(app: &AppHandle, commands: &Value) {
     let b = primary_bounds(app);
-    if app.get_webview_window("companion").is_none() {
-        let _ = crate::build_window(app, "companion", "companion/index.html");
-        if let Some(s) = app.try_state::<crate::state::AppState>() {
-            let cfg = s.config.lock().raw();
-            configure_window(app, &cfg, "companion");
-        }
-    }
+    let created_now = ensure_companion(app);
     if let Some(comp) = app.get_webview_window("companion") {
         place(&comp, b);
         show_inactive(&comp);
@@ -216,7 +269,17 @@ pub fn draw_desktop(app: &AppHandle, commands: &Value) {
             move_top(&notch);
         }
     }
-    let _ = app.emit_to("companion", "draw:commands", serde_json::json!({ "commands": commands }));
+    let payload = serde_json::json!({ "commands": commands });
+    let _ = app.emit_to("companion", "draw:commands", payload.clone());
+    if created_now {
+        let app_c = app.clone();
+        std::thread::spawn(move || {
+            for delay_ms in [140u64, 340u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                let _ = app_c.emit_to("companion", "draw:commands", payload.clone());
+            }
+        });
+    }
 }
 
 pub fn draw_board(app: &AppHandle, commands: &Value) {
@@ -257,7 +320,8 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     } else {
         crate::runtime::stop_esc_watch();
     }
-    if on {
+    let created_now = if on {
+        let c = ensure_companion(app);
         if let Some(comp) = app.get_webview_window("companion") {
             show_inactive(&comp);
             move_top(&comp);
@@ -267,12 +331,19 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
                 move_top(&notch);
             }
         }
+        c
+    } else {
+        false
+    };
+    let payload = serde_json::json!({ "on": on, "label": label, "color": color });
+    let _ = app.emit_to("companion", "control:state", payload.clone());
+    if created_now {
+        let app_c = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(160));
+            let _ = app_c.emit_to("companion", "control:state", payload);
+        });
     }
-    let _ = app.emit_to(
-        "companion",
-        "control:state",
-        serde_json::json!({ "on": on, "label": label, "color": color }),
-    );
 }
 
 #[cfg(windows)]

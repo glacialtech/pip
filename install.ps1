@@ -49,6 +49,24 @@ try {
   Write-Host 'Extracting'
   Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'app') -Force
 
+  # Ensure Python 3.10-3.13 is available for local Whisper STT & Kokoro TTS (per-user, no UAC)
+  $hasPy = $false
+  foreach ($pyDir in @('Python313','Python312','Python311','Python310')) {
+    if (Test-Path (Join-Path $env:LOCALAPPDATA "Programs\Python\$pyDir\python.exe")) { $hasPy = $true; break }
+  }
+  if (-not $hasPy) {
+    try {
+      $ver = & py -3.12 -c "import sys; print(sys.version_info.major)" 2>$null
+      if ($ver -eq '3') { $hasPy = $true }
+    } catch {}
+  }
+  if (-not $hasPy -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host 'Installing Python 3.12 (for local Whisper speech & Kokoro voice)...'
+    try {
+      & winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Null
+    } catch {}
+  }
+
   Get-Process Pip,pip -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 400
 

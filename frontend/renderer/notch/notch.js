@@ -721,8 +721,10 @@ function ensurePet() {
   pet.setBusy(petBusy());
 }
 
+let collapsing = false, collapseShrinkTimer = null;
 function expand(on, preferredTab = null) {
-  clearTimeout(openTimer); clearTimeout(closeTimer); openTimer = null; closeTimer = null;
+  clearTimeout(openTimer); clearTimeout(closeTimer); clearTimeout(collapseShrinkTimer);
+  openTimer = null; closeTimer = null; collapseShrinkTimer = null;
   stopHold();
   if (!on && quickLocked) {
     quickLocked = false;
@@ -736,18 +738,31 @@ function expand(on, preferredTab = null) {
   $('presence').setAttribute('aria-expanded', String(on));
   $('presence').setAttribute('aria-label', on ? 'collapse pip' : 'expand pip');
   $('panel').inert = !on;
-  setInteractive(on || orbOpen);
   if (!on && notch.contains(document.activeElement)) document.activeElement.blur();
   if (on) {
+    collapsing = false;
+    setInteractive(true);
     const resumeChat = !preferredTab && tab === 'quick' && Boolean(quickThreadId || quickBusy);
     const nextTab = preferredTab || (tab === 'quick' && !resumeChat ? 'home' : tab);
     selectTab(nextTab, { selectAll: preferredTab === 'quick', focus: !resumeChat });
     ensurePet(); if (pet) pet.setActive(true);
+    reportHitRegion();
   } else {
     notch.classList.remove('quick-has-reply');
     if (pet) pet.setActive(false);
+    // Keep the HWND large while the 460ms CSS spring collapse animation plays so the
+    // animation and bottom rounded corners are never clipped, then shrink tightly to 118x12.
+    collapsing = true;
+    const delay = notch.classList.contains('instant') ? 0 : 480;
+    collapseShrinkTimer = setTimeout(() => {
+      collapseShrinkTimer = null;
+      collapsing = false;
+      if (!expanded) {
+        setInteractive(orbOpen);
+        reportHitRegion();
+      }
+    }, delay);
   }
-  reportHitRegion();
 }
 
 function scheduleClose() {
@@ -814,15 +829,16 @@ notch.addEventListener('animationend', (e) => { if (e.animationName === 'bump') 
 
 let hitRaf = 0, lastSentW = 0, lastSentH = 0;
 function reportHitRegion() {
-  if (!g.setNotchHitRegion) return;
+  if (!g.setNotchHitRegion || collapsing) return;
   cancelAnimationFrame(hitRaf);
   hitRaf = requestAnimationFrame(() => {
+    if (collapsing) return;
     const cx = window.innerWidth / 2;
 
     const quickActive = expanded && notch.classList.contains('quick-active');
     const quickReply = expanded && notch.classList.contains('quick-has-reply');
     const targetNotchW = expanded ? (quickActive ? 660 : 480) : 118;
-    const targetNotchH = expanded ? (quickReply ? 238 : (quickActive ? 196 : 188)) : 11;
+    const targetNotchH = expanded ? (quickReply ? 238 : (quickActive ? 196 : 188)) : 12;
 
     let maxExt = targetNotchW / 2;
     let maxBottom = targetNotchH;
@@ -990,4 +1006,4 @@ if (g.getAudioStatus) g.getAudioStatus().then(audioStatus).catch(() => {});
 if (g.onAudioStatus) g.onAudioStatus(audioStatus);
 Promise.all([g.listProviders().catch(() => []), g.getSettings()]).then(([p, s]) => { providers = p; settings = s; updateModel(); }).catch(() => {});
 g.onSettingsChanged((s) => { settings = s; updateModel(); });
-setMascot(M.forState('idle')); renderAgents(); updateLabel(); updateStatusCircle(); ensurePet();
+setMascot(M.forState('idle')); renderAgents(); updateLabel(); updateStatusCircle();
