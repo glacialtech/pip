@@ -74,7 +74,7 @@ function main() {
   }
 
   copyDir(r('browser-extension'), path.join(stageDir, 'browser-extension'));
-  for (const doc of ['LICENSE', 'README.md', 'VERSION']) {
+  for (const doc of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'VERSION']) {
     if (fs.existsSync(r(doc))) fs.copyFileSync(r(doc), path.join(stageDir, doc));
   }
   if (!isWin && fs.existsSync(r('src-tauri', 'icons', '128x128.png'))) {

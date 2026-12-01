@@ -266,6 +266,42 @@ body {
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
 @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
 @keyframes msg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ───────── Conversations: life (matches the Settings polish) ───────── */
+/* Header buttons — springy micro-motion on hover / press */
+.bar-btn { transition: background .15s, color .15s, transform .18s cubic-bezier(.34,1.56,.64,1); }
+.bar-btn svg { transition: transform .22s cubic-bezier(.34,1.56,.64,1); }
+.bar-btn:hover svg { transform: scale(1.12); }
+.bar-btn:active { transform: scale(.9); }
+#newChat:hover svg { transform: rotate(-12deg) scale(1.1); }
+#collapseBtn:hover svg { transform: translateY(-2px); }
+#toggleSidebar:hover svg { transform: scale(1.12); }
+#openSettings:hover svg { transform: rotate(50deg); }
+#voiceToggle:hover svg { transform: scale(1.1); }
+
+/* Thread rows — glide on hover, accent bar slides in when active */
+.thread-row { transition: background .16s ease, transform .16s cubic-bezier(.2,.9,.3,1); }
+.thread-row::before { content: ''; position: absolute; left: 3px; top: 50%; width: 3px; height: 0; border-radius: 3px; background: var(--accent); transform: translateY(-50%); transition: height .24s cubic-bezier(.34,1.56,.64,1); pointer-events: none; }
+.thread-row:hover { transform: translateX(2px); }
+.thread-row.active::before { height: 15px; }
+
+/* Messages — springier directional entrance */
+@keyframes msgInUser { from { opacity: 0; transform: translateY(6px) translateX(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes msgInAI { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.msg.user { animation: msgInUser .34s cubic-bezier(.2,.9,.3,1); }
+.msg.assistant { animation: msgInAI .42s cubic-bezier(.2,.9,.3,1); }
+
+/* Composer — focus glow + tactile send/mic spring */
+.field { transition: box-shadow .2s ease; }
+.field:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent), 0 8px 24px rgba(0,0,0,.28); }
+.send, .mic { transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .18s, filter .18s; }
+.send:not(:disabled):hover { filter: brightness(1.09); transform: scale(1.08); }
+.send:not(:disabled):active, .mic:active { transform: scale(.88); }
+.mic:hover { transform: scale(1.1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-btn, .bar-btn svg, .thread-row, .thread-row::before, .msg.user, .msg.assistant, .send, .mic { animation: none !important; transition: none !important; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 .gcard { margin: 3px 4px 3px 0; vertical-align: middle; }

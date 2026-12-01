@@ -397,6 +397,11 @@ pub async fn start_job(
             );
             sys_native.push_str(&crate::skills::prompt());
             sys_fenced.push_str(&crate::skills::prompt());
+            let intg_block = crate::integrations::prompt_block(&app_handle);
+            if !intg_block.is_empty() {
+                sys_native.push_str(&intg_block);
+                sys_fenced.push_str(&intg_block);
+            }
             sys_native.push_str(&crate::skills::context(&prompt_clean));
             sys_fenced.push_str(&crate::skills::context(&prompt_clean));
             let user_init = json!({

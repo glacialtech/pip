@@ -1,4 +1,5 @@
 mod agent_runner;
+mod apps;
 mod attachments;
 mod audio;
 mod body;
@@ -8,8 +9,10 @@ mod db;
 mod desktop;
 mod game;
 mod game_knowledge;
+mod integrations;
 mod ipc;
 mod llm;
+mod office;
 mod ollama;
 mod policy;
 mod presence;
@@ -17,6 +20,8 @@ mod providers;
 mod routines;
 mod runtime;
 mod skills;
+mod spotify;
+mod spotify_headless;
 mod state;
 mod store;
 mod tools;
@@ -120,6 +125,9 @@ pub fn run() {
             }
 
             runtime::start(&handle);
+            if !smoke_mode {
+                spotify::warm_up(&handle);
+            }
 
             if smoke_mode {
                 eprintln!("[pip-bench] stage2_windows_setup_ms={}", elapsed_ms());
@@ -259,6 +267,25 @@ pub fn run() {
             ipc::routines_run,
 
             ipc::voice_dictate,
+            ipc::voice_clip,
+            ipc::spotify_connect,
+            ipc::spotify_status,
+            ipc::spotify_disconnect,
+            ipc::spotify_play,
+            ipc::spotify_pause,
+            ipc::spotify_next,
+            ipc::spotify_prev,
+            ipc::spotify_now,
+            ipc::spotify_repeat,
+            ipc::integrations_status,
+            ipc::integrations_set_composio_key,
+            ipc::integrations_sync,
+            ipc::integrations_connect_oauth,
+            ipc::integrations_connect_direct,
+            ipc::integrations_disconnect,
+            ipc::integrations_pick_folder,
+            ipc::media_control,
+            ipc::voice_level,
             ipc::chat_send,
             ipc::chat_cancel,
 

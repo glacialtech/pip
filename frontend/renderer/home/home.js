@@ -733,16 +733,56 @@ const SV_META = {
   behavior: ['Shortcuts', 'Hotkeys and the personality pip talks with.'],
   developer: ['Developer', 'Tools for testing pip — replay the tour, preview the mascot, simulate states.']
 };
-function openSettingsView() { if (!settings) return; svFill(); renderMemories(); svSelectCat('model'); $('settingsView').classList.remove('hidden'); $('openSettings').classList.add('on'); islandLayout(); document.querySelector('.sv-nav-btn.active')?.focus(); }
-function closeSettingsView() { $('settingsView').classList.add('hidden'); $('openSettings').classList.remove('on'); islandLayout(); $('input').focus(); }
+function svMoveNavPill() {
+  const nav = document.querySelector('.sv-nav');
+  if (!nav) return;
+  let pill = nav.querySelector('.sv-nav-pill');
+  if (!pill) {
+    pill = document.createElement('span');
+    pill.className = 'sv-nav-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    nav.prepend(pill);
+  }
+  const active = nav.querySelector('.sv-nav-btn.active');
+  if (!active) { pill.style.opacity = '0'; return; }
+  pill.style.opacity = '1';
+  pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
+  pill.style.height = `${active.offsetHeight}px`;
+}
+function openSettingsView() {
+  if (!settings) return;
+  svFill(); renderMemories();
+  const sv = $('settingsView');
+  sv.classList.remove('hidden');
+  sv.classList.remove('sv-opening'); void sv.offsetWidth; sv.classList.add('sv-opening');
+  $('openSettings').classList.add('on');
+  svSelectCat('model');
+  islandLayout();
+  requestAnimationFrame(svMoveNavPill);
+  document.querySelector('.sv-nav-btn.active')?.focus();
+}
+function closeSettingsView() { $('settingsView').classList.add('hidden'); $('settingsView').classList.remove('sv-opening'); $('openSettings').classList.remove('on'); islandLayout(); $('input').focus(); }
 const settingsOpen = () => !$('settingsView').classList.contains('hidden');
 function svSelectCat(cat) {
+  const sv = $('settingsView');
+  if (sv) sv.dataset.activeCat = cat || 'model';
   for (const b of document.querySelectorAll('.sv-nav-btn')) b.classList.toggle('active', b.dataset.cat === cat);
-  for (const p of document.querySelectorAll('.sv-panel')) p.classList.toggle('hidden', p.dataset.cat !== cat);
+  let activePanel = null;
+  for (const p of document.querySelectorAll('.sv-panel')) {
+    const on = p.dataset.cat === cat;
+    p.classList.toggle('hidden', !on);
+    p.classList.remove('sv-enter');
+    if (on) activePanel = p;
+  }
   const [title, desc] = SV_META[cat] || ['Settings', ''];
+  const headEl = $('svCatTitle')?.parentElement;
   $('svCatTitle').textContent = title; $('svCatDesc').textContent = desc;
+  if (headEl) { headEl.classList.remove('sv-head-in'); void headEl.offsetWidth; headEl.classList.add('sv-head-in'); }
+  if (activePanel) { void activePanel.offsetWidth; activePanel.classList.add('sv-enter'); }
+  requestAnimationFrame(svMoveNavPill);
   window.Features?.onCategory(cat); const sc = $('settingsView').querySelector('.sv-scroll'); if (sc) sc.scrollTop = 0;
 }
+window.addEventListener('resize', () => { if (settingsOpen()) svMoveNavPill(); });
 function svToggleTtsFields() { $('tts_api_fields').classList.toggle('hidden', $('tts_mode').value !== 'api'); $('systemVoiceFields').hidden = $('tts_mode').value !== 'webspeech'; }
 
 const provInfo = (id) => providers.find((v) => v.id === id) || { id, name: id, tag: '', hue: '#4c8dff', models: [], baseUrl: '', model: '' };

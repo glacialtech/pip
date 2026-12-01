@@ -18,9 +18,26 @@ fn main() {
     generated.push_str("];\n");
     let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     std::fs::write(output.join("bundled_skills.rs"), generated).expect("write embedded skills");
+    let renderer = std::path::Path::new("../frontend/renderer")
+        .canonicalize()
+        .expect("frontend renderer");
+    emit_rerun_tree(&renderer);
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     tauri_build::build();
+}
+
+fn emit_rerun_tree(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    for entry in std::fs::read_dir(dir).expect("read frontend renderer") {
+        let entry = entry.expect("renderer entry");
+        let path = entry.path();
+        if entry.file_type().expect("renderer file type").is_dir() {
+            emit_rerun_tree(&path);
+        } else {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
 
 fn collect_markdown(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {

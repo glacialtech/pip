@@ -1,5 +1,18 @@
+<a id="top"></a>
+
 <p align="center">
   <img src="frontend/renderer/assets/pip-banner-split.png" alt="pip — say it, pip does it" width="100%">
+</p>
+
+<h3 align="center"><i>say it, pip does it.</i></h3>
+
+<p align="center">
+  A voice-first desktop buddy that answers out loud and actually <b>does</b> things on your PC.<br>
+  Native Rust + Tauri 2 · runs on any AI you point it at · your data never leaves your machine.
+</p>
+
+<p align="center">
+  <a href="https://github.com/glacialtech/pip/releases/latest"><img src="https://img.shields.io/badge/DOWNLOAD-WINDOWS%20x64-4c8dff?style=for-the-badge&labelColor=23272e&logo=windows&logoColor=white" alt="Download for Windows"></a>
 </p>
 
 <p align="center">
@@ -11,41 +24,132 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/RUNTIME-TAURI%202-ffc131?style=flat-square&labelColor=23272e&logo=tauri&logoColor=white" alt="Tauri 2">
-  <img src="https://img.shields.io/badge/RUST-stable--msvc-29b6d8?style=flat-square&labelColor=23272e&logo=rust&logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/RUST-1.85%2B-29b6d8?style=flat-square&labelColor=23272e&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/DEPS-0%20npm-4c8dff?style=flat-square&labelColor=23272e" alt="Dependencies">
+  <img src="https://img.shields.io/badge/VERSION-0.1.8-a371f7?style=flat-square&labelColor=23272e" alt="Version">
+</p>
+
+<p align="center">
+  <a href="#-highlights"><b>Highlights</b></a> ·
+  <a href="#-quick-start-windows"><b>Install</b></a> ·
+  <a href="#-try-saying"><b>Try it</b></a> ·
+  <a href="#-build-from-source"><b>Build</b></a> ·
+  <a href="#-faq"><b>FAQ</b></a> ·
+  <a href="#-acknowledgements"><b>Credits</b></a>
 </p>
 
 ---
 
 pip is a little desktop buddy you talk to. Ask it something and it answers out loud; tell it to *do* something and it actually goes and does it — opens apps, clicks around, types, fills forms in. It's a native app (Rust + Tauri 2, no Electron) and it runs on whatever AI you point it at: a local model through Ollama, or any provider you've got an API key for. Your chats, your memory, your files all stay on your machine. pip doesn't phone home.
 
-**What it does**
+> [!TIP]
+> **New in 0.1.8** — pip now plays Spotify with no Spotify window (its own hidden player), writes and reads Discord messages like you would, drives Word, Excel, PowerPoint and Outlook for real, turns your voice into text on the clipboard, and connects to 140+ apps in one click. [See the release notes →](https://github.com/glacialtech/pip/releases/latest)
 
-- **It listens.** Hold a hotkey and talk, or go fully hands-free — speech in through Whisper, speech back out through Kokoro. Not in the mood to talk? Just type in the little chat island.
-- **It lives on your screen.** There's a slim notch pill up top, a cloud mascot that trails your cursor, arrows and boxes it scribbles straight onto the screen, and a whiteboard it sketches on when it's explaining something.
-- **It drives your PC.** pip reads what's actually on screen (UI Automation + OCR), then opens apps, clicks buttons and types — and it sticks with a task until it's done, not just the first step.
-- **It runs errands in the background.** Hand it something bigger and it spins off little colored agent "blobs" that go research, write files, or poke at the browser and your MCP apps while you keep chatting.
-- **It won't do anything reckless behind your back.** Every action gets sorted into safe / effectful / irreversible, and the irreversible stuff (power off, `rm -rf`, hitting Delete / Send / Buy) is refused outright — unless you flip the *"let pip run anything"* switch yourself.
-- **It's yours.** Bring your own model or key, or run the whole thing offline. Nothing leaves your machine unless you send it there.
+## ✨ Highlights
 
-## Table of contents
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>🎙️ It listens</h4>
+      Hold a hotkey and talk, or go fully hands-free — speech in through Whisper, speech back out through Kokoro. Not in the mood to talk? Just type in the little chat island.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🫧 It lives on your screen</h4>
+      A slim notch pill up top, a cloud mascot that trails your cursor, arrows and boxes it scribbles straight onto the screen, and a whiteboard it sketches on when it's explaining something.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🖱️ It drives your PC</h4>
+      pip reads what's actually on screen (UI Automation + OCR), then opens apps, clicks buttons and types — and it sticks with a task until it's done, not just the first step. Already-open apps get switched to, never relaunched.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <h4>📄 It knows your apps</h4>
+      Real control of <b>Word, Excel, PowerPoint and Outlook</b> (writes, formats, builds charts and slides in the document you have open), <b>Discord</b> messages as you, and <b>Spotify</b> playback in the background.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🧩 It runs errands</h4>
+      Hand it something bigger and it spins off little colored agent "blobs" that go research, write files, or poke at the browser and your connected apps while you keep chatting.
+    </td>
+    <td width="33%" valign="top">
+      <h4>🛡️ It's careful — and yours</h4>
+      Irreversible stuff (power off, <code>rm -rf</code>, hitting Delete / Send / Buy) is refused unless you flip <i>"let pip run anything"</i> yourself. Bring your own model or key, or run the whole thing offline.
+    </td>
+  </tr>
+</table>
 
-- [Platform support](#platform-support)
-- [Quick start (Windows)](#quick-start-windows)
-- [Build from source](#build-from-source)
-  - [Windows](#windows)
-  - [Linux](#linux)
-- [Update from source](#update-from-source)
-- [Local voice (optional)](#local-voice-optional)
-- [Configuration](#configuration)
-- [Checks & tests](#checks--tests)
-- [Project layout](#project-layout)
-- [FAQ](#faq)
-- [Troubleshooting](#troubleshooting)
-- [Community](#community)
-- [License](#license)
+### Works with
 
-## Platform support
+<p>
+  <img src="frontend/renderer/shared/logos/spotify.svg" height="26" alt="Spotify" title="Spotify">&nbsp;
+  <img src="frontend/renderer/shared/logos/discord.svg" height="26" alt="Discord" title="Discord">&nbsp;
+  <img src="frontend/renderer/shared/logos/notion.svg" height="26" alt="Notion" title="Notion">&nbsp;
+  <img src="frontend/renderer/shared/logos/github.svg" height="26" alt="GitHub" title="GitHub">&nbsp;
+  <img src="frontend/renderer/shared/logos/gmail.svg" height="26" alt="Gmail" title="Gmail">&nbsp;
+  <img src="frontend/renderer/shared/logos/slack.svg" height="26" alt="Slack" title="Slack">&nbsp;
+  <img src="frontend/renderer/shared/logos/linear.svg" height="26" alt="Linear" title="Linear">&nbsp;
+  <img src="frontend/renderer/shared/logos/obsidian.svg" height="26" alt="Obsidian" title="Obsidian">&nbsp;
+  <img src="frontend/renderer/shared/logos/todoist.svg" height="26" alt="Todoist" title="Todoist">&nbsp;
+  <img src="frontend/renderer/shared/logos/figma.svg" height="26" alt="Figma" title="Figma">&nbsp;
+  <img src="frontend/renderer/shared/logos/jira.svg" height="26" alt="Jira" title="Jira">
+  &nbsp;<b>+130 more</b> in <i>Integrations</i>, plus Microsoft Office on your desktop.
+</p>
+
+## 💬 Try saying
+
+| You say | pip does |
+|---|---|
+| *"Play Blinding Lights"* | Starts the song through its own background Spotify player — no window pops up |
+| *"Tell the group chat I'm running 10 minutes late"* | Types it into the Discord chat you have open and sends it |
+| *"Make me a budget sheet with rent, food and a pie chart"* | Builds it in Excel with real formulas and a chart |
+| *"Turn these notes into a 5-slide deck"* | Creates the slides in PowerPoint, titles, bullets and speaker notes included |
+| *"Explain how TLS works"* | Talks you through it while sketching a diagram on its whiteboard |
+| *"Walk me through turning on night light"* | Points at each step on your actual screen |
+| *"Research the best budget mics and save a summary"* | Sends a background blob to do it while you keep chatting |
+
+### ⌨️ Default hotkeys
+
+| Hotkey | What it does |
+|---|---|
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> | Hold to talk to pip |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Ask pip about whatever you've copied |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>K</kbd> | Open the chat island |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> | Dictate into whatever field is focused |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> | Speak, and the cleaned-up text lands on your clipboard |
+
+All of them can be changed in **Settings**.
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    A["🎙️ You<br/>voice or text"] --> B["pip<br/>Rust + Tauri 2"]
+    B --> C{"Your AI<br/>Ollama or any API"}
+    C -->|tool calls| D["Safety gate<br/>safe · effectful · irreversible"]
+    D --> E["Your PC<br/>UI Automation · OCR · input"]
+    D --> F["Your apps<br/>Office · Discord · Spotify"]
+    D --> G["Connected services<br/>MCP · 140+ integrations"]
+    B --> H["Kokoro voice<br/>+ on-screen drawing"]
+```
+
+## 📚 Table of contents
+
+- [Platform support](#-platform-support)
+- [Quick start (Windows)](#-quick-start-windows)
+- [Build from source](#-build-from-source)
+- [Update from source](#-update-from-source)
+- [Local voice (optional)](#-local-voice-optional)
+- [Configuration](#-configuration)
+- [Checks & tests](#-checks--tests)
+- [Project layout](#-project-layout)
+- [FAQ](#-faq)
+- [Troubleshooting](#-troubleshooting)
+- [Acknowledgements](#-acknowledgements)
+- [Legal](#-legal)
+- [Community](#-community)
+- [License](#-license)
+
+## 🖥️ Platform support
 
 pip is built and tested primarily on **Windows 11**. A **Linux (X11)** build is supported for the core app and most computer-use, with a few Windows-only extras.
 
@@ -57,12 +161,16 @@ pip is built and tested primarily on **Windows 11**. A **Linux (X11)** build is 
 | Mouse, keyboard, typing, scrolling | ✅ | ✅ (`xdotool`) |
 | Screen OCR (`screen_text`, `click_text`) | ✅ (WinRT OCR) | ✅ (`tesseract` + `maim`/`scrot`) |
 | Named UI controls (`ui_list`, `ui_click`) | ✅ (UI Automation) | ❌ (not available) |
+| Microsoft Office control (Word, Excel, PowerPoint, Outlook) | ✅ (Office desktop) | ❌ |
+| Discord desktop messaging | ✅ | ⚠️ (generic input only) |
+| Background Spotify player | ✅ (Premium) | ⚠️ (Premium, untested) |
 | Neural / system text-to-speech | ✅ (WinRT + Kokoro) | ⚠️ (Kokoro sidecar only) |
 | Speech-to-text (Whisper) | ✅ | ✅ |
 
-> **Linux notes:** the computer-use layer targets **X11** (Wayland sessions can't be driven by `xdotool`). UI Automation has no Linux equivalent, so pip falls back to OCR + coordinate clicks there. macOS is not supported.
+> [!NOTE]
+> The computer-use layer on Linux targets **X11** (Wayland sessions can't be driven by `xdotool`). UI Automation has no Linux equivalent, so pip falls back to OCR + coordinate clicks there. macOS is not supported.
 
-## Quick start (Windows)
+## 🚀 Quick start (Windows)
 
 Grab **`bootstrapper.exe`** from the [latest release](https://github.com/glacialtech/pip/releases/latest) and run it. It installs pip per-user (no admin), drops a Start Menu shortcut, and launches it — run it again any time to update in place.
 
@@ -72,7 +180,8 @@ Rather use the terminal? This one-liner still works:
 irm https://raw.githubusercontent.com/glacialtech/pip/main/install.ps1 | iex
 ```
 
-Or just unzip it yourself:
+<details>
+<summary><b>Or unzip it yourself</b></summary>
 
 ```powershell
 Invoke-WebRequest https://github.com/glacialtech/pip/releases/latest/download/Pip-windows-x64.zip -OutFile pip.zip
@@ -80,15 +189,17 @@ Expand-Archive pip.zip -DestinationPath pip
 .\pip\pip.exe
 ```
 
-On first launch, open **Settings** from the tray icon (or hit `Ctrl+Shift+K` for the chat island) and point pip at a provider — see [Configuration](#configuration).
+</details>
 
-## Build from source
+On first launch, open **Settings** from the tray icon (or hit `Ctrl+Shift+K` for the chat island) and point pip at a provider — see [Configuration](#-configuration).
+
+## 🛠️ Build from source
 
 It all builds with the Rust toolchain. Node.js only shows up for a few tiny, dependency-free helper scripts in `scripts/` (syntax checks, packaging, releases) — there's no `npm install` to run, because there are no npm dependencies.
 
 You'll want:
 
-- **[Rust](https://rustup.rs)** — stable toolchain (edition 2021, `rustc` ≥ 1.77)
+- **[Rust](https://rustup.rs)** — stable toolchain (edition 2021, `rustc` ≥ 1.85)
 - **[Node.js](https://nodejs.org) 20+** — optional, only for `npm run check` / `build` / `release`
 - **Python 3.10–3.13** — optional, only for the local Whisper STT & Kokoro TTS sidecars
 
@@ -112,11 +223,24 @@ npm run build
 
 `npm run build` builds the native helper (`rust/pip-native` → `scripts/pip-native.exe`), compiles the Tauri app in release mode, and stages a self-contained `dist/pip-win32-x64/` with the binary, helper scripts, and docs.
 
+> [!IMPORTANT]
 > Close any running `pip.exe` before building — the staged `dist/` binary is locked while the app is open.
+
+<details>
+<summary><b>Want a build without the background Spotify player?</b></summary>
+
+It's a default Cargo feature (it compiles in librespot). Leave it out with:
+
+```powershell
+cargo build --release --manifest-path src-tauri/Cargo.toml --no-default-features
+```
+
+</details>
 
 ### Linux
 
-Install the Tauri 2 system libraries and the X11 computer-use tools.
+<details>
+<summary><b>Install the Tauri 2 system libraries and the X11 computer-use tools</b></summary>
 
 **Debian / Ubuntu:**
 
@@ -125,14 +249,18 @@ sudo apt update
 sudo apt install -y \
   libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+  libasound2-dev \
   xdotool wmctrl tesseract-ocr maim xclip
 ```
 
 - `libwebkit2gtk-4.1-dev`, `libxdo-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` — Tauri 2 / tray / global-shortcut.
+- `libasound2-dev` — audio output for the background Spotify player.
 - `xdotool` (input + windows), `wmctrl` (window list), `tesseract-ocr` + `maim` (or `scrot` / ImageMagick `import`) for screen OCR, `xclip` for the clipboard.
 
-**Fedora:** use `webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel` plus `xdotool wmctrl tesseract maim xclip`.
-**Arch:** `webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg` plus `xdotool wmctrl tesseract maim xclip`.
+**Fedora:** use `webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel librsvg2-devel alsa-lib-devel` plus `xdotool wmctrl tesseract maim xclip`.
+**Arch:** `webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib` plus `xdotool wmctrl tesseract maim xclip`.
+
+</details>
 
 Then:
 
@@ -149,7 +277,7 @@ npm run build
 
 Log in to an **X11** session (not Wayland) for mouse/keyboard/window control to work.
 
-## Update from source
+## 🔄 Update from source
 
 Already have pip installed and just want the latest code? Update in place by building — no installer, no download:
 
@@ -171,7 +299,7 @@ $env:PIP_INSTALL_DIR = "D:\Apps\pip"; npm run update
 
 > Quit pip before updating so its files aren't locked (the script stops running `pip` / `pip-native` for you).
 
-## Local voice (optional)
+## 🔊 Local voice (optional)
 
 pip can run speech fully offline via two small Python sidecars it launches on demand (nothing is downloaded unless you enable local voice):
 
@@ -189,7 +317,7 @@ python -m venv .venv
 
 Do the same under `scripts/audio/` for Kokoro. pip discovers these `.venv`s automatically. If you'd rather use a cloud speech provider (or no voice at all), skip this entirely — it's not required to build or run.
 
-## Configuration
+## ⚙️ Configuration
 
 Settings and data live in your per-user config directory, created on first run:
 
@@ -201,72 +329,141 @@ Pick your AI backend in **Settings → Provider**:
 - **Local (Ollama):** install [Ollama](https://ollama.com), pull a model (e.g. `ollama pull llama3.1`), and select it. For screen understanding, pull a vision model (e.g. `llava`); otherwise pip falls back to text-only screen context.
 - **API provider:** paste an OpenAI-compatible or Anthropic API key. Keys are stored only in your local `config.json` and never committed or logged.
 
-Other useful settings: global hotkeys (talk / ask / dictation / text), **Computer access** on/off, and **"Let pip run anything"** (disables the irreversible-action safety gate — leave off unless you know you want it).
+Connect apps in **Integrations** (the ➕ in the notch):
 
-## Checks & tests
+- **Spotify** — click **Connect** and sign in once on Spotify's own page. pip then runs its own hidden Spotify player (it shows up as **“pip”** in Spotify Connect), so music plays without a Spotify window. Needs Spotify Premium; on a free account pip falls back to controlling the Spotify app. The sign-in is saved in `%APPDATA%\pip\librespot\`.
+- **Everything else** — one click each; pip signs in through the app's own login page.
+
+Other useful settings: global hotkeys (talk / ask / dictation / text / clipboard), **Computer access** on/off, and **"Let pip run anything"** (disables the irreversible-action safety gate — leave off unless you know you want it).
+
+## 🧪 Checks & tests
 
 ```bash
 npm run check   # syntax-checks every renderer, shim, extension, and build JS file
 npm test        # cargo unit tests + Rust readiness & pip-native daemon tests
+node scripts/third-party-notices.cjs   # regenerate THIRD_PARTY_NOTICES.md after dependency changes
 ```
 
 Keep the build at **zero Rust warnings**. After a smoke test, make sure no `pip` / `pip-native` processes are left running (the app holds Tauri's single-instance lock).
 
-## Project layout
+## 🗂️ Project layout
 
 ```
 glacial/
 ├─ src-tauri/          Rust + Tauri 2 backend (windows, chat loop, tools, LLM, voice, policy gate)
-│  ├─ src/             lib.rs, windows.rs, chat.rs, tools.rs, desktop.rs, llm.rs, policy.rs, ...
+│  ├─ src/             lib.rs, chat.rs, tools.rs, desktop.rs, apps.rs, office.rs, spotify*.rs, ...
 │  └─ shim/            pip-shim.js — the window.pip bridge injected into every webview
 ├─ rust/pip-native/    Native UIA/OCR daemon (win.rs/winrt.rs on Windows, linux.rs on X11)
 ├─ rust/bootstrapper/  Windows installer app (bootstrapper.exe) — downloads + installs pip
-├─ frontend/renderer/       Four webviews: notch, home (island + settings), companion, board
-├─ frontend/skills/         Embedded skill playbooks
-├─ scripts/            check.cjs, build.cjs, release.cjs, whisper-server/, audio/ (sidecars)
+├─ frontend/renderer/  Four webviews: notch, home (island + settings), companion, board
+├─ frontend/skills/    Embedded skill playbooks
+├─ scripts/            check.cjs, build.cjs, release.cjs, third-party-notices.cjs, sidecars
 ├─ browser-extension/  Optional companion browser extension
 └─ HANDOFF.md          Detailed engineering notes & invariants
 ```
 
-## FAQ
+## ❓ FAQ
 
-**Is my data or are my API keys sent anywhere?**
+<details>
+<summary><b>Is my data or are my API keys sent anywhere?</b></summary>
+
 No. Conversations, memory, and files stay on your disk; keys live only in your local `config.json`. pip talks to exactly the provider you configure, and nothing else.
+</details>
 
-**Do I need an internet connection?**
+<details>
+<summary><b>Do I need an internet connection?</b></summary>
+
 Only if you use a cloud API provider or ask pip to browse/search the web. With Ollama + the local voice sidecars, pip runs fully offline.
+</details>
 
-**Do I have to run `npm install`?**
+<details>
+<summary><b>Do I have to run <code>npm install</code>?</b></summary>
+
 No. pip has zero npm runtime dependencies. Node is optional and only runs the helper scripts in `scripts/`.
+</details>
 
-**Why does pip need my screen and mouse?**
+<details>
+<summary><b>Why does pip need my screen and mouse?</b></summary>
+
 That's just how it does things for you — it looks at the active window's controls (UI Automation on Windows) or reads the screen with OCR, then clicks and types like you would. Don't want any of that? Flip **Computer access** off in Settings and it's gone.
+</details>
 
-**What's the "Let pip run anything" toggle?**
+<details>
+<summary><b>What's the "Let pip run anything" toggle?</b></summary>
+
 By default a safety gate refuses irreversible actions (power off, destructive shell commands, clicking buttons like *Delete* / *Send* / *Buy*, writing to system paths). Enabling this toggle allows them. Leave it off unless you specifically need it.
+</details>
 
-**Does it work on macOS or Wayland?**
+<details>
+<summary><b>How does Spotify play without the Spotify app?</b></summary>
+
+pip includes [librespot](https://github.com/librespot-org/librespot), an open-source Spotify Connect client. After you sign in once, pip registers a hidden speaker called “pip” on your account and streams to it directly. It needs Spotify Premium, and it's an unofficial client — if you'd rather not use one, pick **Use the Spotify app** under *Other ways to connect*.
+</details>
+
+<details>
+<summary><b>Does it work with Microsoft Office?</b></summary>
+
+Yes — the desktop Word, Excel, PowerPoint and Outlook. pip uses Office's own automation, so it edits the document you already have open instead of clicking around. Outlook emails are only ever opened as drafts; you press Send. The web versions and the new Outlook app have no automation, so pip can't control those.
+</details>
+
+<details>
+<summary><b>Does it work on macOS or Wayland?</b></summary>
+
 No macOS build. On Linux you need an **X11** session — Wayland can't be driven by the underlying `xdotool` tooling.
+</details>
 
-**Can it run background tasks while I keep chatting?**
+<details>
+<summary><b>Can it run background tasks while I keep chatting?</b></summary>
+
 Yes — ask for multi-step research, comparisons, or file deliverables and pip spawns colored background "blob" agents. Say *"stop"* / *"pause"* / *"resume"* to control them.
+</details>
 
-**How do I update?**
-On Windows, just run `bootstrapper.exe` again — it reinstalls the latest over your existing copy. Building from source? `git pull && npm run update` does the same thing straight from your checkout (see [Update from source](#update-from-source)).
+<details>
+<summary><b>How do I update?</b></summary>
 
-## Troubleshooting
+On Windows, just run `bootstrapper.exe` again — it reinstalls the latest over your existing copy. Building from source? `git pull && npm run update` does the same thing straight from your checkout (see [Update from source](#-update-from-source)).
+</details>
+
+## 🩺 Troubleshooting
 
 - **Build error `os error 1224` ("user-mapped section open")** on Windows: close the running app, then `cargo clean -p pip` and build again.
 - **`dist/` binary won't overwrite (EBUSY/locked):** quit `pip.exe` first; it stays resident in the tray.
-- **"Local speech is unavailable":** the Whisper/Kokoro `.venv` isn't set up — see [Local voice](#local-voice-optional), or switch to a cloud speech provider.
+- **"Local speech is unavailable":** the Whisper/Kokoro `.venv` isn't set up — see [Local voice](#-local-voice-optional), or switch to a cloud speech provider.
+- **Spotify says the background player needs Premium:** that's Spotify's rule for Connect devices. pip falls back to controlling the Spotify app instead.
 - **Linux: clicks/typing do nothing:** you're probably on Wayland, or missing `xdotool`/`wmctrl`. Log into an X11 session and install the tools listed above.
 - **Linux: `screen_text` returns an OCR error:** install `tesseract-ocr` and `maim` (or `scrot`).
 - **pip won't launch / "another instance is running":** a leftover `pip` process holds the single-instance lock — end `pip` and `pip-native` and relaunch.
 
-## Community
+## 🙏 Acknowledgements
+
+pip stands on a lot of great open-source work. Thank you to:
+
+| Project | What it does in pip |
+|---|---|
+| [Tauri](https://tauri.app) | The native app shell, windows and tray |
+| [librespot](https://github.com/librespot-org/librespot) | The background Spotify player (with [Symphonia](https://github.com/pdeljanov/Symphonia) for audio decoding) |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Whisper](https://github.com/openai/whisper) | Local speech-to-text |
+| [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) · [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) | Local neural voice |
+| [windows-rs](https://github.com/microsoft/windows-rs) | UI Automation, OCR, media controls and input on Windows |
+| [tokio](https://tokio.rs) · [reqwest](https://github.com/seanmonstar/reqwest) · [serde](https://serde.rs) · [rusqlite](https://github.com/rusqlite/rusqlite) | The async runtime, networking, data and local database |
+| [Shantell Sans](https://github.com/arrowtype/shantell-sans) | The hand-drawn whiteboard font |
+| [Composio](https://composio.dev) · [Model Context Protocol](https://modelcontextprotocol.io) | One-click app integrations |
+| [Ollama](https://ollama.com) | Running models locally |
+
+Design inspiration came from [HeyClicky](https://heyclicky.com), [Wispr Flow](https://wisprflow.ai), [OpenWhispr](https://github.com/OpenWhispr/openwhispr) and the Pixel Gemini glow.
+
+## ⚖️ Legal
+
+- **Third-party licenses** — pip's binaries include open-source components under their own licenses (MIT, Apache-2.0, BSD, ISC, MPL-2.0 and others). Their copyright notices and full license texts are in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**, which also ships in every release. MPL-2.0 components are used unmodified, with links to their source.
+- **Trademarks** — all product names, logos and brands (Spotify, Discord, Microsoft Word / Excel / PowerPoint / Outlook and the apps in *Integrations*) are property of their respective owners. They're used only to identify the services pip works with; pip is not affiliated with or endorsed by any of them.
+- **Spotify** — the background player uses librespot, an unofficial open-source client, with your own Spotify account. Track names and album art shown in pip come from Spotify.
+
+## 💜 Community
 
 pip is made by **glacial softworks**. Got a bug, an idea, or just want to say hi? Come hang out in the Discord: **[discord.gg/glacial](https://discord.gg/glacial)**.
 
-## License
+## 📄 License
 
 [MIT](LICENSE) © glacial softworks — do what you like with it, just keep the notice.
+
+<p align="right"><a href="#top">back to top ↑</a></p>

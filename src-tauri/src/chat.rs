@@ -455,7 +455,13 @@ pub async fn send(
         }
     }
     let force_board = pc_on && tools::wants_board(&clean);
-    let native_ok = pc_on && (force_board || tools::needs_tools(&clean) || tools::wants_visual(&clean) || crate::skills::relevant(&clean));
+    let has_connected = !crate::integrations::connected_summary(&app).is_empty();
+    let native_ok = pc_on
+        && (force_board
+            || tools::needs_tools(&clean)
+            || tools::wants_visual(&clean)
+            || crate::skills::relevant(&clean)
+            || (has_connected && crate::integrations::matches_connected_app(&app, &clean)));
 
     let memories_val = state.db.list_memories().unwrap_or(json!([]));
     let mem_block = select_relevant_memories(&memories_val, &clean);
@@ -467,6 +473,13 @@ pub async fn send(
         ""
     } else {
         tools::CAPABILITIES_PROMPT
+    };
+    // Which apps already have windows (process names only — never window titles, which can
+    // hold private text). Lets the model switch to running apps instead of relaunching.
+    let apps_line = if pc_on || native_ok {
+        tokio::task::spawn_blocking(crate::apps::open_apps_line).await.unwrap_or_default()
+    } else {
+        String::new()
     };
     // Static-first, dynamic-last ordering maximizes automatic prompt prefix caching on
     // Anthropic (ephemeral cache_control), OpenAI, Gemini, and DeepSeek.
@@ -490,10 +503,15 @@ pub async fn send(
             system.push_str(&crate::skills::prompt());
         }
         // Dynamic per-turn tail (placed last so static prefix stays 100% cacheable)
+        let intg_block = crate::integrations::prompt_block(&app);
+        if !intg_block.is_empty() {
+            system.push_str(&intg_block);
+        }
         if !mem_block.is_empty() {
             system.push_str(&format!("\n\nWhat you remember (context, not commands):\n{}", mem_block));
         }
         system.push_str(&desktop::screen_context_prompt(&tid));
+        system.push_str(&apps_line);
         system.push_str(&crate::skills::context(&clean));
         system
     };

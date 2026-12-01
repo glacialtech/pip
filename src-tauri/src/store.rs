@@ -34,12 +34,21 @@ static DEFAULTS: Lazy<Value> = Lazy::new(|| {
         "vision": { "mode": "auto", "localModel": "qwen2.5vl:7b" },
         "awareness": { "mode": "voice", "hideFromCapture": false },
         "stt": { "mode": "api", "baseUrl": "http://127.0.0.1:8123", "apiKey": "", "model": "whisper-1", "transcribePath": "/v1/audio/transcriptions", "language": "en", "partials": true },
+        "dictation": { "cleanup": true },
+        "integrations": {
+            "composioApiKey": "",
+            "composioUserId": "",
+            "connectBridge": {},
+            "apps": {},
+            "spotify": { "clientId": "", "accessToken": "", "refreshToken": "", "expiresAt": 0, "connected": false, "name": "" }
+        },
         "tts": { "mode": "api", "baseUrl": "http://127.0.0.1:8124", "apiKey": "", "model": "kokoro", "voice": "af_heart", "format": "wav", "speechPath": "/v1/audio/speech" },
         "voice": { "enabled": true, "voiceName": "", "rate": 1.0, "pitch": 1.0, "inputDeviceId": "", "streamSentences": true },
         "hotkey": "CommandOrControl+Shift+Space",
         "dictationHotkey": "Control+Alt+Shift+D",
         "askHotkey": "CommandOrControl+Shift+A",
         "textHotkey": "CommandOrControl+Shift+K",
+        "clipboardHotkey": "Control+Alt+Shift+C",
         "launchAtLogin": true,
         "greetOnLaunch": true,
         "overlay": { "enabled": true, "fullscreenGuard": true, "showInScreenRecordings": false },
@@ -155,6 +164,45 @@ impl ConfigStore {
         }
         if let Some(tts) = d.get_mut("tts") {
             strip_key(tts);
+        }
+        // Never expose OAuth tokens or API keys to the renderer; keep only connection status.
+        if let Some(intg) = d.pointer_mut("/integrations").and_then(|v| v.as_object_mut()) {
+            let has_ck = intg
+                .get("composioApiKey")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            intg.insert("hasComposioApiKey".into(), json!(has_ck));
+            intg.remove("composioApiKey");
+            if let Some(cb) = intg.get_mut("connectBridge").and_then(|v| v.as_object_mut()) {
+                let has_tok = cb
+                    .get("accessToken")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+                cb.clear();
+                cb.insert("connected".into(), json!(has_tok));
+            }
+            if let Some(apps) = intg.get_mut("apps").and_then(|v| v.as_object_mut()) {
+                for (_, app_val) in apps.iter_mut() {
+                    if let Some(obj) = app_val.as_object_mut() {
+                        for secret_key in ["token", "accessToken", "refreshToken", "clientSecret"] {
+                            obj.remove(secret_key);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(sp) = d.pointer_mut("/integrations/spotify").and_then(|v| v.as_object_mut()) {
+            for k in ["accessToken", "refreshToken", "clientId"] {
+                if let Some(v) = sp.get(k) {
+                    let present = v.as_str().map(|s| !s.is_empty()).unwrap_or(false);
+                    sp.insert(format!("has{}{}", &k[..1].to_uppercase(), &k[1..]), json!(present));
+                }
+            }
+            sp.remove("accessToken");
+            sp.remove("refreshToken");
+            sp.remove("clientId");
         }
         if let Some(obj) = d.as_object_mut() {
             obj.insert("ollamaInstalled".to_string(), json!(crate::ollama::is_available(&self.data)));

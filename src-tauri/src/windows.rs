@@ -100,10 +100,20 @@ pub fn notch_expanded_bounds(b: Bounds) -> Bounds {
 
 pub fn set_notch_expanded(app: &AppHandle, expanded: bool) {
     let b = primary_bounds(app);
-    let bb = if expanded { notch_expanded_bounds(b) } else { notch_collapsed_bounds(b) };
     if let Some(notch) = app.get_webview_window("notch") {
         strip_dwm_frame(&notch);
-        place(&notch, bb);
+        if expanded {
+            // Only expand from collapsed size; never shrink an already-larger view
+            // (e.g. Integrations 356x340, Now Playing 388x262, Quick Ask 660x238).
+            let scale = notch.scale_factor().unwrap_or(1.0);
+            let cur = notch.inner_size().ok().map(|s| (s.width as f64 / scale, s.height as f64 / scale));
+            let base = notch_expanded_bounds(b);
+            let w = cur.map(|(cw, _)| cw.max(base.w)).unwrap_or(base.w).min(b.w);
+            let h = cur.map(|(_, ch)| ch.max(base.h)).unwrap_or(base.h).min((b.h - 20.0).max(60.0));
+            place(&notch, Bounds { x: (b.x + (b.w - w) / 2.0).round(), y: b.y, w, h });
+        } else {
+            place(&notch, notch_collapsed_bounds(b));
+        }
     }
 }
 

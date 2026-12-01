@@ -766,6 +766,45 @@ pub fn tap_key(combo: &str) -> Result<(), String> {
     }
 }
 
+// Send a system media / volume key directly via SendInput. Controls whatever
+// audio app owns the media session (Spotify, browser, etc.) without a window.
+#[cfg(windows)]
+pub fn media_key(action: &str) -> Result<String, String> {
+    let vk: u16 = match action.trim().to_lowercase().as_str() {
+        "playpause" | "play" | "pause" | "toggle" => 0xB3,
+        "next" | "skip" => 0xB0,
+        "prev" | "previous" | "back" => 0xB1,
+        "stop" => 0xB2,
+        "volup" | "volumeup" => 0xAF,
+        "voldown" | "volumedown" => 0xAE,
+        "mute" | "volumemute" => 0xAD,
+        other => return Err(format!("Unknown media action: {}", other)),
+    };
+    unsafe {
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: KEYBD_EVENT_FLAGS(0), time: 0, dwExtraInfo: 0 },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 },
+                },
+            },
+        ];
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+    Ok(format!("media:{}", action))
+}
+
+#[cfg(not(windows))]
+pub fn media_key(_action: &str) -> Result<String, String> {
+    Err("Media keys are only supported on Windows".into())
+}
+
 pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
     let (ox, oy, w, h) = monitor_origin_and_size();
     match tool {
@@ -1016,6 +1055,11 @@ pub fn open_target(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "error: say what to open".into();
+    }
+    // Already running? Switch to it (restoring from the tray if hidden) — never relaunch,
+    // which re-runs updaters/splash screens (Discord) or spawns duplicate windows.
+    if let Some(focused) = crate::apps::focus_if_running(trimmed) {
+        return focused;
     }
     let (resolved, canon) = resolve_known_site_or_canonical(trimmed);
 

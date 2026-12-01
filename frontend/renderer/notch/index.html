@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https://i.scdn.co https://*.scdn.co https://mosaic.scdn.co https://logos.composio.dev;" />
   <title>pip presence</title>
   <link rel="stylesheet" href="../shared/theme.css" />
   <link rel="stylesheet" href="notch.css" />
@@ -19,27 +19,61 @@
     </button>
     <span class="glow-line" aria-hidden="true"></span>
 
+    <!-- Voice visualizer: pill opens into a compact notch while talking -->
+    <div id="voiceViz" class="voice-viz" aria-hidden="true"></div>
+
     <!-- Expanded panel -->
     <div id="panel" class="panel" inert>
       <header class="panel-head">
         <div class="head-left">
           <span id="headStatusCircle" class="status-circle" data-state="idle" role="img" aria-label="pip status">
+            <span class="status-circle-aura" aria-hidden="true"></span>
+            <span class="status-circle-ring" aria-hidden="true"></span>
             <span class="status-circle-dot" aria-hidden="true"></span>
           </span>
+          <button id="headBackBtn" class="head-back" type="button" title="Back" aria-label="Back" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
         </div>
         <div id="panelToast" class="panel-toast" hidden></div>
         <div class="head-tools">
-          <button id="openChatHead" class="icon-btn" title="conversations" aria-label="open conversations">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/></svg>
+          <button id="openChatHead" class="icon-btn ico-chat" title="conversations" aria-label="open conversations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path class="chat-bubble" d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/>
+              <g class="chat-dot-wrap d1"><circle class="chat-dot" cx="6" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
+              <g class="chat-dot-wrap d2"><circle class="chat-dot" cx="12" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
+              <g class="chat-dot-wrap d3"><circle class="chat-dot" cx="18" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
+            </svg>
           </button>
-          <button id="askClipHead" class="icon-btn" title="ask clipboard" aria-label="ask about clipboard">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M9 13h6M9 17h4"/></svg>
+          <button id="openIntegrations" class="icon-btn ico-intg" title="integrations" aria-label="open integrations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <g class="intg-plus"><path d="M12 5.5v13M5.5 12h13"/></g>
+              <circle class="intg-spark s1" cx="6" cy="6" r="1.2" fill="currentColor" stroke="none"/>
+              <circle class="intg-spark s2" cx="18" cy="6" r="1.2" fill="currentColor" stroke="none"/>
+              <circle class="intg-spark s3" cx="6" cy="18" r="1.2" fill="currentColor" stroke="none"/>
+              <circle class="intg-spark s4" cx="18" cy="18" r="1.2" fill="currentColor" stroke="none"/>
+            </svg>
           </button>
-          <button id="openSettings" class="icon-btn" title="settings" aria-label="open settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/><circle cx="11.5" cy="12" r="3"/></svg>
+          <button id="nowPlayingBtn" class="icon-btn np-btn ico-music" title="now playing" aria-label="now playing">
+            <svg class="np-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <g class="music-note"><path d="M9 17.5V6l9.5-1.8v10.3"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16" cy="15.5" r="2.5"/></g>
+              <line class="music-bar b1" x1="4" y1="9" x2="4" y2="12"/>
+              <line class="music-bar b2" x1="20.5" y1="7" x2="20.5" y2="12"/>
+              <line class="music-bar b3" x1="12.5" y1="18.5" x2="12.5" y2="21"/>
+            </svg>
+            <span class="np-thumb" aria-hidden="true"></span>
           </button>
-          <button id="quitApp" class="icon-btn" title="quit pip" aria-label="quit pip">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+          <button id="openSettings" class="icon-btn ico-gear" title="settings" aria-label="open settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path class="gear-teeth" d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/>
+              <circle class="gear-core" cx="11.5" cy="12" r="3"/>
+            </svg>
+          </button>
+          <button id="quitApp" class="icon-btn ico-power" title="quit pip" aria-label="quit pip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path class="pwr-stem" d="M12 3v8"/>
+              <path class="pwr-arc" d="M6.3 6.8a8 8 0 1 0 11.4 0"/>
+            </svg>
           </button>
         </div>
       </header>
@@ -93,14 +127,94 @@
         <!-- Quick ask: inline prompt + streaming reply without opening Conversations -->
         <div class="view quick-view" data-view="quick" hidden>
           <form id="quickForm" class="quick-bar" autocomplete="off">
-            <button id="quickBackBtn" class="quick-back" type="button" title="Back" aria-label="Back">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-            </button>
             <input id="quickInput" class="quick-input" type="text" placeholder="ask pip anything… (Enter to send · Esc to close)" />
             <button id="quickSend" class="quick-btn primary" type="submit">Ask</button>
             <button id="quickOpenChat" class="quick-btn" type="button" hidden>Open in chat</button>
           </form>
           <div id="quickReply" class="quick-reply" aria-live="polite"></div>
+        </div>
+
+        <!-- Integrations: compact HeyClicky-style connect list -->
+        <div class="view intg-view" data-view="integrations" hidden>
+          <div class="intg-top">
+            <span class="intg-title">Integrations</span>
+            <input id="intgSearch" class="intg-search" type="search" placeholder="Search…" aria-label="Search integrations" />
+          </div>
+
+          <div class="intg-list">
+            <!-- Spotify — one-click connect -->
+            <div class="intg-card" data-intg="spotify">
+              <div class="intg-row">
+                <span class="intg-logo spotify" aria-hidden="true">
+                  <img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" />
+                </span>
+                <div class="intg-meta">
+                  <b>Spotify</b>
+                  <small id="spotifyStatusText">Play, pause &amp; skip by voice — one click</small>
+                </div>
+                <button id="spotifyConnectBtn" class="intg-btn" type="button">Connect</button>
+              </div>
+              <details class="intg-adv" id="spotifyAdv">
+                <summary>Other ways to connect</summary>
+                <small class="intg-hint">Connect runs pip's own hidden Spotify player (shows up as “pip” in Spotify Connect; needs Premium). Prefer your Spotify app instead?</small>
+                <button id="spotifyDesktopBtn" class="intg-btn ghost" type="button">Use the Spotify app</button>
+                <small class="intg-hint">Optional. Lets pip play any song by name without opening Spotify.</small>
+                <button id="spotifySignInBtn" class="intg-btn signin" type="button">Sign in with Spotify</button>
+                <div class="intg-cid" id="spotifyCidRow">
+                  <input id="spotifyClientId" class="intg-input" type="text" spellcheck="false" autocomplete="off" placeholder="Spotify Client ID" />
+                  <button id="spotifyCidSave" class="intg-btn ghost" type="button">Save</button>
+                </div>
+                <small class="intg-hint" id="spotifyHint">Spotify only lets each app sign in a few test users, so account sign-in needs your own free app: developer.spotify.com → Create app → redirect URI <b>http://127.0.0.1:8899/callback</b> → paste its Client ID here.</small>
+              </details>
+            </div>
+
+            <!-- The rest of the catalog is rendered into #intgCatalog by notch.js -->
+            <div id="intgCatalog"></div>
+          </div>
+        </div>
+
+        <!-- Now Playing: full-bleed Dynamic-Island media player -->
+        <div class="view np-view" data-view="nowplaying" hidden>
+          <div class="np-backdrop" id="npBackdrop" aria-hidden="true"></div>
+          <div class="np-hero">
+            <div class="np-cover" id="npCover" aria-hidden="true">
+              <div class="np-vinyl"><span class="np-vinyl-core"></span></div>
+            </div>
+            <div class="np-info">
+              <div class="np-info-top">
+                <b id="npTrack" class="np-track">Nothing playing</b>
+                <span class="np-eq" id="npEq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              </div>
+              <small id="npArtist" class="np-artist">Open Spotify to sync playback</small>
+              <button id="npGoConnect" class="np-connect-pill" type="button" hidden>Connect Spotify</button>
+            </div>
+          </div>
+          <div class="np-progress-row" id="npProgressRow">
+            <span id="npTimeCur" class="np-time">0:00</span>
+            <div class="np-bar"><span id="npProgressFill" class="np-bar-fill"></span></div>
+            <span id="npTimeDur" class="np-time">0:00</span>
+          </div>
+          <div class="np-controls">
+            <button id="npLoop" class="np-ctl np-loop" type="button" title="Loop" aria-label="Loop">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span class="np-loop-one" aria-hidden="true">1</span>
+            </button>
+            <div class="np-transport">
+              <button id="npPrev" class="np-ctl np-skip" type="button" title="Previous" aria-label="Previous">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5.5h2.2v13H6zM19.5 5.5v13L9.5 12z"/></svg>
+              </button>
+              <button id="npPlay" class="np-ctl np-main" type="button" title="Play / pause" aria-label="Play or pause">
+                <svg class="np-play-ico" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6L19.2 12z"/></svg>
+                <svg class="np-pause-ico" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>
+              </button>
+              <button id="npNext" class="np-ctl np-skip" type="button" title="Next" aria-label="Next">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 5.5H18v13h-2.2zM4.5 5.5 14.5 12l-10 6.5z"/></svg>
+              </button>
+            </div>
+            <button id="npSpotifyShortcut" class="np-ctl np-sp" type="button" title="Spotify connection" aria-label="Spotify connection">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.62.62 0 0 1-.86.21c-2.35-1.44-5.3-1.76-8.79-.96a.62.62 0 1 1-.28-1.21c3.81-.87 7.08-.5 9.72 1.11.3.18.39.57.21.85zm1.23-2.73a.78.78 0 0 1-1.07.26c-2.69-1.65-6.79-2.13-9.97-1.17a.78.78 0 1 1-.45-1.49c3.63-1.1 8.15-.56 11.24 1.33.37.22.48.7.25 1.07zm.11-2.85C14.73 8.9 9.1 8.72 5.86 9.7a.93.93 0 1 1-.54-1.78c3.72-1.13 9.94-.91 13.86 1.41a.93.93 0 1 1-.95 1.6z"/></svg>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -121,6 +235,7 @@
   <script src="../shared/pixel-pet.js"></script>
   <script src="../shared/cards.js"></script>
   <script src="../shared/earcons.js"></script>
+  <script src="../shared/brand-icons.js"></script>
   <script src="pet.js"></script>
   <script src="notch.js"></script>
 </body>

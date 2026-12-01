@@ -49,6 +49,10 @@ END-TO-END EXAMPLE — \"open Notepad and write a grocery list\": (1) call `open
 - For multi-button tasks (e.g. Calculator `7`, `*`, `8`, `=`), first `focus` (or `open`) Calculator, call `ui_click` for each button (`\"7\"`, `\"*\"`, `\"8\"`, `\"=\"`), read the live display value from `[Active Window Controls]` or `ui_list`, and report the exact calculated result! \
 - Only use raw coordinate `click(x, y)` or `drag(fromX, fromY, toX, toY)` when a visual/canvas control has no label in `ui_list` or `screen_text`, anchoring your `0..1` coordinates to `[Active Window Controls]`, `screen_text`, and the `0.1..0.9` ruler ticks. Use `clipboard` (`read` / `write`) to inspect copied text or place text on the clipboard cleanly.\n\
 7. POINTING AT SOMETHING ON SCREEN: when you show the user WHERE something is, ALWAYS use the `point` tool with the control's visible text/label — it finds the real control via UIA/OCR and lands the arrow + pulsing ring exactly on it as the mascot glides there. Do NOT use `draw` with guessed 0..1 coordinates to indicate a real UI element — the arrow will miss. Use `draw` only for free-form annotation where there is no specific control to locate. If `point` reports the target was not found, call `screen_text` to read the exact label and try `point` again; if it still cannot be found, tell the user plainly instead of pointing at a guess.\n\
+8. CONNECTED INTEGRATIONS (Notion, Gmail, Slack, Linear, GitHub, etc.): an app listed under `Connected integrations` can be driven in the background with `integration` — first `list_actions` to see the EXACT tools that connection exposes, then `run`. A connection is often narrower than the app (e.g. the Discord connection is a server BOT: no personal DMs, can't post as the user). If no listed action covers the request, don't claim it worked — use the desktop app instead.\n\
+9. APPS ALREADY OPEN: the system prompt lists the apps that have windows open right now. Never re-launch one of those — `open` on a running app only switches to it, and `focus` does the same. Check that list before deciding to open anything.\n\
+10. DISCORD: to write/read messages as the user (DMs, group chats, server channels) use the `discord` tool — it works the real desktop client. \"Send X in this chat\" = `discord` send with `message` and NO `to` (it types into the chat already open). \"Message Sam\" = send with `to:\"Sam\"`, `kind:\"dm\"`; a server channel = `kind:\"channel\"`. Use `read` to see what people said before replying. Never use open+click+type sequences for Discord.\n\
+11. MICROSOFT OFFICE (Word, Excel, PowerPoint, Outlook): use the `office` tool, never screen clicking/typing. It edits the document the user already has open; call `status` first to see what's open. Write real, complete content (full paragraphs, real numbers, real formulas), format it (headings, bold header rows, charts, slide layouts), and save when asked. For anything the structured actions don't cover, use action `script` with the live COM objects. Outlook `draft` only opens the email — the user presses Send.\n\
 Keep spoken replies concise: one short sentence before acting, one short sentence when done.";
 
 pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. When you need to, emit exactly one ```pip-pc``` fenced block holding a JSON array of tool calls (and a short plain sentence outside the block saying what you're doing). Tools:\n\
@@ -62,7 +66,9 @@ pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. Wh
 - {\"tool\":\"clipboard\",\"action\":\"read|write\",\"text\":\"...\"} — read or write Windows clipboard text.\n\
 - {\"tool\":\"open\",\"target\":\"https://www.youtube.com\"} — open an app by name, a website name (\"YouTube\"), a URL, or a file/folder path.\n\
 - {\"tool\":\"focus\",\"app\":\"chrome\"} — bring an open window to the front. {\"tool\":\"windows\"} lists open windows.\n\
-- {\"tool\":\"navigate\",\"app\":\"Discord\",\"target\":\"username\"} — find and open a named person/channel/page inside an app.\n\
+- {\"tool\":\"navigate\",\"app\":\"Settings\",\"target\":\"Bluetooth\"} — find and open a named page/control inside an app. Apps that are already open are switched to, never relaunched.\n\
+- {\"tool\":\"discord\",\"action\":\"send|draft|read|goto|search\",\"to\":\"name (omit = the chat open now)\",\"kind\":\"dm|channel|server\",\"message\":\"...\"} — act in the Discord desktop app as the user.\n\
+- {\"tool\":\"office\",\"app\":\"word|excel|powerpoint|outlook\",\"action\":\"status|read|write|table|add_slide|chart|save|...\"} — full Word/Excel/PowerPoint/Outlook control on the open document (call status first).\n\
 - {\"tool\":\"click_text\",\"text\":\"New Project\"} — click visible text anywhere on screen. {\"tool\":\"screen_text\"} lists visible text with positions.\n\
 - {\"tool\":\"ui_list\"} / {\"tool\":\"ui_click\",\"name\":\"Save\"} / {\"tool\":\"ui_type\",\"name\":\"Search\",\"text\":\"...\"} — named UI Automation controls of the front window.\n\
 - {\"tool\":\"board\",\"shapes\":[{\"op\":\"box\",\"at\":[0.1,0.25],\"size\":[0.22,0.14],\"color\":\"blue\",\"label\":\"Stage 1\",\"title\":\"Topic\"},{\"op\":\"arrow\",\"from\":[0.32,0.32],\"to\":[0.42,0.32],\"color\":\"peach\",\"label\":\"flows to\"},{\"op\":\"box\",\"at\":[0.42,0.25],\"size\":[0.22,0.14],\"color\":\"purple\",\"label\":\"Stage 2\"}]} — draw an animated diagram on the whiteboard.\n\
@@ -83,7 +89,30 @@ pub const EXTRA_TOOLS: &str = "\n\nAdditional tools in pip-pc JSON arrays:\n\
 {\"tool\":\"game_knowledge\",\"query\":\"Minecraft\"} reads a matching profile from the 50-game library; query \"list\" lists titles. A profile match does not verify screen identity.\n\
 {\"tool\":\"browser\",\"action\":\"tabs|open|observe|extract|click|keep|finish|close\",\"url\":\"https://...\",\"tabId\":1,\"ref\":\"h-1\",\"why\":\"result\"} reads web pages in the background and tracks tabs; `click` opens that snapshot link's URL in the user's browser. It cannot see or click inside the browser window on screen.\nTo click something the user can SEE on screen in their browser (a YouTube video, a search result, a button) use click_text with its visible text — for a long title pass the first several words as shown on screen (titles are often truncated with \"…\").\n\
 {\"tool\":\"memory\",\"action\":\"search\",\"query\":\"...\"} searches saved project memories.\n\
-{\"tool\":\"routine\",\"action\":\"create|list|pause|remove|run\",\"name\":\"...\",\"prompt\":\"...\",\"schedule\":\"every day at 09:00\"} manages scheduled routines.";
+{\"tool\":\"routine\",\"action\":\"create|list|pause|remove|run\",\"name\":\"...\",\"prompt\":\"...\",\"schedule\":\"every day at 09:00\"} manages scheduled routines.\n\
+{\"tool\":\"spotify\",\"action\":\"play|pause|next|previous|now\",\"query\":\"song or artist\"} controls Spotify in the background WITHOUT opening or focusing its window; `play` with a query plays that exact song, `play` with no query resumes. Use this (never the open/focus/click tools) whenever the user wants music played, paused, or skipped on Spotify.\n\
+{\"tool\":\"integration\",\"action\":\"list_connected|list_actions|run\",\"app\":\"github|gmail|notion|obsidian|slack|...\",\"tool_action\":\"...\",\"arguments\":{}} runs real actions on any connected app.";
+
+const OFFICE_SCHEMA: &str = r#"{ "type": "object", "properties": {
+  "app": { "type": "string", "enum": ["word", "excel", "powerpoint", "outlook"] },
+  "action": { "type": "string" },
+  "path": { "type": "string", "description": "File path (~ = home). Saving a new file without a path goes to Documents." },
+  "text": { "type": "string" }, "style": { "type": "string" }, "bold": { "type": "boolean" }, "italic": { "type": "boolean" },
+  "size": { "type": "number" }, "font": { "type": "string" }, "color": { "type": "string" }, "fill": { "type": "string" },
+  "align": { "type": "string", "enum": ["left", "center", "right", "justify"] },
+  "at": { "type": "string", "enum": ["end", "cursor"] }, "find": { "type": "string" }, "replace": { "type": "string" },
+  "cells": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Word table rows" },
+  "values": { "type": "array", "items": { "type": "array", "items": { "type": "string" } }, "description": "Excel rows; numbers as plain strings, formulas start with =" },
+  "sheet": { "type": "string" }, "range": { "type": "string", "description": "A1-style range, e.g. A1 or B2:D20" },
+  "key": { "type": "string" }, "descending": { "type": "boolean" },
+  "bold_header": { "type": "boolean" }, "number_format": { "type": "string" }, "borders": { "type": "boolean" }, "autofit": { "type": "boolean" },
+  "chart_type": { "type": "string" }, "title": { "type": "string" }, "body": { "type": "array", "items": { "type": "string" } }, "notes": { "type": "string" },
+  "layout": { "type": "string" }, "slide": { "type": "integer" }, "image": { "type": "string" },
+  "to": { "type": "string" }, "cc": { "type": "string" }, "subject": { "type": "string" }, "start": { "type": "string" },
+  "minutes": { "type": "integer" }, "location": { "type": "string" },
+  "count": { "type": "integer" }, "index": { "type": "integer" }, "days": { "type": "integer" },
+  "script": { "type": "string", "description": "PowerShell for action=script" }
+}, "required": ["app", "action"] }"#;
 
 fn shape_item_schema() -> Value {
     json!({
@@ -230,6 +259,14 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["add", "save", "search", "list"] }, "fact": { "type": "string" }, "query": { "type": "string" } }, "required": [] })),
         ("routine", "Create, list, pause, remove, or run a recurring local scheduled routine (`action: \"create\"`, `name`, `prompt`, `schedule` like \"every day at 08:30\").",
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["create", "list", "pause", "remove", "run"] }, "id": { "type": "string" }, "name": { "type": "string" }, "prompt": { "type": "string" }, "schedule": { "type": "string" } }, "required": ["action"] })),
+        ("spotify", "Control Spotify silently in the background without opening or focusing its window. `play` with a `query` plays that song (or opens Spotify search if only the desktop app is linked, then click the top result), `play` without a query resumes, plus pause/next/previous/now. ALWAYS use this instead of open/click/key tools for music on Spotify.",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["play", "pause", "next", "previous", "now"] }, "query": { "type": "string", "description": "Song and/or artist to play" } }, "required": ["action"] })),
+        ("discord", "Drive the Discord DESKTOP app like a person would — works for DMs, group chats, server channels, anything the user can see. Reuses the open Discord window (restores it from the tray; never relaunches). `send`: type `message` and press Enter — with `to` it first jumps there via the quick switcher (`kind`: dm|channel|voice|server sets the @/#/!/* prefix); WITHOUT `to` it writes into the chat that is open right now (\"this chat\"). `draft` types without sending. `read` returns the visible messages (optionally after jumping `to`). Also goto, search (`query`), edit_last, mute, deafen, mark_read, unread. Prefer this over open/click/type for anything in Discord.",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["open", "goto", "send", "draft", "read", "search", "edit_last", "mute", "deafen", "mark_read", "unread"] }, "to": { "type": "string", "description": "Person, channel, or server name exactly as shown in Discord. Omit to use the chat that is already open." }, "kind": { "type": "string", "enum": ["dm", "channel", "voice", "server", "any"] }, "message": { "type": "string", "description": "Message text; newlines stay in one message" }, "query": { "type": "string" } }, "required": ["action"] })),
+        ("office", "Full control of Microsoft Word, Excel, PowerPoint and Outlook through Office's own automation — works in the background and edits the document the user ALREADY has open (opens Office only if it isn't running). Always start with `status` to see what's open. Word: new, open(path), read, write(text, style heading1|heading2|heading3|title|subtitle|normal|bullet|numbered|quote, bold, italic, size, font, color #hex, align, at end|cursor), replace(find, replace), table(cells), page_break, save(path .docx/.pdf/.txt). Excel: new, open, read(sheet, range), write(range start cell, values 2D — strings starting with = are formulas, bold_header), add_sheet(sheet), chart(range, chart_type column|bar|line|pie|scatter|area|doughnut, title), format(range, bold, fill #hex, color #hex, number_format, borders, autofit), sort(range, key, descending), save(path .xlsx/.csv/.pdf). PowerPoint: new, open, read, add_slide(title, body array of bullets, notes, layout title|content|two_column|title_only|blank, image path), set_text(slide, title, body), image(slide, image), delete_slide(slide), theme(path), goto(slide), present(slide), next, previous, end_show, save(path .pptx/.pdf). Outlook: status, inbox(count), read(index), calendar(days), draft(to, subject, body — opens for the user to send), event(subject, start, minutes, location). Anything else: action `script` with PowerShell `script` using the live COM objects ($w/$doc Word, $x/$wb/$ws Excel, $p/$pres PowerPoint, $o/$ns Outlook).",
+            serde_json::from_str(OFFICE_SCHEMA).unwrap_or_else(|_| json!({ "type": "object" }))),
+        ("integration", "Use any app the user connected in Integrations (Gmail, GitHub, Notion, Linear, Slack, Google Calendar/Drive/Docs, Obsidian, Discord, Todoist, Jira, HubSpot, etc.). Call `list_connected` to see connected apps, `list_actions` with `app` to discover available tool slugs, or `run` with `app`, `tool_action`, and `arguments`.",
+            json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["list_connected", "list_actions", "run"] }, "app": { "type": "string", "description": "App name or slug e.g. github, gmail, notion, slack, obsidian" }, "tool_action": { "type": "string", "description": "Action slug from list_actions (or list/search/read/write/repos/issues/send/tasks)" }, "arguments": { "type": "object", "description": "Arguments JSON object for the action" } }, "required": ["action"] })),
         ("draw", "Draw colorful hand-painted marks and sketches directly over the user's real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 screen coords). Example shapes: [{\"op\":\"box\",\"at\":[0.2,0.3],\"size\":[0.25,0.14],\"color\":\"blue\",\"label\":\"Active Input\"},{\"op\":\"arrow\",\"from\":[0.45,0.37],\"to\":[0.6,0.37],\"color\":\"peach\",\"label\":\"routes to\"}].",
             json!({ "type": "object", "properties": { "shapes": { "type": "array", "description": "Shapes to draw over the screen", "items": item_schema.clone() } }, "required": ["shapes"] })),
         ("point", "Point at a UI control or text on screen with an arrow and pulsing ring (using UIA/OCR plus optional 0..1 x/y fallback).",
@@ -276,6 +313,12 @@ fn select_schema_defs(is_agent: bool, hint: Option<&str>) -> Vec<(&'static str, 
     let is_web_or_file = regex::Regex::new(r"(?i)\b(file|folder|dir|directory|read|write|save|list|run|cmd|command|powershell|terminal|code|build|search|web|url|http|browser|website|research|compare|summarize|analyze|report|draft|background|parallel|job|task|routine|schedule|remind|skill|memory|remember|youtube|google|github|reddit)\b|https?://")
         .unwrap()
         .is_match(&lower);
+    let is_music = regex::Regex::new(r"(?i)\b(spotify|music|songs?|tracks?|playlists?|albums?|artists?|play(?:ing)?|pause|resume|skip|next\s+song|previous\s+song|loop|repeat)\b")
+        .unwrap()
+        .is_match(&lower);
+    let is_integration = regex::Regex::new(r"(?i)\b(gmail|email|inbox|mail|calendar|meeting|event|github|gitlab|repo|pull\s+request|issue|notion|obsidian|vault|linear|jira|confluence|slack|discord|trello|todoist|asana|clickup|airtable|hubspot|salesforce|stripe|supabase|drive|docs|sheets|zoom|dropbox|zendesk|canva|figma|miro|monday|coda|basecamp|attio|webflow|intercom|paypal|square|sentry|klaviyo|brevo|mailchimp|contentful|fireflies|wix|posthog|zapier|whatsapp|outlook|teams|vercel|hugging|connected\s+apps?|integrations?|messages?|dms?|channels?|pages?)\b")
+        .unwrap()
+        .is_match(&lower);
 
     // Pure whiteboard/diagram turn: send only a tiny focused toolset (~85% fewer tool tokens)
     if is_board && !is_screen && !is_pc && !is_game {
@@ -284,7 +327,7 @@ fn select_schema_defs(is_agent: bool, hint: Option<&str>) -> Vec<(&'static str, 
     }
 
     let mut keep: std::collections::HashSet<&'static str> =
-        ["open", "focus", "windows", "screen", "wait", "memory", "job"].into_iter().collect();
+        ["open", "focus", "windows", "screen", "wait", "memory", "job", "integration"].into_iter().collect();
 
     if is_board {
         keep.insert("board");
@@ -311,6 +354,20 @@ fn select_schema_defs(is_agent: bool, hint: Option<&str>) -> Vec<(&'static str, 
     if is_game {
         keep.insert("game_observe");
         keep.insert("game_knowledge");
+    }
+    if is_music {
+        for t in ["spotify", "click_text", "screen_text"] {
+            keep.insert(t);
+        }
+    }
+    if is_integration {
+        keep.insert("integration");
+    }
+    if regex::Regex::new(r"(?i)\bdiscord|\b(dms?|server|channel|chat)\b").unwrap().is_match(&lower) {
+        keep.insert("discord");
+    }
+    if regex::Regex::new(r"(?i)\b(word|excel|power\s?point|outlook|office|docx?|xlsx?|pptx?|spreadsheet|workbook|worksheet|slides?|deck|presentation|document|essay|letter|resume|cv|invoice|budget|formula|cells?|columns?|rows?|chart|inbox|e-?mails?|calendar)\b").unwrap().is_match(&lower) {
+        keep.insert("office");
     }
 
     defs.retain(|(n, _, _)| keep.contains(n));
@@ -351,7 +408,7 @@ pub fn anthropic_tools_for(is_agent: bool, hint: Option<&str>) -> Value {
 }
 
 pub fn needs_tools(text: &str) -> bool {
-    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|cursor|pointer|mouse|hover(?:ing)?|drag|scroll|clipboard|copy|click|press|tap|select|toggle|check|button|menu|tab|bar|icon|field|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening|under)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
+    let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|music|songs?|playlists?|albums?|play(?:ing)?|pause|resume|skip|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|gmail|linear|jira|confluence|trello|todoist|asana|clickup|airtable|hubspot|salesforce|stripe|supabase|gitlab|zoom|dropbox|zendesk|canva|figma|miro|monday|coda|basecamp|attio|webflow|intercom|paypal|square|sentry|klaviyo|brevo|mailchimp|contentful|fireflies|wix|posthog|zapier|whatsapp|outlook|teams|vercel|integrations?|connected|messages?|dms?|channels?|pages?|word|excel|power\s?point|office|docx?|xlsx?|pptx?|spreadsheets?|workbook|slides?|deck|presentation|documents?|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|cursor|pointer|mouse|hover(?:ing)?|drag|scroll|clipboard|copy|click|press|tap|select|toggle|check|button|menu|tab|bar|icon|field|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|make|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening|under)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
     re.is_match(text)
 }
 
@@ -384,7 +441,7 @@ pub fn is_short_board_followup(text: &str) -> bool {
 }
 
 pub fn is_desktop_tool(name: &str) -> bool {
-    ["click", "move", "drag", "type", "key", "scroll", "open", "focus", "navigate", "ui_click", "ui_type", "click_text"].contains(&name)
+    ["click", "move", "drag", "type", "key", "scroll", "open", "focus", "navigate", "ui_click", "ui_type", "click_text", "discord"].contains(&name)
 }
 
 pub fn is_mutator(name: &str, args: &Value) -> bool {
@@ -395,6 +452,14 @@ pub fn is_mutator(name: &str, args: &Value) -> bool {
     if name == "clipboard" {
         return args.get("action").and_then(|v| v.as_str()) == Some("write");
     }
+    if name == "discord" {
+        let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        return !["read", "search", "open"].contains(&act);
+    }
+    if name == "office" {
+        let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        return !["status", "read", "inbox", "calendar"].contains(&act);
+    }
     ["open", "click", "drag", "type", "key", "ui_click", "ui_type", "click_text", "scroll", "run", "power", "write", "navigate"].contains(&name)
 }
 
@@ -404,6 +469,12 @@ pub fn action_label(name: &str, args: &Value) -> String {
         "open" => format!("opening {}", s("target")),
         "focus" => format!("switching to {}", s("app")),
         "navigate" => format!("finding {} in {}", s("target"), s("app")),
+        "discord" => match s("action").as_str() {
+            "send" => if s("to").is_empty() { "messaging in Discord".into() } else { format!("messaging {} on Discord", s("to")) },
+            "read" => "reading Discord".into(),
+            a => format!("Discord: {}", a),
+        },
+        "office" => format!("{} in {}", s("action").replace('_', " "), s("app")),
         "click_text" => format!("clicking \"{}\"", s("text")),
         "ui_click" => format!("clicking {}", s("name")),
         "type" | "ui_type" => "typing".into(),
@@ -433,6 +504,18 @@ pub fn action_label(name: &str, args: &Value) -> String {
         "job" => {
             let n = s("name");
             if n.is_empty() { "starting an agent".into() } else { format!("starting an agent · {}", n) }
+        }
+        "spotify" => format!("Spotify · {}", s("action")),
+        "integration" => {
+            let app = s("app");
+            let act = s("tool_action");
+            if !app.is_empty() && !act.is_empty() {
+                format!("{} · {}", app, act)
+            } else if !app.is_empty() {
+                format!("checking {}", app)
+            } else {
+                "checking integrations".into()
+            }
         }
         "wait" => "waiting".into(),
         _ => name.to_string(),
@@ -1551,34 +1634,44 @@ async fn execute_one(
                 .unwrap_or_else(|e| format!("error: {}", e));
             json!({ "tool": tool, "ok": true, "result": out })
         }
+        "discord" => {
+            let a = args.clone();
+            tokio::task::spawn_blocking(move || crate::apps::discord(&a))
+                .await
+                .unwrap_or_else(|e| json!({ "tool": tool, "ok": false, "error": e.to_string() }))
+        }
+        "office" => {
+            let a = args.clone();
+            tokio::task::spawn_blocking(move || crate::office::run(&a))
+                .await
+                .unwrap_or_else(|e| json!({ "tool": tool, "ok": false, "error": e.to_string() }))
+        }
         "navigate" => {
             let app_name = args.get("app").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let out = tokio::task::spawn_blocking(move || {
-                let f = crate::desktop::focus_window(&app_name);
-                if f.starts_with("error:") {
-                    return f;
-                }
-                if app_name.to_lowercase().contains("discord") {
-                    let _ = crate::desktop::tap_key("ctrl+k");
-                    std::thread::sleep(std::time::Duration::from_millis(260));
-                    let _ = crate::desktop::type_text(&format!("@{}", target.trim_start_matches('@')));
-                    std::thread::sleep(std::time::Duration::from_millis(700));
-                    let _ = crate::desktop::tap_key("enter");
-                    format!("navigated toward \"{}\" in {}", target, app_name)
-                } else {
+            if app_name.to_lowercase().contains("discord") {
+                let a = json!({ "action": "goto", "to": target });
+                tokio::task::spawn_blocking(move || crate::apps::discord(&a))
+                    .await
+                    .unwrap_or_else(|e| json!({ "tool": tool, "ok": false, "error": e.to_string() }))
+            } else {
+                let out = tokio::task::spawn_blocking(move || {
+                    let f = crate::desktop::focus_window(&app_name);
+                    if f.starts_with("error:") {
+                        return f;
+                    }
                     let r = crate::desktop::ui_click(&target, "", None);
                     if r.starts_with("error:") {
                         crate::desktop::click_text(&target, 1, "left", false)
                     } else {
                         r
                     }
-                }
-            })
-            .await
-            .unwrap_or_else(|e| format!("error: {}", e));
-            let ok = !out.starts_with("error:");
-            json!({ "tool": tool, "ok": ok, "result": out })
+                })
+                .await
+                .unwrap_or_else(|e| format!("error: {}", e));
+                let ok = !out.starts_with("error:");
+                json!({ "tool": tool, "ok": ok, "result": out })
+            }
         }
         "game_knowledge" => {
             match crate::game_knowledge::lookup(args.get("query").and_then(|v|v.as_str()).unwrap_or("")) {
@@ -1737,6 +1830,37 @@ async fn execute_one(
             let secs = args.get("seconds").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.1, 10.0);
             tokio::time::sleep(std::time::Duration::from_secs_f64(secs)).await;
             json!({ "tool": tool, "ok": true, "result": format!("waited {}s", secs) })
+        }
+        "spotify" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("play").to_lowercase();
+            let query = args
+                .get("query")
+                .or_else(|| args.get("text"))
+                .or_else(|| args.get("song"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let res = match action.as_str() {
+                "pause" | "stop" => crate::spotify::pause(&app).await,
+                "next" | "skip" => crate::spotify::next(&app).await,
+                "previous" | "prev" | "back" => crate::spotify::previous(&app).await,
+                "now" | "current" | "playing" => crate::spotify::now_playing(&app).await,
+                _ => crate::spotify::play(&app, &query).await,
+            };
+            match res {
+                Ok(v) => json!({ "tool": tool, "ok": true, "result": v }),
+                Err(e) => json!({ "tool": tool, "ok": false, "error": e, "result": e }),
+            }
+        }
+        "integration" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("list_connected");
+            let target = args.get("app").and_then(|v| v.as_str()).unwrap_or("");
+            let tool_action = args.get("tool_action").and_then(|v| v.as_str()).unwrap_or("");
+            let arguments = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            match crate::integrations::run_tool(&app, action, target, tool_action, &arguments).await {
+                Ok(v) => json!({ "tool": tool, "ok": true, "result": v }),
+                Err(e) => json!({ "tool": tool, "ok": false, "error": e, "result": e }),
+            }
         }
         "run" | "run_command" | "exec" | "shell" => {
             let cmd_str = args
@@ -2186,5 +2310,34 @@ mod board_tests {
         let anth_tools = anthropic_tools_for(false, Some("explain how TCP works"));
         let last_anth = anth_tools.as_array().unwrap().last().unwrap();
         assert_eq!(last_anth["cache_control"]["type"], "ephemeral");
+
+        // Music requests reach the native spotify tool
+        for prompt in ["play blinding lights on spotify", "pause the music", "skip this song"] {
+            assert!(needs_tools(prompt), "needs_tools should fire for {:?}", prompt);
+            let tools = openai_tools_for(false, Some(prompt));
+            assert!(
+                tools.as_array().unwrap().iter().any(|t| t["function"]["name"] == "spotify"),
+                "spotify tool missing for {:?}",
+                prompt
+            );
+        }
+
+        // Connected app prompts reach the native integration tool
+        for prompt in [
+            "check my unread emails in gmail",
+            "list my github issues",
+            "search my obsidian vault",
+            "check my recent discord messages",
+            "make a notion page",
+            "what integrations do I have connected?",
+        ] {
+            assert!(needs_tools(prompt), "needs_tools should fire for {:?}", prompt);
+            let tools = openai_tools_for(false, Some(prompt));
+            assert!(
+                tools.as_array().unwrap().iter().any(|t| t["function"]["name"] == "integration"),
+                "integration tool missing for {:?}",
+                prompt
+            );
+        }
     }
 }

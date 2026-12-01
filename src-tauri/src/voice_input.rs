@@ -1,12 +1,81 @@
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-pub async fn dictate(text: &str, app: &AppHandle) -> Result<Value, String> {
-    let clean = text.trim();
-    if clean.is_empty() {
+const CLEANUP_SYSTEM: &str = "You clean up raw speech-to-text dictation. Fix capitalization, punctuation, and obvious transcription slips. Remove filler words (um, uh, er, \"like\", \"you know\") and false starts. Keep the speaker's exact wording, meaning, and language — never add, summarize, answer, explain, or translate. Output ONLY the cleaned text, with no quotes, labels, or commentary.";
+
+// Mirrors stream_chat's mock condition: true only when a usable LLM provider is configured.
+fn provider_ready(cfg: &Value) -> bool {
+    let api = cfg.get("api").cloned().unwrap_or_else(|| json!({}));
+    let pr = api.get("provider").and_then(|v| v.as_str()).unwrap_or("local");
+    let provider = if pr != "dynamic" { pr } else { "local" };
+    let slot = api.get(provider).cloned().unwrap_or_else(|| json!({}));
+    let base_url = slot
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| crate::providers::by_id(provider).map(|p| p.base_url.to_string()).unwrap_or_default());
+    let has_key = slot.get("apiKey").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+    !base_url.is_empty() && (!crate::providers::needs_key(provider) || has_key)
+}
+
+// Optional LLM cleanup of a raw transcript. Falls back to the raw text on any failure,
+// when disabled (dictation.cleanup = false), or when no provider is configured.
+async fn cleanup_text(text: &str, app: &AppHandle) -> String {
+    let raw = text.trim().to_string();
+    if raw.is_empty() {
+        return raw;
+    }
+    let cfg = app.state::<crate::state::AppState>().config.lock().raw();
+    let enabled = cfg
+        .get("dictation")
+        .and_then(|d| d.get("cleanup"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if !enabled || !provider_ready(&cfg) {
+        return raw;
+    }
+    let messages = [
+        json!({ "role": "system", "content": CLEANUP_SYSTEM }),
+        json!({ "role": "user", "content": raw }),
+    ];
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut sink = |_: &str| {};
+    match crate::llm::stream_chat(&cfg, &messages, None, None, &cancel, &mut sink).await {
+        Ok(out) => {
+            let o = out.trim();
+            if o.is_empty() {
+                raw
+            } else {
+                o.to_string()
+            }
+        }
+        Err(_) => raw,
+    }
+}
+
+pub async fn to_clipboard(text: &str, app: &AppHandle) -> Result<Value, String> {
+    if text.trim().is_empty() {
         return Ok(json!({ "ok": true, "text": "", "copied": false }));
     }
+    let cleaned = cleanup_text(text, app).await;
+    let clean = cleaned.as_str();
+    let copied = app.clipboard().write_text(clean).is_ok();
+    Ok(json!({
+        "ok": copied,
+        "text": clean,
+        "copied": copied,
+        "message": if copied { "Copied to clipboard." } else { "Could not write to clipboard." }
+    }))
+}
+
+pub async fn dictate(text: &str, app: &AppHandle) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        return Ok(json!({ "ok": true, "text": "", "copied": false }));
+    }
+    let cleaned = cleanup_text(text, app).await;
+    let clean = cleaned.as_str();
 
     let fg = crate::desktop::get_foreground_info();
     let fg_is_pip = fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false);

@@ -1064,6 +1064,170 @@ pub async fn voice_dictate(payload: Value, app: AppHandle) -> R {
 }
 
 #[tauri::command]
+pub async fn voice_clip(payload: Value, app: AppHandle) -> R {
+    let text = payload.as_str().unwrap_or("");
+    crate::voice_input::to_clipboard(text, &app).await
+}
+
+#[tauri::command]
+pub async fn spotify_connect(payload: Value, app: AppHandle) -> R {
+    let mode = payload
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| payload.get("mode").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_else(|| "desktop".to_string());
+    crate::spotify::connect(&app, &mode).await
+}
+
+#[tauri::command]
+pub fn spotify_status(app: AppHandle) -> R {
+    Ok(crate::spotify::status(&app))
+}
+
+#[tauri::command]
+pub fn spotify_disconnect(app: AppHandle) -> R {
+    Ok(crate::spotify::disconnect(&app))
+}
+
+#[tauri::command]
+pub async fn spotify_play(payload: Value, app: AppHandle) -> R {
+    let q = payload
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| payload.get("query").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
+    crate::spotify::play(&app, &q).await
+}
+
+#[tauri::command]
+pub async fn spotify_pause(app: AppHandle) -> R {
+    crate::spotify::pause(&app).await
+}
+
+#[tauri::command]
+pub async fn spotify_next(app: AppHandle) -> R {
+    crate::spotify::next(&app).await
+}
+
+#[tauri::command]
+pub async fn spotify_prev(app: AppHandle) -> R {
+    crate::spotify::previous(&app).await
+}
+
+#[tauri::command]
+pub async fn spotify_now(app: AppHandle) -> R {
+    crate::spotify::now_playing(&app).await
+}
+
+#[tauri::command]
+pub async fn spotify_repeat(payload: Value, app: AppHandle) -> R {
+    let state = payload
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| payload.get("state").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_else(|| "off".to_string());
+    crate::spotify::set_repeat(&app, &state).await
+}
+
+#[tauri::command]
+pub fn integrations_status(app: AppHandle) -> R {
+    Ok(crate::integrations::status(&app))
+}
+
+#[tauri::command]
+pub async fn integrations_set_composio_key(payload: Value, app: AppHandle) -> R {
+    let key = payload
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| payload.get("key").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
+    crate::integrations::set_composio_key(&app, &key).await
+}
+
+#[tauri::command]
+pub async fn integrations_sync(app: AppHandle) -> R {
+    crate::integrations::sync_composio(&app).await
+}
+
+#[tauri::command]
+pub async fn integrations_connect_oauth(payload: Value, app: AppHandle) -> R {
+    let slug = payload
+        .get("slug")
+        .and_then(|v| v.as_str())
+        .or_else(|| payload.as_str())
+        .unwrap_or("")
+        .to_string();
+    let name = payload
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&slug)
+        .to_string();
+    crate::integrations::connect_oauth(&app, &slug, &name).await
+}
+
+#[tauri::command]
+pub async fn integrations_connect_direct(payload: Value, app: AppHandle) -> R {
+    let slug = payload.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or(&slug).to_string();
+    let secret = payload
+        .get("secret")
+        .or_else(|| payload.get("token"))
+        .or_else(|| payload.get("path"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let extra = payload.get("extra").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    crate::integrations::connect_direct(&app, &slug, &name, &secret, &extra).await
+}
+
+#[tauri::command]
+pub async fn integrations_disconnect(payload: Value, app: AppHandle) -> R {
+    let slug = payload
+        .as_str()
+        .or_else(|| payload.get("slug").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string();
+    Ok(crate::integrations::disconnect(&app, &slug).await)
+}
+
+#[tauri::command]
+pub async fn integrations_pick_folder(app: AppHandle) -> R {
+    use tauri_plugin_dialog::DialogExt;
+    let app_c = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app_c
+            .dialog()
+            .file()
+            .set_title("Choose Obsidian vault folder")
+            .blocking_pick_folder()
+            .map(|p| p.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "path": picked.unwrap_or_default() }))
+}
+
+#[tauri::command]
+pub async fn media_control(payload: Value) -> R {
+    let action = payload
+        .as_str()
+        .map(|s| s.to_string())
+        .or_else(|| payload.get("action").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
+    let m = tokio::task::spawn_blocking(move || crate::desktop::media_key(&action))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))?;
+    Ok(json!({ "ok": true, "result": m }))
+}
+
+#[tauri::command]
+pub fn voice_level(payload: Value, app: AppHandle) -> R {
+    let level = payload.as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+    let _ = app.emit_to("notch", "voice:level", level);
+    Ok(Value::Null)
+}
+
+#[tauri::command]
 pub fn body_get(_payload: Value) -> R {
     Ok(crate::body::get_body_state())
 }

@@ -105,6 +105,26 @@
 
     onVoiceCommand: function (cb) { return on('voice:command', cb); },
     finishDictation: function (text) { return inv('voice_dictate', text); },
+    copyDictation: function (text) { return inv('voice_clip', text); },
+    spotifyStatus: function () { return inv('spotify_status'); },
+    spotifyConnect: function (mode) { return inv('spotify_connect', mode || 'desktop'); },
+    spotifyDisconnect: function () { return inv('spotify_disconnect'); },
+    spotifyPlay: function (query) { return inv('spotify_play', query); },
+    spotifyPause: function () { return inv('spotify_pause'); },
+    spotifyNext: function () { return inv('spotify_next'); },
+    spotifyPrev: function () { return inv('spotify_prev'); },
+    spotifyNow: function () { return inv('spotify_now'); },
+    spotifyRepeat: function (state) { return inv('spotify_repeat', state); },
+    integrationsStatus: function () { return inv('integrations_status'); },
+    integrationsSetComposioKey: function (key) { return inv('integrations_set_composio_key', key); },
+    integrationsSync: function () { return inv('integrations_sync'); },
+    integrationsConnectOAuth: function (slug, name) { return inv('integrations_connect_oauth', { slug: slug, name: name }); },
+    integrationsConnectDirect: function (slug, name, secret, extra) { return inv('integrations_connect_direct', { slug: slug, name: name, secret: secret, extra: extra || '' }); },
+    integrationsDisconnect: function (slug) { return inv('integrations_disconnect', slug); },
+    integrationsPickFolder: function () { return inv('integrations_pick_folder'); },
+    mediaControl: function (action) { return inv('media_control', action); },
+    emitVoiceLevel: function (level) { return inv('voice_level', level); },
+    onVoiceLevel: function (cb) { return on('voice:level', cb); },
 
     sendChat: function (threadId, text, opts) {
       opts = opts || {};

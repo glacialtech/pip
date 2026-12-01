@@ -29,6 +29,52 @@
   function createVoiceController(ctx) {
     const g = ctx.g, $ = (id) => document.getElementById(id);
     let capture = null, captureGeneration = 0, audio = null, audioUrl = null, resolvePlayback = null, manualVersion = 0;
+    let levelCtx = null, levelSrc = null, levelNode = null, levelSink = null, lastLevelAt = 0;
+    function ensureLevelCtx() {
+      const AC = root.AudioContext || root.webkitAudioContext; if (!AC) return null;
+      if (!levelCtx) { try { levelCtx = new AC(); } catch { return null; } }
+      if (levelCtx.state === 'suspended') levelCtx.resume().catch(() => {});
+      return levelCtx;
+    }
+    function startLevelTap(stream, session) {
+      stopLevelTap();
+      const ctx = ensureLevelCtx(); if (!ctx || !stream) return;
+      try {
+        levelSrc = ctx.createMediaStreamSource(stream);
+        levelNode = ctx.createScriptProcessor(1024, 1, 1);
+        levelSink = ctx.createGain(); levelSink.gain.value = 0;
+        levelSrc.connect(levelNode); levelNode.connect(levelSink); levelSink.connect(ctx.destination);
+        const vad = Boolean(session) && session.mode === 'chat';
+        const startedAt = performance.now();
+        let spoke = false, lastVoiceAt = startedAt, autostopped = false;
+        levelNode.onaudioprocess = (ev) => {
+          const buf = ev.inputBuffer.getChannelData(0);
+          let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+          const rms = Math.sqrt(sum / buf.length);
+          const level = Math.max(0, Math.min(1, Math.pow(rms * 3.4, 0.7)));
+          const now = performance.now();
+          if (now - lastLevelAt >= 33) {
+            lastLevelAt = now;
+            try { const p = g.emitVoiceLevel && g.emitVoiceLevel(level); if (p && p.catch) p.catch(() => {}); } catch {}
+          }
+          if (!vad || autostopped) return;
+          if (level > 0.2) { spoke = true; lastVoiceAt = now; }
+          else if (level > 0.12) { lastVoiceAt = now; }
+          if (spoke && now - startedAt > 600 && now - lastVoiceAt > 1200) {
+            autostopped = true;
+            try { if (current(session) && session.recording) stop(); } catch {}
+          }
+        };
+      } catch {}
+    }
+    function stopLevelTap() {
+      try { if (levelNode) levelNode.onaudioprocess = null; } catch {}
+      try { levelSrc && levelSrc.disconnect(); } catch {}
+      try { levelNode && levelNode.disconnect(); } catch {}
+      try { levelSink && levelSink.disconnect(); } catch {}
+      levelSrc = levelNode = levelSink = null;
+      try { const p = g.emitVoiceLevel && g.emitVoiceLevel(0); if (p && p.catch) p.catch(() => {}); } catch {}
+    }
     const queue = new SentenceQueue({ enabled: () => ctx.settings()?.voice?.enabled !== false && ctx.settings()?.tts?.mode === 'api', synthesize: (text) => g.speak(text), play, onError: failSpeech });
     function state(next) { g.setState(next).catch(() => {}); }
     function failSpeech(error) { stopAudio(); ctx.status('Voice unavailable — open Voice settings'); ctx.announce(error.message || 'Local speech is unavailable.', true); }
@@ -68,17 +114,18 @@
     function delta(text) { queue.delta(text); }
     function complete(text) { if (ctx.settings()?.tts?.mode === 'webspeech') return speak(text); return queue.finish(text); }
     function setMic(on, busy = false) { ctx.listening(on); $('micBtn').classList.toggle('active', on); $('micBtn').disabled = busy; $('micBtn').setAttribute('aria-pressed', String(on)); $('micBtn').setAttribute('aria-label', on ? 'Finish recording' : 'Start recording'); }
-    function current(session) { const context = ctx.context(); return capture === session && session.generation === captureGeneration && !session.discarded && (session.mode === 'dictation' || (session.navigation === context.navigation && session.composer === context.composer && session.threadId === context.threadId)); }
+    function current(session) { const context = ctx.context(); return capture === session && session.generation === captureGeneration && !session.discarded && (session.mode === 'dictation' || session.mode === 'clipboard' || (session.navigation === context.navigation && session.composer === context.composer && session.threadId === context.threadId)); }
     function release(session) { if (capture !== session) return; capture = null; setMic(false); ctx.status(''); if (!ctx.pending()) state('idle'); }
     function discard() {
       captureGeneration++; const old = capture; capture = null; setMic(false); if (!old) return;
       old.discarded = true; try { old.recognition?.abort(); } catch {} try { if (old.recorder?.state !== 'inactive') old.recorder?.stop(); } catch {}
-      old.stream?.getTracks().forEach((track) => track.stop()); ctx.status(''); if (!ctx.pending()) state('idle');
+      old.stream?.getTracks().forEach((track) => track.stop()); stopLevelTap(); ctx.status(''); if (!ctx.pending()) state('idle');
     }
     async function accept(session, text) {
       if (!current(session)) return; release(session); const value = String(text || '').trim();
       if (!value) { ctx.announce('No speech detected. Try speaking a little closer to the microphone.'); return; }
-      if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed — dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce('Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
+      if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? 'Copied to clipboard' : (r?.message || 'Could not copy to clipboard.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
+      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed — dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce('Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
       else await ctx.send(value);
     }
     async function start({ mode = 'chat', interrupt = false } = {}) {
@@ -87,14 +134,14 @@
       if (ctx.settings()?.stt?.mode === 'off') { ctx.announce('Turn on transcription in Settings → Microphone.'); return; }
       discard(); stopSpeech(); if (mode === 'chat') g.precaptureScreen?.().catch(() => {});
       const context = ctx.context(); const session = capture = { ...context, generation: ++captureGeneration, mode, recording: true, discarded: false, stream: null, recorder: null };
-      setMic(true); ctx.status(mode === 'dictation' ? 'Dictating into your previous app… release the shortcut to insert' : 'Listening… release the shortcut or click the microphone to send'); state('listening');
+      setMic(true); ctx.status(mode === 'clipboard' ? 'Listening… release the shortcut to copy the transcript' : mode === 'dictation' ? 'Dictating into your previous app… release the shortcut to insert' : 'Listening… release the shortcut or click the microphone to send'); state('listening');
       if (ctx.settings()?.stt?.mode === 'webspeech') return webSpeech(session);
       let stream;
       try {
         const deviceId = ctx.settings()?.voice?.inputDeviceId;
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) } });
         if (!current(session) || !session.recording) { stream.getTracks().forEach((track) => track.stop()); return; }
-        session.stream = stream; const chunks = [], recorder = session.recorder = new MediaRecorder(stream);
+        session.stream = stream; startLevelTap(stream, session); const chunks = [], recorder = session.recorder = new MediaRecorder(stream);
         let interimBusy = false, interimSlow = false;
         recorder.ondataavailable = async (event) => {
           if (event.data.size) chunks.push(event.data);
@@ -110,7 +157,7 @@
           finally { interimBusy = false; if (performance.now() - t0 > 2500) interimSlow = true; }
         };
         recorder.onstop = async () => {
-          stream.getTracks().forEach((track) => track.stop()); if (!current(session)) return;
+          stream.getTracks().forEach((track) => track.stop()); stopLevelTap(); if (!current(session)) return;
           session.recording = false; const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
           if (!blob.size) return release(session);
           setMic(false, true); ctx.status(session.interim ? `“${session.interim}”` : 'Transcribing with Whisper…'); state('thinking');

@@ -32,8 +32,8 @@ function placeHold() {
 }
 function startHold(x, y) {
   const rn = notch.getBoundingClientRect();
-  holdRelX = Math.max(0, Math.min(rn.width || 118, x - rn.left));
-  holdRelY = Math.max(0, Math.min(rn.height || 11, y - rn.top));
+  holdRelX = Math.max(0, Math.min(rn.width || 88, x - rn.left));
+  holdRelY = Math.max(0, Math.min(rn.height || 7, y - rn.top));
   holdStart = performance.now();
   if (!holdActive) {
     holdActive = true;
@@ -52,8 +52,8 @@ function startHold(x, y) {
 }
 function moveHold(x, y) {
   const rn = notch.getBoundingClientRect();
-  holdRelX = Math.max(0, Math.min(rn.width || 118, x - rn.left));
-  holdRelY = Math.max(0, Math.min(rn.height || 11, y - rn.top));
+  holdRelX = Math.max(0, Math.min(rn.width || 88, x - rn.left));
+  holdRelY = Math.max(0, Math.min(rn.height || 7, y - rn.top));
   if (holdRing.style.display !== 'none') placeHold();
 }
 function stopHold() {
@@ -293,6 +293,63 @@ function updateLabel() {
 
 function bump() { if (expanded) return; notch.classList.remove('bump'); void notch.offsetWidth; notch.classList.add('bump'); }
 
+let voiceActive = false, voiceClosing = false, voiceCloseTimer = null;
+let vizRaf = 0, vizBars = [], voiceLevel = 0, voiceTarget = 0;
+const VIZ_BARS = 11;
+function buildViz() {
+  const host = $('voiceViz');
+  if (!host || vizBars.length) return;
+  for (let i = 0; i < VIZ_BARS; i++) { const b = document.createElement('i'); b.className = 'voice-bar'; host.appendChild(b); vizBars.push(b); }
+}
+function stopViz() { cancelAnimationFrame(vizRaf); vizRaf = 0; for (const b of vizBars) b.style.height = '3px'; }
+function startViz() {
+  if (vizRaf) return;
+  const mid = (VIZ_BARS - 1) / 2;
+  const tick = () => {
+    voiceLevel += (voiceTarget - voiceLevel) * 0.35;
+    const speaking = currentState === 'speaking';
+    const floor = speaking ? 0.28 : 0.07;
+    const lvl = Math.max(floor, voiceLevel);
+    const t = performance.now() / 1000;
+    for (let i = 0; i < vizBars.length; i++) {
+      const falloff = 1 - Math.abs(i - mid) / mid * 0.4;
+      const wob = 0.5 + 0.5 * Math.sin(t * (5.5 + i * 1.6) + i * 1.3);
+      const spike = Math.pow(wob, 1.6);
+      const drive = currentState === 'listening' ? (0.35 + 0.65 * spike) : spike;
+      const h = 2 + lvl * falloff * drive * 23;
+      vizBars[i].style.height = h.toFixed(1) + 'px';
+    }
+    if (currentState === 'listening') voiceTarget *= 0.9;
+    vizRaf = requestAnimationFrame(tick);
+  };
+  vizRaf = requestAnimationFrame(tick);
+}
+function setVoiceLevel(lvl) {
+  if (typeof lvl !== 'number' || !isFinite(lvl)) return;
+  voiceTarget = Math.max(voiceTarget, Math.min(1, lvl));
+}
+function setVoiceMode(on) {
+  if (on === voiceActive) return;
+  voiceActive = on;
+  clearTimeout(voiceCloseTimer); voiceCloseTimer = null;
+  if (on) {
+    voiceClosing = false;
+    buildViz(); startViz();
+    if (!expanded) notch.classList.add('voice');
+    reportHitRegion();
+  } else {
+    notch.classList.remove('voice');
+    voiceClosing = true;
+    reportHitRegion();
+    const delay = notch.classList.contains('instant') ? 0 : 480;
+    voiceCloseTimer = setTimeout(() => {
+      voiceClosing = false; voiceCloseTimer = null;
+      stopViz(); voiceTarget = voiceLevel = 0;
+      reportHitRegion();
+    }, delay);
+  }
+}
+
 function showToast(payload) {
   const text = String(payload?.text || '').trim();
   if (!text) return;
@@ -338,6 +395,7 @@ function applyState(s) {
   if (!latestBody) setMascot(M.forState(currentState));
   updateLabel();
   updateStatusCircle();
+  setVoiceMode(next === 'listening' || next === 'speaking');
   if (pet) pet.setBusy(petBusy());
 }
 function applyBody(body) {
@@ -412,16 +470,26 @@ function selectTab(next, { selectAll = false, focus = true } = {}) {
   for (const b of document.querySelectorAll('.tab')) { const on = b.dataset.tab === next; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); }
   for (const v of document.querySelectorAll('.view')) v.hidden = v.dataset.view !== next;
   notch.classList.toggle('quick-active', next === 'quick');
+  notch.classList.toggle('intg-active', next === 'integrations');
+  notch.classList.toggle('np-active', next === 'nowplaying');
+  const hb = $('headBackBtn');
+  if (hb) hb.hidden = (next === 'home');
+  if (next === 'integrations') { refreshIntegrations(); refreshSpotify(); }
+  if (next === 'nowplaying') { refreshSpotify(); refreshNowPlaying(); }
   if (next === 'quick' && focus) {
     quickLocked = true;
     quickOpenedAt = Date.now();
     focusQuickInput(selectAll);
     g.setNotchFocus?.(true).then(() => focusQuickInput(selectAll)).catch(() => focusQuickInput(selectAll));
-  } else if (prev === 'quick' && quickLocked) {
+  } else if (next === 'integrations' && focus) {
+    quickLocked = true;
+    g.setNotchFocus?.(true).catch(() => {});
+  } else if ((prev === 'quick' || prev === 'integrations') && quickLocked) {
     quickLocked = false;
     g.setNotchFocus?.(false).catch(() => {});
   }
   syncQuickHeight();
+  reportHitRegion(true);
 }
 
 function renderQuickReply(text, muted = false) {
@@ -688,7 +756,11 @@ function audioStatus(status) {
 }
 
 function setInteractive(on) {
-  if (on !== interactive) { interactive = on; g.setNotchInteractive(on).catch(() => {}); }
+  if (on !== interactive) {
+    interactive = on;
+    lastSentW = 0; lastSentH = 0;
+    g.setNotchInteractive(on).then(() => { if (expanded || orbOpen) reportHitRegion(true); }).catch(() => {});
+  }
 }
 
 function setOrbOpen(on) {
@@ -735,6 +807,7 @@ function expand(on, preferredTab = null) {
     return;
   }
   expanded = on; notch.classList.remove('bump'); notch.classList.toggle('expanded', on);
+  notch.classList.toggle('voice', voiceActive && !on);
   $('presence').setAttribute('aria-expanded', String(on));
   $('presence').setAttribute('aria-label', on ? 'collapse pip' : 'expand pip');
   $('panel').inert = !on;
@@ -746,6 +819,7 @@ function expand(on, preferredTab = null) {
     const nextTab = preferredTab || (tab === 'quick' && !resumeChat ? 'home' : tab);
     selectTab(nextTab, { selectAll: preferredTab === 'quick', focus: !resumeChat });
     ensurePet(); if (pet) pet.setActive(true);
+    try { refreshNowPlaying(); } catch {}
     reportHitRegion();
   } else {
     notch.classList.remove('quick-has-reply');
@@ -827,8 +901,8 @@ $('sideMascotDock')?.addEventListener('mouseleave', () => { orbCloseTimer = setT
 $('sideMascotBtn')?.addEventListener('click', () => setOrbOpen(!orbOpen));
 notch.addEventListener('animationend', (e) => { if (e.animationName === 'bump') notch.classList.remove('bump'); });
 
-let hitRaf = 0, lastSentW = 0, lastSentH = 0;
-function reportHitRegion() {
+let hitRaf = 0, lastSentW = 0, lastSentH = 0, shrinkRegionTimer = null;
+function reportHitRegion(force = false) {
   if (!g.setNotchHitRegion || collapsing) return;
   cancelAnimationFrame(hitRaf);
   hitRaf = requestAnimationFrame(() => {
@@ -837,11 +911,24 @@ function reportHitRegion() {
 
     const quickActive = expanded && notch.classList.contains('quick-active');
     const quickReply = expanded && notch.classList.contains('quick-has-reply');
-    const targetNotchW = expanded ? (quickActive ? 660 : 480) : 118;
-    const targetNotchH = expanded ? (quickReply ? 238 : (quickActive ? 196 : 188)) : 12;
+    const intgActive = expanded && notch.classList.contains('intg-active');
+    const npActive = expanded && notch.classList.contains('np-active');
+    const voiceMode = (voiceActive || voiceClosing) && !expanded;
+    const targetNotchW = expanded ? (quickActive ? 660 : (intgActive ? 372 : (npActive ? 400 : 480))) : (voiceMode ? 74 : 88);
+    const targetNotchH = expanded ? (npActive ? 232 : (intgActive ? 356 : (quickReply ? 238 : (quickActive ? 196 : 188)))) : (voiceMode ? 32 : 8);
 
-    let maxExt = targetNotchW / 2;
-    let maxBottom = targetNotchH;
+    // Give expanded views breathing room for spring overshoot and fractional Windows DPI so rounded corners & content never clip.
+    const padW = expanded ? 16 : 0;
+    const padH = expanded ? 18 : 0;
+    let maxExt = (targetNotchW + padW) / 2;
+    let maxBottom = targetNotchH + padH;
+
+    // Also never shrink below the live rendered notch box mid-transition (prevents slicing off sides while 480px → 356px animates).
+    const nr = notch.getBoundingClientRect();
+    if (expanded && nr.width > 0 && nr.height > 0) {
+      maxExt = Math.max(maxExt, (nr.width + padW) / 2);
+      maxBottom = Math.max(maxBottom, nr.bottom + padH);
+    }
 
     if (!expanded && holdActive) {
       maxExt = Math.max(maxExt, 88);
@@ -866,7 +953,14 @@ function reportHitRegion() {
 
     const nextW = Math.ceil(maxExt * 2);
     const nextH = Math.ceil(maxBottom);
-    if (nextW <= 0 || nextH <= 0 || (nextW === lastSentW && nextH === lastSentH)) return;
+
+    // Schedule a follow-up tighten once CSS spring transition settles if live rect kept the HWND wider/taller than target.
+    clearTimeout(shrinkRegionTimer);
+    if (expanded && (nextW > targetNotchW + padW + 2 || nextH > targetNotchH + padH + 2)) {
+      shrinkRegionTimer = setTimeout(() => { shrinkRegionTimer = null; reportHitRegion(true); }, 500);
+    }
+
+    if (nextW <= 0 || nextH <= 0 || (force !== true && nextW === lastSentW && nextH === lastSentH)) return;
     lastSentW = nextW;
     lastSentH = nextH;
     g.setNotchHitRegion({ x: 0, y: 0, w: nextW, h: nextH }).catch(() => {});
@@ -976,14 +1070,480 @@ if (g.onNotchSuppressHover) {
     if (expanded && !quickLocked) expand(false);
   });
 }
-$('quickBackBtn')?.addEventListener('click', () => selectTab('home'));
+$('headBackBtn')?.addEventListener('click', () => selectTab('home'));
 $('openChatHead')?.addEventListener('click', () => { expand(false); g.focusHome(); });
+$('openIntegrations')?.addEventListener('click', () => expand(true, 'integrations'));
+
+// ── Integrations: Spotify ──────────────────────────────────────────
+let spotifyConnected = false;
+let spotifyState = { connected: false, mode: '', canSignIn: false, hasClientId: false };
+async function refreshSpotify() {
+  try {
+    const s = await g.spotifyStatus?.() || {};
+    spotifyState = s;
+    spotifyConnected = Boolean(s.connected);
+    const isAcct = spotifyConnected && (s.mode === 'account' || s.mode === 'headless');
+    const txt = $('spotifyStatusText'), btn = $('spotifyConnectBtn'), adv = $('spotifyAdv');
+    const signInBtn = $('spotifySignInBtn'), cidRow = $('spotifyCidRow'), hint = $('spotifyHint');
+    if (txt) {
+      txt.textContent = s.mode === 'headless' && spotifyConnected
+        ? ('Connected · pip player, no window' + (s.name ? ' · ' + s.name : ''))
+        : isAcct
+        ? ('Connected' + (s.name ? ' · ' + s.name : ' · Account'))
+        : (spotifyConnected
+            ? 'Connected · Spotify app'
+            : (s.headlessAvailable ? 'Plays in the background — no Spotify window (Premium)' : (s.canSignIn ? 'Ready — click Connect to sign in' : 'Play, pause & skip by voice — one click')));
+      txt.classList.toggle('ok', spotifyConnected);
+    }
+    if (btn) {
+      btn.textContent = spotifyConnected ? 'Disconnect' : 'Connect';
+      btn.classList.toggle('ghost', spotifyConnected);
+      btn.disabled = false;
+    }
+    if (adv) adv.hidden = isAcct;
+    if (signInBtn) {
+      signInBtn.disabled = false;
+      signInBtn.textContent = s.canSignIn ? 'Sign in with Spotify' : 'Sign in with Spotify';
+      signInBtn.classList.toggle('ghost', !s.canSignIn);
+    }
+    if (cidRow) cidRow.hidden = Boolean(s.canSignIn && !s.hasClientId);
+    if (hint && s.hasClientId) {
+      hint.innerHTML = 'Client ID saved. Click <b>Sign in with Spotify</b> above to link your account, or paste a new ID to replace it.';
+    }
+    const goConn = $('npGoConnect');
+    if (goConn && spotifyConnected) goConn.hidden = true;
+  } catch {}
+}
+async function runSpotifyConnect(mode, triggerBtn) {
+  if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = mode === 'desktop' ? 'Connecting…' : 'Signing in…'; }
+  try {
+    await g.spotifyConnect?.(mode);
+    refreshNowPlaying();
+  } catch (e) {
+    const msg = String((e && e.message) || e || 'Connect failed');
+    const t = $('spotifyStatusText');
+    if (mode === 'headless') {
+      // Free accounts (or a cancelled sign-in): fall back to driving the Spotify app.
+      try { await g.spotifyConnect?.('desktop'); refreshNowPlaying(); } catch {}
+      await refreshSpotify();
+      if (t) t.textContent = (/premium/i.test(msg) ? 'Background player needs Premium — using the Spotify app' : msg.replace(/^[A-Z_]+:\s*/, ''));
+      return;
+    }
+    if (/NO_CLIENT_ID/.test(msg)) {
+      const adv = $('spotifyAdv');
+      if (adv) { adv.hidden = false; adv.open = true; }
+      $('spotifyClientId')?.focus();
+      if (t) t.textContent = 'Paste a Client ID below, Save, then Sign in';
+    } else if (t) {
+      t.textContent = msg.replace(/^[A-Z_]+:\s*/, '');
+    }
+  }
+  await refreshSpotify();
+}
+$('spotifyConnectBtn')?.addEventListener('click', async () => {
+  const btn = $('spotifyConnectBtn');
+  if (spotifyConnected) {
+    try { await g.spotifyDisconnect?.(); } catch {}
+    await refreshSpotify();
+    refreshNowPlaying();
+    return;
+  }
+  const mode = spotifyState.headlessAvailable ? 'headless' : (spotifyState.canSignIn ? 'account' : 'desktop');
+  await runSpotifyConnect(mode, btn);
+});
+$('spotifyDesktopBtn')?.addEventListener('click', async () => {
+  await runSpotifyConnect('desktop', $('spotifyDesktopBtn'));
+});
+$('spotifySignInBtn')?.addEventListener('click', async () => {
+  await runSpotifyConnect('account', $('spotifySignInBtn'));
+});
+$('spotifyCidSave')?.addEventListener('click', async () => {
+  const input = $('spotifyClientId'); const id = (input && input.value || '').trim();
+  if (!id) return;
+  try { await g.setSettings?.({ integrations: { spotify: { clientId: id } } }); if (input) input.value = ''; } catch {}
+  await refreshSpotify();
+});
+$('spotifyClientId')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('spotifyCidSave')?.click(); } });
+// ── Now Playing (Spotify album art + controls) ─────────────────────
+let npState = { playing: false, art: '', repeat: 'off', progress: 0, duration: 0, fetchedAt: 0 };
+let npPollTimer = 0;
+let npTickTimer = 0;
+function fmtMs(ms) {
+  const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m + ':' + String(s).padStart(2, '0');
+}
+function renderNpProgress() {
+  const dur = Math.max(0, Number(npState.duration) || 0);
+  let cur = Math.max(0, Number(npState.progress) || 0);
+  if (npState.playing && npState.fetchedAt && dur > 0) {
+    cur = Math.min(dur, cur + (Date.now() - npState.fetchedAt));
+  }
+  const fill = $('npProgressFill'), tCur = $('npTimeCur'), tDur = $('npTimeDur');
+  if (fill) fill.style.width = dur > 0 ? Math.min(100, (cur / dur) * 100).toFixed(1) + '%' : '0%';
+  if (tCur) tCur.textContent = fmtMs(cur);
+  if (tDur) tDur.textContent = fmtMs(dur);
+}
+function applyNowPlaying(s) {
+  npState = Object.assign({ playing: false, art: '', repeat: 'off', progress: 0, duration: 0 }, s || {}, { fetchedAt: Date.now() });
+  const btn = $('nowPlayingBtn'), thumb = btn && btn.querySelector('.np-thumb');
+  const playing = Boolean(npState.playing && npState.art);
+  if (btn) btn.classList.toggle('playing', playing);
+  if (thumb) thumb.style.backgroundImage = npState.art ? `url("${npState.art}")` : '';
+  const cover = $('npCover'), backdrop = $('npBackdrop'), track = $('npTrack'), artist = $('npArtist'), loop = $('npLoop'), view = document.querySelector('.np-view'), goConn = $('npGoConnect');
+  const hasMedia = Boolean(npState.playing || npState.hasDevice || npState.track);
+  const isConnected = Boolean(npState.connected || spotifyConnected || hasMedia);
+  if (npState.connected) spotifyConnected = true;
+  if (cover) {
+    if (npState.art) { cover.style.backgroundImage = `url("${npState.art}")`; cover.classList.add('has-art'); }
+    else { cover.style.backgroundImage = ''; cover.classList.remove('has-art'); }
+    cover.classList.toggle('playing', Boolean(npState.playing));
+  }
+  if (backdrop) backdrop.style.backgroundImage = npState.art ? `url("${npState.art}")` : '';
+  if (view) {
+    view.classList.toggle('is-playing', Boolean(npState.playing));
+    view.classList.toggle('has-art', Boolean(npState.art));
+  }
+  if (track) track.textContent = npState.track || 'Nothing playing';
+  if (artist) {
+    artist.textContent = npState.artist || (
+      hasMedia
+        ? 'Spotify'
+        : (isConnected
+            ? (npState.accountName ? `Connected as ${npState.accountName} · Play a song on Spotify` : 'Spotify connected · Play a song to sync')
+            : 'Open Spotify or connect below')
+    );
+  }
+  if (loop) {
+    const rep = npState.repeat || 'off';
+    loop.classList.toggle('on', rep !== 'off');
+    loop.classList.toggle('track-one', rep === 'track');
+    loop.title = rep === 'track' ? 'Loop: 1 track' : (rep === 'context' ? 'Loop: playlist' : 'Loop: off');
+  }
+  if (goConn) goConn.hidden = isConnected;
+  renderNpProgress();
+}
+async function refreshNowPlaying() {
+  try { const s = await g.spotifyNow?.(); applyNowPlaying(s); }
+  catch { applyNowPlaying({ playing: false, connected: spotifyConnected }); }
+}
+function startNpPoll() {
+  if (!npPollTimer) npPollTimer = setInterval(() => { if (expanded) refreshNowPlaying(); }, 4500);
+  if (!npTickTimer) npTickTimer = setInterval(() => { if (expanded && npState.playing && notch.classList.contains('np-active')) renderNpProgress(); }, 1000);
+}
+$('nowPlayingBtn')?.addEventListener('click', () => expand(true, 'nowplaying'));
+$('npGoConnect')?.addEventListener('click', () => selectTab('integrations'));
+$('npSpotifyShortcut')?.addEventListener('click', () => selectTab('integrations'));
+$('npPlay')?.addEventListener('click', async () => { try { if (npState.playing) await g.spotifyPause?.(); else await g.spotifyPlay?.(''); } catch {} setTimeout(refreshNowPlaying, 350); });
+$('npNext')?.addEventListener('click', async () => { try { await g.spotifyNext?.(); } catch {} setTimeout(refreshNowPlaying, 550); });
+$('npPrev')?.addEventListener('click', async () => { try { await g.spotifyPrev?.(); } catch {} setTimeout(refreshNowPlaying, 550); });
+$('npLoop')?.addEventListener('click', async () => { const order = { off: 'context', context: 'track', track: 'off' }; const next = order[npState.repeat || 'off'] || 'context'; try { await g.spotifyRepeat?.(next); } catch {} setTimeout(refreshNowPlaying, 300); });
+startNpPoll();
+
+// ── Integrations catalog (connect-only list, mirrors the HeyClicky set) ──
+const INTEGRATIONS = [
+  ['Aircall', 'Read conversations, manage channels, draft or send messages'],
+  ['Airtable', 'Read, create, update, comment on or delete records & tables'],
+  ['Apaleo', 'Check availability, manage bookings and coordinate meetings'],
+  ['Asana', 'Search projects & tasks; create or update tasks and comments'],
+  ['Attio', 'Manage CRM people, companies, deals, lists, notes and tasks'],
+  ['Basecamp', 'Create, search, update, assign and organize tasks & projects'],
+  ['Bitbucket', 'Browse repos, pull requests, pipelines, issues and commits'],
+  ['Boldsign', 'Prepare, send and track documents for e-signature'],
+  ['Box', 'Search, upload, share, classify, comment on and organize files'],
+  ['Cal.com', 'Check availability, manage bookings and scheduling links'],
+  ['Calendly', 'List availability & events, create links, manage event types'],
+  ['Canva', 'Create designs, import/export assets, resize and comment'],
+  ['Capsule CRM', 'Manage contacts, opportunities, tasks and pipelines'],
+  ['ClickUp', 'Manage tasks, docs, lists, spaces, time entries and comments'],
+  ['Coda', 'Read and update docs, tables, rows, formulas and controls'],
+  ['Confluence', 'Search, create, update, comment on or archive pages & posts'],
+  ['Contentful', 'Manage entries, assets, content types and localized content'],
+  ['Databricks', 'Run jobs & queries; manage clusters, notebooks and tables'],
+  ['Daytona', 'Create, search, update and organize dev workspaces & tasks'],
+  ['Deel', 'Manage contracts, contractors, payroll and compliance'],
+  ['Dialpad', 'Manage calls, contacts and meetings across your workspace'],
+  ['Discord', 'Inspect users, guilds, invites, connections and entitlements'],
+  ['Discord Bot', 'Read conversations, manage channels, send bot messages'],
+  ['DocuSign', 'Send, sign and track agreements and envelopes'],
+  ['Dropbox', 'Search, upload, share, tag, comment on and organize files'],
+  ['Dub', 'Run reports, inspect metrics and analyze link events & trends'],
+  ['Dynamics 365', 'Manage customers, contacts, leads, deals and CRM workflows'],
+  ['Eventbrite', 'Manage events, orders, attendees and schedules'],
+  ['Figma', 'Inspect files, frames, comments, components and version history'],
+  ['Fireflies', 'Search meeting transcripts, summaries and action items'],
+  ['FreshBooks', 'Manage invoices, clients, expenses and time tracking'],
+  ['Freshdesk', 'Manage support tickets, contacts, agents and knowledge base'],
+  ['Front', 'Read, assign, comment on and send shared-inbox conversations'],
+  ['GitHub', 'Search repos; inspect issues, PRs, commits, releases & Actions'],
+  ['GitLab', 'Search projects, issues, MRs, commits, pipelines & releases'],
+  ['Gmail', 'Search & read mail, manage labels & drafts, reply or send'],
+  ['Gong', 'Review calls, deals and conversation insights'],
+  ['Google Ads', 'Manage accounts, campaigns, ad groups, keywords and reports'],
+  ['Google AdSense', 'Inspect accounts, ad units, reports and performance'],
+  ['Google Analytics', 'Run reports; inspect properties, events, metrics & streams'],
+  ['Google BigQuery', 'Run queries & jobs; inspect datasets, tables and schemas'],
+  ['Google Business Profile', 'Manage locations, reviews, posts and business info'],
+  ['Google Calendar', 'List events, find free time, create, move or delete events'],
+  ['Google Classroom', 'Manage courses, rosters, coursework and announcements'],
+  ['Google Docs', 'Create docs; read, export, insert text, images and tables'],
+  ['Google Drive', 'Search, upload, download, share, organize and edit files'],
+  ['Google Sheets', 'Read, write, format and query spreadsheet data'],
+  ['Gorgias', 'Read conversations, manage tickets, draft or send replies'],
+  ['Greenhouse', 'Run reports; manage candidates, jobs and hiring workflows'],
+  ['Gumroad', 'Manage products, sales, customers and payouts'],
+  ['Harvest', 'Track time, manage projects, clients and invoices'],
+  ['Hootsuite', 'Schedule, publish and track posts across social accounts'],
+  ['HubSpot', 'Manage contacts, companies, deals, tickets, quotes & emails'],
+  ['Hugging Face', 'Browse models, datasets, spaces and repositories'],
+  ['Instagram', 'Publish photos, videos, reels & stories; read and reply'],
+  ['Intercom', 'Read conversations, manage channels, draft or send messages'],
+  ['Jira', 'Search, create, assign, edit, link, comment on & transition issues'],
+  ['Jotform', 'Manage forms, submissions, fields and reports'],
+  ['Klaviyo', 'Manage lists, segments, flows, campaigns and profiles'],
+  ['Lemlist', 'Manage campaigns, leads, sequences and outreach activity'],
+  ['Lever', 'Manage candidates, postings, interviews and hiring pipelines'],
+  ['Linear', 'Search issues, projects & cycles; create and update work'],
+  ['LinkedIn', 'Draft and publish posts, comment, inspect profiles & companies'],
+  ['Mailchimp', 'Manage audiences, campaigns, automations and reports'],
+  ['Mailgun', 'Send email, manage domains, routes, lists and events'],
+  ['Meta Ads', 'Manage campaigns, ad sets, ads, audiences and reporting'],
+  ['Microsoft 365', 'Search, draft, send and organize mail, contacts & data'],
+  ['Microsoft Bookings', 'Check availability, manage schedules and bookings'],
+  ['Microsoft Excel', 'Read, write, format and query workbook data'],
+  ['Microsoft Fabric', 'Create, search, update and organize data workspaces'],
+  ['Microsoft OneNote', 'Create, read and organize notebooks, sections & pages'],
+  ['Microsoft Outlook', 'Search & read mail, manage calendar, drafts and contacts'],
+  ['Microsoft Planner', 'Create, search, update, assign and organize plans & tasks'],
+  ['Microsoft Power BI', 'Inspect workspaces, datasets, reports and dashboards'],
+  ['Microsoft PowerPoint', 'Read, upload, share, organize and update presentations'],
+  ['Microsoft Teams', 'Check availability, manage schedules and coordinate meetings'],
+  ['Microsoft To Do', 'Create, search, update, assign and organize tasks & lists'],
+  ['Microsoft Word', 'Read, create, edit and organize documents'],
+  ['Miro', 'Create & organize boards, cards, frames, connectors and mind maps'],
+  ['Mixpanel', 'Query events, funnels, retention and user analytics'],
+  ['Monday.com', 'Manage boards, items, groups, updates and automations'],
+  ['Moneybird', 'Manage invoices, contacts, bookkeeping and payments'],
+  ['Mural', 'Create & organize murals, boards, widgets and collaboration'],
+  ['Netlify', 'Manage sites, deploys, builds, forms and environment config'],
+  ['Notion', 'Search pages & databases; create, update, comment, organize'],
+  ['Obsidian', 'Use a local Markdown vault through pip’s Obsidian skill'],
+  ['OneDrive', 'Search, upload, download, share and organize files & folders'],
+  ['OpenAI', 'Run models, manage assistants, files and fine-tunes'],
+  ['PagerDuty', 'Manage incidents, services, schedules and on-call escalation'],
+  ['PandaDoc', 'Create, send and track documents, quotes and e-signatures'],
+  ['PayPal', 'Manage payments, invoices, orders, payouts and disputes'],
+  ['Perplexity', 'Run searches and answer questions with cited sources'],
+  ['Pipedrive', 'Manage deals, contacts, activities, pipelines and notes'],
+  ['Posthog', 'Query events, funnels, feature flags and product analytics'],
+  ['QuickBooks', 'Manage invoices, expenses, customers, items and reports'],
+  ['Reddit', 'Search, read and post to subreddits; manage comments'],
+  ['Roam', 'Read conversations, manage channels, draft or send messages'],
+  ['Salesforce', 'Manage accounts, contacts, leads, opportunities & cases'],
+  ['SendGrid', 'Send email, manage templates, contacts, lists and stats'],
+  ['Sentry', 'Inspect issues; manage alerts, dashboards, teams & releases'],
+  ['ServiceM8', 'Manage jobs, scheduling, staff and field service work'],
+  ['SharePoint', 'Search, manage and organize sites, lists, files and pages'],
+  ['Shippo', 'Manage orders, shipping, fulfillment and inventory'],
+  ['Shopify', 'Manage products, orders, customers, inventory and fulfillment'],
+  ['Slack', 'Search, read channels & threads, upload files, send messages'],
+  ['Slackbot', 'Search, draft, read and organize Slackbot messages'],
+  ['Snowflake', 'Run queries & jobs; manage warehouses, tables and schemas'],
+  ['Splitwise', 'Manage expenses, groups, friends and balances'],
+  ['Stripe', 'Manage payments, customers, invoices, subscriptions & payouts'],
+  ['Supabase', 'Search, read, upload and update files, documents and metadata'],
+  ['SurveyMonkey', 'Manage surveys, collectors, responses and reports'],
+  ['Tableau', 'Inspect workbooks, views, data sources and dashboards'],
+  ['Ticketmaster', 'Check availability, manage schedules and events'],
+  ['TickTick', 'Manage tasks, lists, schedules and reminders'],
+  ['TikTok Ads', 'Search, draft, read and analyze ad campaigns & delivery'],
+  ['Timely', 'Track time automatically; manage projects and reports'],
+  ['Todoist', 'Create, update, complete, search and organize tasks & projects'],
+  ['Trello', 'Manage boards, lists, cards, checklists, labels and comments'],
+  ['Twilio', 'Send SMS & messages, manage numbers, calls and verifications'],
+  ['Twitch', 'Inspect, upload, organize and update media assets & metadata'],
+  ['Typeform', 'Manage forms, responses, fields, logic and webhooks'],
+  ['Vercel', 'Manage projects, deployments, domains and environment config'],
+  ['Webflow', 'Manage sites, CMS collections, items, forms and publishing'],
+  ['WhatsApp', 'Read and send WhatsApp Business messages and templates'],
+  ['WooCommerce', 'Manage products, orders, customers, coupons and reports'],
+  ['WordPress', 'Create, edit and publish posts, pages, media and comments'],
+  ['Workday', 'Manage workers, time off, org data and HR workflows'],
+  ['Wrike', 'Manage projects, tasks, folders, approvals and workflows'],
+  ['Xero', 'Manage invoices, bills, contacts, accounts and reconciliation'],
+  ['Yandex', 'Search, draft, send and organize mail, contacts and data'],
+  ['YNAB', 'Manage budgets, accounts, transactions and categories'],
+  ['YouTube', 'Manage videos, playlists & channels; read & reply to comments'],
+  ['Zapier', 'Trigger Zaps and automate actions across thousands of apps'],
+  ['Zendesk', 'Search & manage tickets, users, orgs, macros and help content'],
+  ['Zeplin', 'Create, search, update and organize design projects & specs'],
+  ['Zoho', 'Search, draft, send and organize mail, contacts and data'],
+  ['Zoho Bigin', 'Manage pipelines, contacts, deals and CRM activity'],
+  ['Zoho Desk', 'Manage support tickets, customers and help desk workflows'],
+  ['Zoho Inventory', 'Manage items, orders, warehouses and stock'],
+  ['Zoho Invoice', 'Manage invoices, customers, estimates and payments'],
+  ['Zoho Mail', 'Search, draft, send and organize mail and contacts'],
+  ['Zoho Sign', 'Prepare, send and track documents for e-signature'],
+  ['Zoho WorkDrive', 'Search, read, upload and update files and folders'],
+  ['Zoom', 'Check availability, manage schedules and coordinate meetings'],
+];
+let intgState = { hasComposioKey: false, apps: {} };
+const DIRECT_HINTS = {
+  obsidian: { placeholder: 'Obsidian vault folder path', url: '', pickFolder: true },
+  github: { placeholder: 'GitHub token (ghp_…)', url: 'https://github.com/settings/tokens' },
+  notion: { placeholder: 'Notion secret (ntn_…)', url: 'https://www.notion.so/profile/integrations' },
+  linear: { placeholder: 'Linear API key (lin_api_…)', url: 'https://linear.app/settings/api' },
+  slack: { placeholder: 'Slack token (xoxb-… / xoxp-…)', url: 'https://api.slack.com/apps' },
+  todoist: { placeholder: 'Todoist API token', url: 'https://app.todoist.com/app/settings/integrations/developer' },
+  discord: { placeholder: 'Discord Webhook URL or Bot token', url: 'https://discord.com/developers/applications' },
+  'discord-bot': { placeholder: 'Discord Bot token or Webhook URL', url: 'https://discord.com/developers/applications' },
+  gitlab: { placeholder: 'GitLab Personal Access Token', url: 'https://gitlab.com/-/user_settings/personal_access_tokens' },
+  vercel: { placeholder: 'Vercel API token', url: 'https://vercel.com/account/tokens' },
+  'hugging-face': { placeholder: 'Hugging Face token (hf_…)', url: 'https://huggingface.co/settings/tokens' },
+  openai: { placeholder: 'OpenAI API key (sk-…)', url: 'https://platform.openai.com/api-keys' },
+};
+function intgSlug(name) { return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+async function refreshIntegrations() {
+  try { intgState = (await g.integrationsStatus?.()) || { apps: {} }; }
+  catch { intgState = { apps: {} }; }
+  renderIntgCatalog($('intgSearch')?.value || '');
+}
+function renderIntgCatalog(filter = '') {
+  const host = document.getElementById('intgCatalog');
+  if (!host) return;
+  const q = String(filter || '').trim().toLowerCase();
+  const appsMap = intgState.apps || {};
+  let list = q ? INTEGRATIONS.filter(([n, d]) => n.toLowerCase().includes(q) || d.toLowerCase().includes(q)) : INTEGRATIONS.slice();
+  // Sort connected apps to the top so they're always immediately visible.
+  list.sort((a, b) => {
+    const ca = appsMap[intgSlug(a[0])]?.connected ? 1 : 0;
+    const cb = appsMap[intgSlug(b[0])]?.connected ? 1 : 0;
+    return cb - ca;
+  });
+  const spCard = document.querySelector('.intg-card[data-intg="spotify"]');
+  if (spCard) spCard.hidden = Boolean(q && !'spotify music song play'.includes(q));
+  host.replaceChildren();
+  const frag = document.createDocumentFragment();
+  list.forEach(([name, desc], i) => {
+    const slug = intgSlug(name);
+    const conn = appsMap[slug] && appsMap[slug].connected ? appsMap[slug] : null;
+    const card = document.createElement('div');
+    card.className = 'intg-card intg-anim' + (conn ? ' is-connected' : '');
+    card.dataset.slug = slug;
+    card.dataset.name = name;
+    card.style.animationDelay = Math.min(i * 10, 220) + 'ms';
+    const row = document.createElement('div'); row.className = 'intg-row';
+    const logo = document.createElement('span'); logo.className = 'intg-logo brand'; logo.setAttribute('aria-hidden', 'true');
+    if (window.PipBrandIcons) window.PipBrandIcons.apply(logo, name);
+    else logo.textContent = name[0].toUpperCase();
+    const meta = document.createElement('div'); meta.className = 'intg-meta';
+    const b = document.createElement('b'); b.textContent = name;
+    const sm = document.createElement('small');
+    sm.textContent = conn ? ('Connected' + (conn.label && conn.label !== 'Connected' ? ' · ' + conn.label : '')) : desc;
+    if (conn) sm.classList.add('ok');
+    meta.append(b, sm);
+    const btn = document.createElement('button');
+    btn.className = 'intg-btn ' + (conn ? 'ghost' : 'intg-connect ghost') + ' intg-action';
+    btn.type = 'button';
+    btn.textContent = conn ? 'Disconnect' : 'Connect';
+    row.append(logo, meta, btn);
+    card.append(row);
+    frag.append(card);
+  });
+  host.append(frag);
+}
+function openConnectDrawer(card, slug, name, initialErr = '') {
+  const existing = card.querySelector('.intg-drawer');
+  if (existing && !initialErr) { existing.remove(); return; }
+  existing?.remove();
+  const drawer = document.createElement('div');
+  drawer.className = 'intg-drawer';
+  const hint = DIRECT_HINTS[slug] || { placeholder: 'API token or Custom MCP URL (https://…)', url: '' };
+  if (initialErr) {
+    const err = document.createElement('div'); err.className = 'intg-drawer-err'; err.textContent = initialErr; drawer.append(err);
+  }
+  const cid = document.createElement('div'); cid.className = 'intg-cid';
+  const inp = document.createElement('input'); inp.className = 'intg-input'; inp.type = hint.pickFolder ? 'text' : 'password';
+  inp.placeholder = hint.placeholder; inp.spellcheck = false; inp.autocomplete = 'off';
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'intg-btn'; go.textContent = 'Connect';
+  cid.append(inp, go);
+  drawer.append(cid);
+  const foot = document.createElement('div'); foot.className = 'intg-drawer-actions';
+  if (hint.pickFolder) {
+    const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'intg-mini-btn'; pick.textContent = 'Browse vault folder…';
+    pick.onclick = async () => {
+      try { const r = await g.integrationsPickFolder?.(); if (r && r.path) { inp.value = r.path; go.click(); } } catch {}
+    };
+    foot.append(pick);
+  }
+  if (hint.url) {
+    const lnk = document.createElement('button'); lnk.type = 'button'; lnk.className = 'intg-link'; lnk.textContent = `Get ${name} token ↗`;
+    lnk.onclick = () => g.openExternalUrl?.(hint.url).catch(() => {});
+    foot.append(lnk);
+  }
+  if (foot.children.length) drawer.append(foot);
+  const errBox = document.createElement('div'); errBox.className = 'intg-drawer-err'; errBox.hidden = true; drawer.append(errBox);
+  const submit = async () => {
+    const val = inp.value.trim(); if (!val) { inp.focus(); return; }
+    go.disabled = true; go.textContent = 'Verifying…'; errBox.hidden = true;
+    try {
+      intgState = await g.integrationsConnectDirect(slug, name, val, '');
+      renderIntgCatalog($('intgSearch')?.value || '');
+    } catch (e) {
+      go.disabled = false; go.textContent = 'Connect';
+      errBox.textContent = String((e && e.message) || e || 'Connection failed'); errBox.hidden = false;
+    }
+  };
+  go.onclick = submit;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+  card.append(drawer);
+  inp.focus();
+}
+$('intgSearch')?.addEventListener('input', (e) => renderIntgCatalog(e.target.value));
+document.getElementById('intgCatalog')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.intg-action');
+  if (!btn || btn.disabled) return;
+  const card = btn.closest('.intg-card'); if (!card) return;
+  const slug = card.dataset.slug || '', name = card.dataset.name || slug;
+  const isConn = Boolean(intgState.apps?.[slug]?.connected);
+  if (isConn) {
+    btn.disabled = true; btn.textContent = '…';
+    try { intgState = await g.integrationsDisconnect(slug); } catch {}
+    renderIntgCatalog($('intgSearch')?.value || '');
+    return;
+  }
+  // Obsidian: instant native folder picker.
+  if (slug === 'obsidian') {
+    try {
+      const r = await g.integrationsPickFolder?.();
+      if (r && r.path) {
+        btn.disabled = true; btn.textContent = 'Linking…';
+        intgState = await g.integrationsConnectDirect('obsidian', 'Obsidian', r.path, '');
+        renderIntgCatalog($('intgSearch')?.value || '');
+        return;
+      }
+    } catch {}
+    openConnectDrawer(card, slug, name);
+    return;
+  }
+  // Automatic 1-click browser integration (direct official MCP OAuth 2.1 DCR or zero-key Connect bridge).
+  btn.disabled = true; btn.textContent = 'Connecting…';
+  try {
+    intgState = await g.integrationsConnectOAuth(slug, name);
+    renderIntgCatalog($('intgSearch')?.value || '');
+  } catch (err) {
+    btn.disabled = false; btn.textContent = 'Connect';
+    openConnectDrawer(card, slug, name, String((err && err.message) || err || 'Sign-in cancelled').replace(/^[A-Z_]+:\s*/, ''));
+  }
+});
 $('askClipHead')?.addEventListener('click', () => { expand(false); g.askClipboard(); });
 $('openSettings').addEventListener('click', () => { expand(false); g.openSettings(); });
 $('quitApp').addEventListener('click', () => g.quitApp());
 $('voiceStatus')?.addEventListener('click', () => { if ($('voiceStatus')?.classList.contains('error')) g.openSettings(); });
 
 g.onState(applyState); g.getState().then(applyState).catch(() => {});
+g.onVoiceLevel?.((lvl) => setVoiceLevel(lvl));
 if (g.onBodyState) g.onBodyState(applyBody);
 if (g.getBodyState) g.getBodyState().then(applyBody).catch(() => {});
 g.onAgentsChanged((list) => { agents = list || []; renderAgents(); updateLabel(); if (pet) pet.setBusy(petBusy()); });

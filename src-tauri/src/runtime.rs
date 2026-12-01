@@ -10,6 +10,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 static DICTATING: AtomicBool = AtomicBool::new(false);
 static DICTATION_STARTED_MS: AtomicU64 = AtomicU64::new(0);
+static CLIPPING: AtomicBool = AtomicBool::new(false);
+static CLIP_STARTED_MS: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -114,6 +116,29 @@ fn register_hotkeys(app: &AppHandle) {
                 }
                 return;
             }
+            if action == "clip" {
+                match ev.state() {
+                    ShortcutState::Pressed => {
+                        if !CLIPPING.swap(true, Ordering::SeqCst) {
+                            CLIP_STARTED_MS.store(now_ms(), Ordering::SeqCst);
+                            win::emit_to_home(app, "voice:command", json!({ "phase": "start", "mode": "clipboard" }));
+                        } else {
+                            CLIPPING.store(false, Ordering::SeqCst);
+                            win::emit_to_home(app, "voice:command", json!({ "phase": "end", "mode": "clipboard" }));
+                        }
+                    }
+                    ShortcutState::Released => {
+                        if CLIPPING.load(Ordering::SeqCst) {
+                            let held = now_ms().saturating_sub(CLIP_STARTED_MS.load(Ordering::SeqCst));
+                            if held >= 450 {
+                                CLIPPING.store(false, Ordering::SeqCst);
+                                win::emit_to_home(app, "voice:command", json!({ "phase": "end", "mode": "clipboard" }));
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             if ev.state() != ShortcutState::Pressed {
                 return;
             }
@@ -143,6 +168,7 @@ fn register_hotkeys(app: &AppHandle) {
     bind(cfg.get("askHotkey").and_then(|v| v.as_str()).unwrap_or(""), "ask");
     bind(cfg.get("dictationHotkey").and_then(|v| v.as_str()).unwrap_or(""), "dictate");
     bind(cfg.get("textHotkey").and_then(|v| v.as_str()).unwrap_or(""), "text");
+    bind(cfg.get("clipboardHotkey").and_then(|v| v.as_str()).unwrap_or(""), "clip");
 }
 
 fn stop_everything(app: &AppHandle) {

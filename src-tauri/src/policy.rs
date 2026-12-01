@@ -52,8 +52,8 @@ pub fn classify(tool: &str, args: &Value) -> Class {
             Class::Irreversible(format!("the power action '{}'", if a.is_empty() { "power".into() } else { a }))
         }
 
-        "run" => {
-            let cmd = lower_arg(args, &["cmd", "command"]);
+        "run" | "office" => {
+            let cmd = lower_arg(args, &["cmd", "command", "script"]);
             static RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
                 regex::Regex::new(r"(?i)\brm\s+-rf?\b|\bdel\s+/[sqf]|\brd\s+/s|remove-item\b.*-recurse|format(-volume)?\s+[a-z]:|\bdiskpart\b|clear-disk|mkfs|\bshutdown\b|reg\s+delete|cipher\s+/w|rmdir\s+/s").unwrap()
             });
