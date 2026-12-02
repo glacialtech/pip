@@ -1,10 +1,10 @@
 # Pip, AI Session Handoff
 
 > **Last updated:** 2026-12-02  
-> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.9`** (`f6f5c28`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.9)  
-> **Working tree:** clean. After v0.1.9: added Linux build CI (section M) and attached `Pip-linux-x64.tar.gz` to the v0.1.9 release.  
-> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `Pip-linux-x64.tar.gz` (8.7 MB, added via CI), `install.sh`.  
-> **Prior release:** `v0.1.8` (`e6b1ab5`, 2026-12-01).
+> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`478ce58`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
+> **Working tree:** clean after the v0.1.10 commit. v0.1.10 is the first release whose Linux build actually launches (the GTK click-through startup crash is fixed and the installer auto-installs the GTK/WebKit libraries), plus de-slopped wording across the whole app and docs (see section 3, "Writing style").  
+> **v0.1.10 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`; `Pip-linux-x64.tar.gz` is attached by the Linux CI workflow on the tag push.  
+> **Prior releases:** `v0.1.9` (`f6f5c28`), `v0.1.8` (`e6b1ab5`).
 
 ---
 
