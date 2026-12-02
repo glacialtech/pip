@@ -134,7 +134,7 @@ pub fn island_hit(payload: Value, state: State<AppState>, app: AppHandle) -> R {
     let inside = payload.as_bool().unwrap_or(false);
     if state.runtime.lock().island_open {
         if let Some(home) = app.get_webview_window("home") {
-            let _ = home.set_ignore_cursor_events(!inside);
+            crate::windows::set_click_through(&home, !inside);
             crate::windows::strip_dwm_frame(&home);
         }
     }
@@ -1419,7 +1419,7 @@ pub fn notch_hit_region(payload: Value, app: AppHandle) -> R {
 pub fn notch_hit(payload: Value, app: AppHandle) -> R {
     let inside = payload.as_bool().unwrap_or(false);
     if let Some(notch) = app.get_webview_window("notch") {
-        let _ = notch.set_ignore_cursor_events(!inside);
+        crate::windows::set_click_through(&notch, !inside);
     }
     Ok(Value::Null)
 }

@@ -151,6 +151,23 @@ fn place(win: &WebviewWindow, bb: Bounds) {
     let _ = win.set_position(LogicalPosition::new(bb.x, bb.y));
 }
 
+/// Toggle click-through (mouse events pass through the window to whatever is behind it).
+///
+/// tao's GTK backend panics inside `set_ignore_cursor_events` when the window's GDK window
+/// isn't realized yet (`event_loop.rs` does `window.window().unwrap()` on a `None`), which
+/// aborts pip at startup on Linux. Windows has no such constraint. So on non-Windows we only
+/// apply it once the window is actually visible/realized; callers that need an overlay
+/// click-through from the start show it first, then call this.
+pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
+    #[cfg(not(windows))]
+    {
+        if !win.is_visible().unwrap_or(false) {
+            return;
+        }
+    }
+    let _ = win.set_ignore_cursor_events(ignore);
+}
+
 pub fn capture_preferred(cfg: &Value) -> bool {
     let hide = cfg.pointer("/awareness/hideFromCapture").and_then(|v| v.as_bool()).unwrap_or(false);
     let show_in_rec = cfg.pointer("/overlay/showInScreenRecordings").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -189,12 +206,14 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
                 strip_dwm_frame(&notch);
                 place(&notch, notch_collapsed_bounds(b));
                 let _ = notch.set_always_on_top(true);
-                // Click-through until the cursor is actually over the pill (see ipc::notch_hit);
-                // hover still works because runtime.rs streams the cursor position to the notch.
-                let _ = notch.set_ignore_cursor_events(true);
                 let _ = notch.set_content_protected(protect);
                 if overlay_on {
                     show_inactive(&notch);
+                    // Click-through until the cursor is actually over the pill (see ipc::notch_hit);
+                    // hover still works because runtime.rs streams the cursor position to the notch.
+                    // Must come AFTER show_inactive: on GTK, set_ignore_cursor_events panics if the
+                    // window isn't realized yet (tao event_loop.rs unwraps the GDK window).
+                    set_click_through(&notch, true);
                     move_top(&notch);
                 }
             }
@@ -204,13 +223,13 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
                 strip_dwm_frame(&companion);
                 place(&companion, b);
                 let _ = companion.set_always_on_top(true);
-                let _ = companion.set_ignore_cursor_events(true);
                 let _ = companion.set_content_protected(protect);
 
                 let enabled = cfg.pointer("/companion/enabled").and_then(|v| v.as_bool()).unwrap_or(true);
                 let dock_when_idle = cfg.pointer("/companion/dockWhenIdle").and_then(|v| v.as_bool()).unwrap_or(true);
                 if overlay_on && enabled && !dock_when_idle {
                     show_inactive(&companion);
+                    set_click_through(&companion, true);
                     move_top(&companion);
                 } else {
                     let _ = companion.hide();
@@ -244,7 +263,7 @@ pub fn open_island(app: &AppHandle) {
         strip_dwm_frame(&home);
         let _ = home.unminimize();
         let _ = home.show();
-        let _ = home.set_ignore_cursor_events(false);
+        set_click_through(&home, false);
         let _ = home.set_always_on_top(true);
         let _ = home.set_focus();
         move_top(&home);
@@ -271,7 +290,7 @@ pub fn set_home_fullscreen(app: &AppHandle, on: bool) {
         place(&home, if on { b } else { island_bounds(b) });
         strip_dwm_frame(&home);
         if on {
-            let _ = home.set_ignore_cursor_events(false);
+            set_click_through(&home, false);
             move_top(&home);
         }
     }
@@ -282,7 +301,7 @@ pub fn yield_to_desktop(app: &AppHandle) {
         s.runtime.lock().island_open = false;
     }
     if let Some(home) = app.get_webview_window("home") {
-        let _ = home.set_ignore_cursor_events(true);
+        set_click_through(&home, true);
     }
     let _ = app.emit_to("home", "island:close", serde_json::json!({}));
 }
@@ -293,6 +312,7 @@ pub fn draw_desktop(app: &AppHandle, commands: &Value) {
     if let Some(comp) = app.get_webview_window("companion") {
         place(&comp, b);
         show_inactive(&comp);
+        set_click_through(&comp, true);
         move_top(&comp);
     }
     if let Some(notch) = app.get_webview_window("notch") {
@@ -355,6 +375,7 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
         let c = ensure_companion(app);
         if let Some(comp) = app.get_webview_window("companion") {
             show_inactive(&comp);
+            set_click_through(&comp, true);
             move_top(&comp);
         }
         if let Some(notch) = app.get_webview_window("notch") {
