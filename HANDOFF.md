@@ -1,10 +1,11 @@
 # Pip, AI Session Handoff
 
 > **Last updated:** 2026-12-02  
-> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`478ce58`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
-> **Working tree:** clean after the v0.1.10 commit. v0.1.10 is the first release whose Linux build actually launches (the GTK click-through startup crash is fixed and the installer auto-installs the GTK/WebKit libraries), plus de-slopped wording across the whole app and docs (see section 3, "Writing style").  
+> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`3f560c1`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
+> **Working tree:** clean. v0.1.10 is the first release whose Linux build actually launches (the GTK click-through startup crash is fixed and the installer auto-installs the GTK/WebKit libraries). Wording across the app and docs follows the style rules in section 3.  
 > **v0.1.10 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`; `Pip-linux-x64.tar.gz` is attached by the Linux CI workflow on the tag push.  
-> **Prior releases:** `v0.1.9` (`f6f5c28`), `v0.1.8` (`e6b1ab5`).
+> **Prior releases:** `v0.1.9` (`5f2d88e`), `v0.1.8` (`8770ec0`).  
+> **Note:** the full commit history was reworded on 2026-12-02 (professional, single subject line, no bodies), so commit hashes differ from earlier notes; all release tags were re-pointed and the releases are intact.
 
 ---
 
@@ -158,8 +159,8 @@ Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub releas
 - **PowerShell:** Use `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }` (never `&&`). Keep **0 Rust compiler warnings** across `src-tauri` and `rust/pip-native`.
 - **Process & secret hygiene:** Spawned helpers must stay headless (`pythonw.exe` + `CREATE_NO_WINDOW`). Never print or commit tokens/API keys from `%APPDATA%\pip\config.json`.
 - **Locale:** User's Windows 11 machine is in **Bosnian (`bs`)** (Notepad `"Bez naslova - Notes"`, Add Tab `"Dodaj novu karticu"`, OCR defaults to `bs`). Keep UIA/OCR locale-safe.
-- **Commits:** never add a `Co-Authored-By` trailer (CLAUDE.md rule; `.claude/settings.json` has no `attribution.commit`). Commit subject style: `Release vX.Y.Z: <summary>`.
-- **Writing style (no slop):** all human-readable text (docs, UI copy, user-facing strings, AI prompts, comments) follows `rewrite.rs` `HUMAN_RULES`: no em dashes (use a comma, period, colon, or parentheses), none of the banned AI words, no forced lists of three, no summary-restating closers. The whole repo was de-slopped on 2026-12-02 (commit `3122a5a`); keep new text to the same bar. `rewrite.rs` itself keeps one em dash because it quotes the rule.
+- **Commits:** never add a `Co-Authored-By` trailer (CLAUDE.md rule; `.claude/settings.json` has no `attribution.commit`). Commit messages are a single subject line with no body (the history was normalized to this on 2026-12-02). Release subject style: `Release vX.Y.Z: <summary>`.
+- **Writing style (no slop):** all human-readable text (docs, UI copy, user-facing strings, model prompts, comments) follows `rewrite.rs` `HUMAN_RULES`: no em dashes (use a comma, period, colon, or parentheses), none of the banned filler words, no forced lists of three, no summary-restating closers. The whole repo was normalized to this on 2026-12-02; keep new text to the same bar. `rewrite.rs` itself keeps one em dash because it quotes the rule.
 - **Legal:** every shipped binary's dependencies must stay covered by `THIRD_PARTY_NOTICES.md` (regenerate, don't hand-edit). Avoid adding GPL/LGPL-only crates; MPL-2.0 is fine unmodified.
 - **Junk files:** shell commands containing `>` inside quoted code (e.g. `m.pkg.license`, `s.TryPlayAsync().and_then(`, `5)`, `Value`, `ok`, `{`) sometimes leave 0-byte files in the repo root or `src-tauri/`. Check `git status` and delete empty untracked ones before committing. Stray `.claude-flow/` folders can also appear inside subfolders (the real one is at the repo root).
 - **UI invariants:** Dark off-black (`#0a0b10`, accent `#4c8dff`), no traffic lights, macOS Sequoia / Raycast solid satin squircles in Settings, white rounded `.brand-tile` logo frames, `.view.np-view` / `.view.intg-view` 2-class specificity (beats `.view`), and borderless `.np-btn.playing` album art.
