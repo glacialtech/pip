@@ -26,6 +26,46 @@ else
   exit 1
 fi
 
+# pip is a GTK/WebKit app and needs these shared libraries at runtime; without them
+# the binary won't start ("error while loading shared libraries: libwebkit2gtk-4.1.so.0").
+# Install them up front. Set PIP_SKIP_DEPS=1 to skip (e.g. if you manage them yourself).
+ensure_runtime_deps() {
+  case "${PIP_SKIP_DEPS:-}" in
+    1|true|yes|y|Y) echo "Skipping system dependency install (PIP_SKIP_DEPS set)."; return 0 ;;
+  esac
+
+  # If the core WebKit 4.1 runtime is already linkable, assume the rest of the GTK stack is too.
+  if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.1\.so\.0'; then
+    echo "Runtime libraries already present."
+    return 0
+  fi
+
+  local sudo=""
+  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    sudo="sudo"
+  fi
+
+  echo "Installing runtime libraries (WebKitGTK 4.1, GTK 3, tray, SVG, ALSA)..."
+  if command -v pacman >/dev/null 2>&1; then
+    $sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg alsa-lib
+  elif command -v apt-get >/dev/null 2>&1; then
+    $sudo apt-get update
+    $sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 libasound2
+  elif command -v dnf >/dev/null 2>&1; then
+    $sudo dnf install -y webkit2gtk4.1 gtk3 libappindicator-gtk3 librsvg2 alsa-lib
+  elif command -v zypper >/dev/null 2>&1; then
+    $sudo zypper install -y libwebkit2gtk-4_1-0 gtk3 libayatana-appindicator3-1 librsvg-2-2 libasound2
+  else
+    echo "Couldn't find a supported package manager (pacman/apt/dnf/zypper)." >&2
+    echo "Install these manually, then re-run pip:" >&2
+    echo "  webkit2gtk 4.1, gtk3, libayatana-appindicator, librsvg, alsa-lib" >&2
+    return 0
+  fi
+}
+
+# Best-effort: a dependency hiccup shouldn't abort the whole install.
+ensure_runtime_deps || echo "Warning: couldn't auto-install all runtime libraries — you may need to install them manually (see above)."
+
 INCLUDE_OLLAMA=0
 case "${PIP_WITH_OLLAMA:-}" in
   1|true|yes|y|Y) INCLUDE_OLLAMA=1 ;;
