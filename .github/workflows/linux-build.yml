@@ -1,0 +1,73 @@
+name: Linux build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach Pip-linux-x64.tar.gz to (blank = build only, no upload)"
+        required: false
+        default: "v0.1.9"
+  push:
+    branches: [linux-build]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config \
+            build-essential \
+            file
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Build Linux release
+        run: node scripts/build.cjs
+
+      - name: Package tarball
+        run: |
+          cd dist
+          tar -czf Pip-linux-x64.tar.gz pip-linux-x64
+          echo "--- archive contents ---"
+          tar -tzf Pip-linux-x64.tar.gz | head -20
+          ls -la Pip-linux-x64.tar.gz
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pip-linux-x64
+          path: dist/Pip-linux-x64.tar.gz
+          if-no-files-found: error
+
+      - name: Attach to release (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.release_tag }}" dist/Pip-linux-x64.tar.gz --repo "${{ github.repository }}" --clobber
+
+      - name: Attach to release (tag push)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" dist/Pip-linux-x64.tar.gz --repo "${{ github.repository }}" --clobber

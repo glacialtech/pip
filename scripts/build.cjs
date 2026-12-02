@@ -38,16 +38,18 @@ function main() {
   const outRoot = process.env.PIP_BUILD_OUT ? path.resolve(process.env.PIP_BUILD_OUT) : r('dist');
   const stageDir = path.join(outRoot, isWin ? 'pip-win32-x64' : 'pip-linux-x64');
 
-  console.log('1/3 Building native UIA/OCR helper (rust/pip-native)...');
   if (isWin) {
+    console.log('1/3 Building native UIA/OCR helper (rust/pip-native)...');
     try {
       execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Process pip, pip-native -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 150'], { stdio: 'ignore' });
     } catch {}
-  }
-  run('cargo', ['build', '--release', '--manifest-path', r('rust', 'pip-native', 'Cargo.toml')]);
-  const builtNative = r('rust', 'pip-native', 'target', 'release', nativeBin);
-  if (fs.existsSync(builtNative)) {
-    fs.copyFileSync(builtNative, r('scripts', nativeBin));
+    run('cargo', ['build', '--release', '--manifest-path', r('rust', 'pip-native', 'Cargo.toml')]);
+    const builtNative = r('rust', 'pip-native', 'target', 'release', nativeBin);
+    if (fs.existsSync(builtNative)) {
+      fs.copyFileSync(builtNative, r('scripts', nativeBin));
+    }
+  } else {
+    console.log('1/3 Skipping native UIA/OCR helper (pip-native is Windows-only).');
   }
 
   console.log('2/3 Building Pip Tauri application (src-tauri)...');
