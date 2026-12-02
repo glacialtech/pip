@@ -1,9 +1,9 @@
 # Pip — AI Session Handoff
 
 > **Last updated:** 2026-12-02  
-> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.9`** (published 2026-12-02 — https://github.com/glacialtech/pip/releases/tag/v0.1.9)  
+> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.9`** (`f6f5c28`, published 2026-12-02 — https://github.com/glacialtech/pip/releases/tag/v0.1.9)  
 > **Working tree:** clean after the v0.1.9 commit (only this handoff update follows it).  
-> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe`, `Pip-windows-x64.zip`, `install.sh`.  
+> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`.  
 > **Prior release:** `v0.1.8` (`e6b1ab5`, 2026-12-01).
 
 ---
