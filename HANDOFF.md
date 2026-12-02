@@ -2,8 +2,8 @@
 
 > **Last updated:** 2026-12-02  
 > **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.9`** (`f6f5c28`, published 2026-12-02 — https://github.com/glacialtech/pip/releases/tag/v0.1.9)  
-> **Working tree:** clean after the v0.1.9 commit (only this handoff update follows it).  
-> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`.  
+> **Working tree:** clean. After v0.1.9: added Linux build CI (section M) and attached `Pip-linux-x64.tar.gz` to the v0.1.9 release.  
+> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `Pip-linux-x64.tar.gz` (8.7 MB, added via CI), `install.sh`.  
 > **Prior release:** `v0.1.8` (`e6b1ab5`, 2026-12-01).
 
 ---
@@ -118,6 +118,13 @@ Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub releas
 - **Bug:** the installer/updater (`rust/bootstrapper/src/main.rs`) is a Tauri GUI app, but every console helper it spawned used a bare `Command::new`, so each flashed a black terminal window: `where` (dependency probe), the `python`/`py`/`ollama` `--version` probes (these run at startup via the `status` command, so windows popped the moment the installer opened), `taskkill` (stop running pip), `tar` (extract the archive), and the final `pip.exe` launch.
 - **Fix:** new `quiet_command()` helper sets the Windows `CREATE_NO_WINDOW` creation flag (`0x08000000`) via `std::os::windows::process::CommandExt::creation_flags`; all five spawn sites go through it. Guarded with `#[cfg(windows)]` (+ `#[allow(unused_mut)]`) so it still builds on other platforms.
 - **Verified:** `cargo check` and `cargo build --release` on the bootstrapper both at **0 warnings**; `bootstrapper.exe` 6.7 MB. Real end-user install flow not re-run on hardware (behavior change is the creation flag only).
+
+### M. Linux build + CI (2026-12-02, after v0.1.9)
+- **Problem:** `install.sh` downloads `Pip-linux-x64.tar.gz` from the latest release, but no release had ever shipped it (every build ran on Windows), so the Linux one-liner always 404'd. pip can't be cross-compiled from Windows (needs webkit2gtk/GTK), and the user's local Docker was broken (Inference-manager socket bug), so the Linux build moved to **GitHub Actions**.
+- **Workflow (`.github/workflows/linux-build.yml`):** builds on `ubuntu-latest` — installs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libasound2-dev` (ALSA for rodio), `libssl-dev`, `pkg-config`, `build-essential`, then runs `node scripts/build.cjs` and tars `dist/pip-linux-x64` → `Pip-linux-x64.tar.gz`. Triggers: push to `linux-build` (CI artifact only), `workflow_dispatch` with a `release_tag` input, and `push` of a `v*` tag (attaches the tarball to that release via `gh release upload`). Needs `permissions: contents: write`; Rust cache via `Swatinem/rust-cache`.
+- **build.cjs:** now skips the `rust/pip-native` build on non-Windows (Windows-only UIA/OCR helper); staging already only bundled it when present.
+- **Result:** the Linux app **compiled clean on the first CI run** — the codebase was already cfg-gated (every `windows::` use is behind `#[cfg(windows)]`, with `#[cfg(not(windows))]` fallbacks in `windows.rs`, `apps.rs mod sys`, `tts.rs`, `spotify.rs mod local`; `office.rs` shells PowerShell with no Win32 imports). `Pip-linux-x64.tar.gz` (8.7 MB; top-level `pip-linux-x64/` with the ELF `pip`, `pip.png`, scripts, browser-extension, docs; no `pip-native`) was attached to the **v0.1.9** release, so the Linux install command now works. Future `vX.Y.Z` tag pushes build and attach the Linux tarball automatically.
+- **Not verified on hardware:** the Linux `pip` compiles and links but has not been run on a real Linux desktop. Windows-only features (SMTC/GSMTC Spotify, Office COM, EnumWindows app control, UIA/OCR via pip-native) are no-op stubs there; webkit2gtk rendering, ALSA audio, global shortcuts, and the tray are untested on Linux.
 
 ---
 
