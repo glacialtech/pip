@@ -108,7 +108,7 @@ function addMessageActions(el, routed = null) {
     pill.className = 'routed-pill';
     pill.textContent = routed.dynamic && routed.tier ? `${routed.name} · ${routed.tier}` : routed.name;
     pill.title = routed.dynamic
-      ? `Dynamic routed to ${routed.name} (${routed.model || ''}) — ${routed.tier} task${routed.reason ? `: ${routed.reason}` : ''}`
+      ? `Dynamic routed to ${routed.name} (${routed.model || ''}), ${routed.tier} task${routed.reason ? `: ${routed.reason}` : ''}`
       : `Answered by ${routed.name} (${routed.model || ''})`;
     bar.prepend(pill);
   }
@@ -395,7 +395,7 @@ async function send(text, extra = {}) {
         const guideRes = await g.startGuide(tid, arg.trim());
         await reloadMessages(tid).catch(() => {});
         window.Features?.openGuideDrawer?.(guideRes);
-        announce('Live walkthrough started — waiting for Step 1');
+        announce('Live walkthrough started, waiting for Step 1');
       } catch (error) { announce(error.message, true); }
       return;
     }
@@ -515,7 +515,7 @@ function updateModeBadge() {
   }
   if (id === 'local' && !isOllamaInstalled()) {
     setBadgeContent('Ollama (not installed)');
-    $('modeBadge').title = 'Ollama is not installed — pick another provider in Settings';
+    $('modeBadge').title = 'Ollama is not installed, pick another provider in Settings';
     $('navModel').textContent = 'Choose model';
     updateVoiceToggle();
     return;
@@ -716,7 +716,7 @@ function showUsageInChat() {
     .filter(({ p, u }) => u.requests > 0 || provReady(p))
     .sort((a, b) => b.u.totalTokens - a.u.totalTokens || b.u.requests - a.u.requests);
   const lines = [
-    `**AI Usage Overview** — ${tot.requests} requests · ${fmtTokens(tot.totalTokens)} tokens (${fmtTokens(tot.inputTokens)} in / ${fmtTokens(tot.outputTokens)} out)`,
+    `**AI Usage Overview**, ${tot.requests} requests · ${fmtTokens(tot.totalTokens)} tokens (${fmtTokens(tot.inputTokens)} in / ${fmtTokens(tot.outputTokens)} out)`,
     ''
   ];
   if (!rows.length) lines.push('- No AI usage recorded yet.');
@@ -731,7 +731,7 @@ const SV_META = {
   transcription: ['Microphone', 'How pip hears you. Click the mic once to record, again to send.'],
   presence: ['Notch & cursor', 'How pip shows up on your desktop.'],
   behavior: ['Shortcuts', 'Hotkeys and the personality pip talks with.'],
-  developer: ['Developer', 'Tools for testing pip — replay the tour, preview the mascot, simulate states.']
+  developer: ['Developer', 'Tools for testing pip, replay the tour, preview the mascot, simulate states.']
 };
 function svMoveNavPill() {
   const nav = document.querySelector('.sv-nav');
@@ -841,7 +841,7 @@ function svSelectProvider(id, { stash = true } = {}) {
   const [text, cls] = p.keyless ? ['Runs on this PC', 'ok'] : saved.hasApiKey ? ['Key saved', 'ok'] : p.keyOptional ? ['Key optional', ''] : ['Needs an API key', 'warn'];
   badge.textContent = text; badge.className = 'badge' + (cls ? ' ' + cls : '');
   $('pvKeyRow').hidden = Boolean(p.keyless);
-  $('pv_key').value = s.apiKey || ''; $('pv_key').placeholder = saved.hasApiKey ? '•••••••• saved — type to replace' : p.keyHint || 'API key';
+  $('pv_key').value = s.apiKey || ''; $('pv_key').placeholder = saved.hasApiKey ? '•••••••• saved, type to replace' : p.keyHint || 'API key';
   $('pv_model').value = s.model || p.model || ''; $('pv_model').placeholder = p.model || 'model-name';
   $('pv_vision').value = s.visionModel || '';
   $('pv_control').value = s.controlModel || ''; $('pv_control').placeholder = p.controlModel || 'same as model';
@@ -864,7 +864,7 @@ function svRenderFallbacks() {
 }
 async function svCheckProvider() {
   const btn = $('pvCheck'), out = $('pvHealth'); btn.disabled = true; btn.textContent = 'Checking…'; out.dataset.state = '';
-  out.textContent = svProvider === 'local' ? 'Starting Ollama and loading the model — this can take a moment…' : `Asking ${provInfo(svProvider).name} for a one-word reply…`;
+  out.textContent = svProvider === 'local' ? 'Starting Ollama and loading the model, this can take a moment…' : `Asking ${provInfo(svProvider).name} for a one-word reply…`;
   try {
     const h = await g.checkProvider(svProvider);
     out.textContent = [h.message, h.vision].filter(Boolean).join(' · '); out.dataset.state = h.ok ? 'ok' : 'error';
@@ -982,7 +982,7 @@ async function svSave() {
     svDrafts = {}; svRenderProviders(); svSelectProvider(svProvider, { stash: false });
     $('stt_key').value = ''; $('tts_key').value = '';
     const p = provInfo(svProvider);
-    st.textContent = provReady(p) ? 'Saved' : `Saved — add a ${p.name} key to use it`;
+    st.textContent = provReady(p) ? 'Saved' : `Saved, add a ${p.name} key to use it`;
     st.style.color = provReady(p) ? 'var(--good)' : 'var(--warn)'; setTimeout(() => { st.textContent = ''; }, 2600);
   } catch (e) { st.textContent = e.message || String(e); st.style.color = 'var(--bad)'; }
 }
@@ -1030,8 +1030,8 @@ const SLASH_COMMANDS = [
   { cmd: 'help', arg: '', desc: 'Show all available commands', needsArg: false }
 ];
 function formatSlashHelp() {
-  const lines = ['**Commands** — type `/` in the message box to filter:', ''];
-  for (const c of SLASH_COMMANDS) lines.push(`- \`/${c.cmd}${c.arg ? ' ' + c.arg : ''}\` — ${c.desc}`);
+  const lines = ['**Commands**, type `/` in the message box to filter:', ''];
+  for (const c of SLASH_COMMANDS) lines.push(`- \`/${c.cmd}${c.arg ? ' ' + c.arg : ''}\`, ${c.desc}`);
   return lines.join('\n');
 }
 let slashMatches = [], slashIndex = 0;
@@ -1213,7 +1213,7 @@ async function init() {
     if (!e.target.closest('.composer')) closeSlashMenu();
   });
   g.onOpenSettings(openSettingsView); g.onHotkeyToggleListen(toggleListen);
-  g.onAskClipboard(({ text }) => { const value = String(text || '').trim(); if (!value) { announce('Clipboard is empty — copy some text first.'); input.focus(); } else send('About this:\n\n' + value.slice(0, 2000) + '\n\nWhat should I know or do with it?'); });
+  g.onAskClipboard(({ text }) => { const value = String(text || '').trim(); if (!value) { announce('Clipboard is empty, copy some text first.'); input.focus(); } else send('About this:\n\n' + value.slice(0, 2000) + '\n\nWhat should I know or do with it?'); });
   g.onSettingsChanged((next) => { settings = next; updateModeBadge(); });
   g.onThreadUpdated((payload) => { const tid = payload?.threadId || payload?.id; renderThreads().catch(() => {}); reloadMessages(tid).catch(() => {}); renderJobs().catch(() => {}); });
   g.onJobsSpawned(({ count, task, tasks }) => { const first = task || tasks?.[0]; if (!currentThreadId && first?.threadId) currentThreadId = first.threadId; announce(`${count} background task${count > 1 ? 's' : ''} started`); renderThreads().catch(() => {}); renderJobs().catch(() => {}); });

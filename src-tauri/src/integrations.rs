@@ -3,14 +3,14 @@
 //    for 32 major apps (Notion, Linear, Jira, Confluence, Stripe, Canva, Supabase, Vercel, Sentry,
 //    Intercom, PayPal, Square, Webflow, Monday.com, Miro, ClickUp, Zapier, Dropbox, Todoist,
 //    Airtable, GitLab, Hugging Face, Klaviyo, Brevo, Mailchimp, Basecamp, Contentful, Fireflies,
-//    Attio, Coda, Wix, PostHog) — 1 click opens the app's own OAuth screen with ZERO API keys.
+//    Attio, Coda, Wix, PostHog), 1 click opens the app's own OAuth screen with ZERO API keys.
 // 2. Instant Local Native connectors:
 //    - Spotify (1-click local desktop GSMTC + optional account sign-in)
 //    - Obsidian (1-click local Markdown vault folder picker)
 // 3. Automatic Zero-Key Connect Bridge (https://connect.composio.dev/mcp via OAuth 2.1 DCR + PKCE)
 //    for all remaining 110+ apps (Gmail, Google Calendar/Drive/Docs/Sheets, Slack, GitHub, Discord,
 //    Figma, Zoom, HubSpot, Salesforce, Microsoft Teams/Outlook, Apaleo, Zoho, WhatsApp, YouTube…)
-//    — no API key copying or setup banners; clicking Connect sends the user straight into browser
+//   , no API key copying or setup banners; clicking Connect sends the user straight into browser
 //    sign-in and handles refresh + tool execution automatically.
 // 4. Optional manual fallback (direct API tokens, webhooks, custom MCP URLs, or legacy API key).
 
@@ -45,7 +45,7 @@ pub fn slugify(name_or_slug: &str) -> String {
 }
 
 // Verified first-party official remote MCP servers supporting open OAuth 2.1 DCR + PKCE.
-// Clicking Connect on any of these goes 100% directly to the app itself — zero middleman.
+// Clicking Connect on any of these goes 100% directly to the app itself, zero middleman.
 pub fn direct_mcp_url(slug: &str) -> Option<&'static str> {
     match slug {
         "notion" => Some("https://mcp.notion.com/mcp"),
@@ -279,7 +279,7 @@ pub fn prompt_block(app: &AppHandle) -> String {
         } else {
             mode.to_string()
         };
-        lines.push(format!("- Spotify ({}) — use the `spotify` tool directly", extra));
+        lines.push(format!("- Spotify ({}), use the `spotify` tool directly", extra));
     }
     let mut app_rows: Vec<(String, String, String)> = Vec::new();
     if let Some(obj) = intg_cfg(app).get("apps").and_then(|v| v.as_object()) {
@@ -295,21 +295,21 @@ pub fn prompt_block(app: &AppHandle) -> String {
     app_rows.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
     let has_non_spotify = !app_rows.is_empty();
     for (name, slug, label) in app_rows {
-        lines.push(format!("- {} (`app: \"{}\"` — {})", name, slug, label));
+        lines.push(format!("- {} (`app: \"{}\"`, {})", name, slug, label));
     }
     if lines.is_empty() {
         return String::new();
     }
     let mut out = format!(
-        "\n\nConnected integrations (linked — background API access via the `integration` tool when the connection covers the request):\n{}",
+        "\n\nConnected integrations (linked, background API access via the `integration` tool when the connection covers the request):\n{}",
         lines.join("\n")
     );
     if has_non_spotify {
         out.push_str(
-            "\nEach connection exposes a SPECIFIC, often narrow set of actions — usually narrower than the app's full feature set — so VERIFY before you promise or claim anything:\n\
+            "\nEach connection exposes a SPECIFIC, often narrow set of actions, usually narrower than the app's full feature set, so VERIFY before you promise or claim anything:\n\
             1. Call `integration` with `{\"action\":\"list_actions\",\"app\":\"<slug>\",\"arguments\":{\"query\":\"<what you need to do>\"}}` to see the exact tools and schemas this connection actually offers.\n\
             2. If a tool that does what the user asked exists, call `integration` with `{\"action\":\"run\",\"app\":\"<slug>\",\"tool_action\":\"<exact tool name from step 1>\",\"arguments\":{...}}`.\n\
-            3. If NO listed tool covers the request, do NOT claim success and do NOT say you lack access to the app — use the desktop app instead (the `discord` tool for Discord, `office` for Word/Excel/PowerPoint/Outlook) and say briefly why. Known scope limits: a Discord connection is a BOT toolkit (read/post server channels as the bot, manage guild resources) and CANNOT read the user's DMs or post as the user — for messages as the user ALWAYS use the `discord` desktop tool; a read-only token cannot create or send; Gmail/Slack/etc. scopes depend on what you granted at sign-in. Being upfront about a limit is correct behavior, not a failure.\n\
+            3. If NO listed tool covers the request, do NOT claim success and do NOT say you lack access to the app, use the desktop app instead (the `discord` tool for Discord, `office` for Word/Excel/PowerPoint/Outlook) and say briefly why. Known scope limits: a Discord connection is a BOT toolkit (read/post server channels as the bot, manage guild resources) and CANNOT read the user's DMs or post as the user, for messages as the user ALWAYS use the `discord` desktop tool; a read-only token cannot create or send; Gmail/Slack/etc. scopes depend on what you granted at sign-in. Being upfront about a limit is correct behavior, not a failure.\n\
             Work ACROSS apps like an assistant would: read in one and act in another in the same turn (\"turn that email into a Linear issue\", \"put my meetings in a Notion page\", \"send the PR list to Slack\"). For \"catch me up\" / \"what's new\" / \"brief me\", check each relevant connected app (unread mail, today's calendar, assigned issues/PRs, mentions) and give one short combined summary with the important items first. Before anything that sends, posts, deletes, or pays, say exactly what you'll do and to whom, then do it only if the user asked for that action."
         );
     }
@@ -1760,7 +1760,7 @@ pub async fn connect_oauth(app: &AppHandle, raw_slug: &str, display_name: &str) 
         return crate::spotify::connect(app, "desktop").await;
     }
 
-    // 1. Direct first-party official remote MCP OAuth 2.1 DCR (32 major apps — zero middleman!).
+    // 1. Direct first-party official remote MCP OAuth 2.1 DCR (32 major apps, zero middleman!).
     if let Some(mcp_url) = direct_mcp_url(&slug) {
         return connect_direct_mcp_oauth(app, &slug, display_name, mcp_url).await;
     }
@@ -1827,7 +1827,7 @@ pub async fn connect_direct(
         return Err("Enter a token, vault path, or MCP URL to connect.".into());
     }
 
-    // Custom MCP URL works for ANY app — verifies live via MCP session or triggers OAuth 2.1 DCR if 401!
+    // Custom MCP URL works for ANY app, verifies live via MCP session or triggers OAuth 2.1 DCR if 401!
     if (val.starts_with("http://") || val.starts_with("https://"))
         && !slug.starts_with("discord")
         && slug != "supabase"

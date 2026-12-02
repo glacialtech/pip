@@ -495,7 +495,7 @@ pub fn start_sidecars(app: AppHandle) {
                         owned: false,
                     };
                 } else {
-                    // Existing listener on 8124 is in an error state (e.g. stale broken process) — replace it!
+                    // Existing listener on 8124 is in an error state (e.g. stale broken process), replace it!
                     kill_port_listener(8124);
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }

@@ -220,7 +220,7 @@ fn matches(win: &Win, aliases: &[&str], target_l: &str) -> bool {
 }
 
 /// If the requested app is already running, bring its window forward (restoring it from
-/// the tray when hidden) and return a description. None means "not running — launch it".
+/// the tray when hidden) and return a description. None means "not running, launch it".
 pub fn focus_if_running(target: &str) -> Option<String> {
     if never_shortcut(target) {
         return None;
@@ -230,7 +230,7 @@ pub fn focus_if_running(target: &str) -> Option<String> {
     let (wins, _) = sys::top_windows();
     let mut cands: Vec<&Win> = wins.iter().filter(|w| matches(w, &aliases, &target_l)).collect();
     if cands.is_empty() {
-        // Not running, or a pure tray icon with no window at all — relaunching is how the
+        // Not running, or a pure tray icon with no window at all, relaunching is how the
         // app's own single-instance handler re-shows it, so let the caller launch.
         return None;
     }
@@ -243,9 +243,9 @@ pub fn focus_if_running(target: &str) -> Option<String> {
     let f = crate::desktop::focus_window(&win.title);
     let how = if win.visible { "was already open" } else { "was running in the background" };
     if f.starts_with("error:") {
-        Some(format!("{} {} — window \"{}\" (couldn't pull it to the front: {})", target, how, win.title, f))
+        Some(format!("{} {}, window \"{}\" (couldn't pull it to the front: {})", target, how, win.title, f))
     } else {
-        Some(format!("{} {} — switched to it instead of relaunching (\"{}\")", target, how, win.title))
+        Some(format!("{} {}, switched to it instead of relaunching (\"{}\")", target, how, win.title))
     }
 }
 
@@ -294,7 +294,7 @@ pub fn open_apps_line() -> String {
         return String::new();
     }
     format!(
-        "\n\n[Apps with windows open right now: {}{}. These are ALREADY RUNNING — use `focus` (or the app's own tool) to switch to them; `open` on one of them just switches to it, it never relaunches.]",
+        "\n\n[Apps with windows open right now: {}{}. These are ALREADY RUNNING, use `focus` (or the app's own tool) to switch to them; `open` on one of them just switches to it, it never relaunches.]",
         seen.join(", "),
         if front.is_empty() { String::new() } else { format!(" (front: {})", front) }
     )
@@ -336,7 +336,7 @@ fn ensure_discord() -> Result<String, String> {
             return Ok(format!("launched Discord ({})", s));
         }
     }
-    Err("error: Discord didn't open a window in time — it may be updating; try again in a moment".into())
+    Err("error: Discord didn't open a window in time, it may be updating; try again in a moment".into())
 }
 
 fn discord_front() -> bool {

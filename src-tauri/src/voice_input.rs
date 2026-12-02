@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-const CLEANUP_SYSTEM: &str = "You clean up raw speech-to-text dictation. Fix capitalization, punctuation, and obvious transcription slips. Remove filler words (um, uh, er, \"like\", \"you know\") and false starts. Keep the speaker's exact wording, meaning, and language — never add, summarize, answer, explain, or translate. Output ONLY the cleaned text, with no quotes, labels, or commentary.";
+const CLEANUP_SYSTEM: &str = "You clean up raw speech-to-text dictation. Fix capitalization, punctuation, and obvious transcription slips. Remove filler words (um, uh, er, \"like\", \"you know\") and false starts. Keep the speaker's exact wording, meaning, and language, never add, summarize, answer, explain, or translate. Output ONLY the cleaned text, with no quotes, labels, or commentary.";
 
 // Mirrors stream_chat's mock condition: true only when a usable LLM provider is configured.
 pub(crate) fn provider_ready(cfg: &Value) -> bool {
@@ -108,7 +108,7 @@ pub async fn dictate(text: &str, app: &AppHandle) -> Result<Value, String> {
             "ok": false,
             "text": clean,
             "copied": copied,
-            "message": if copied { "Pip was focused — dictation copied to clipboard." } else { "Pip was focused — focus a target app before dictating." }
+            "message": if copied { "Pip was focused, dictation copied to clipboard." } else { "Pip was focused, focus a target app before dictating." }
         }));
     }
 

@@ -41,7 +41,7 @@
         if (bar.children.length) list.append(bar);
       }
       if (window.PipBlobStage && activeJobs.length) list.append(window.PipBlobStage(activeJobs, { g, openThread: openChat, refresh: tasks }));
-      if (!jobs.length) list.append(el('p', 'cap-muted', 'Hand pip a task above — or just ask in chat and a colored mascot will pick it up automatically.'));
+      if (!jobs.length) list.append(el('p', 'cap-muted', 'Hand pip a task above, or just ask in chat and a colored mascot will pick it up automatically.'));
       jobs.forEach((task, index) => list.append(window.PipTaskCard(task, { g, openThread: openChat, refresh: tasks, announce: H.announce, index })));
     } catch (error) { empty(list, error.message); }
   }
@@ -95,12 +95,12 @@
       const sub = $('svSpStatus'), btn = $('svSpConnect'), adv = $('svSpAdv'), signIn = $('svSpSignIn'), cidRow = $('svSpCidRow'), hint = $('svSpHint'), badge = $('svSpBadge');
       if (sub) {
         sub.textContent = headless
-          ? ('Connected · pip’s own background player — no Spotify window' + (s.name ? ' · ' + s.name : ''))
+          ? ('Connected · pip’s own background player, no Spotify window' + (s.name ? ' · ' + s.name : ''))
           : isAcct
           ? ('Connected' + (s.name ? ' · ' + s.name : ' · Spotify account'))
           : (connected
               ? 'Connected · Spotify app (play, pause, skip & Now Playing)'
-              : (s.headlessAvailable ? 'Plays music in the background with no Spotify window (Premium) — one click' : (s.canSignIn ? 'Ready — click Connect to sign in with Spotify' : 'Play, pause, skip & see live album art — one click')));
+              : (s.headlessAvailable ? 'Plays music in the background with no Spotify window (Premium), one click' : (s.canSignIn ? 'Ready, click Connect to sign in with Spotify' : 'Play, pause, skip & see live album art, one click')));
         sub.classList.toggle('is-ok', connected);
       }
       if (badge) { badge.textContent = connected ? (headless ? 'Background' : isAcct ? 'Account' : 'Connected') : 'Ready'; badge.classList.toggle('on', connected); }
@@ -115,12 +115,12 @@
     if (btn) { btn.disabled = true; btn.textContent = mode === 'desktop' ? 'Connecting…' : 'Signing in…'; }
     try {
       await g.spotifyConnect?.(mode);
-      H.announce(mode === 'headless' ? 'Spotify connected — pip plays in the background' : mode === 'account' ? 'Spotify account connected' : 'Spotify connected');
+      H.announce(mode === 'headless' ? 'Spotify connected, pip plays in the background' : mode === 'account' ? 'Spotify account connected' : 'Spotify connected');
     } catch (e) {
       const msg = String((e && e.message) || e || 'Could not connect Spotify');
       if (mode === 'headless') {
         try { await g.spotifyConnect?.('desktop'); } catch {}
-        H.announce(/premium/i.test(msg) ? 'Background player needs Spotify Premium — connected to the Spotify app instead' : msg.replace(/^[A-Z_]+:\s*/, ''), true);
+        H.announce(/premium/i.test(msg) ? 'Background player needs Spotify Premium, connected to the Spotify app instead' : msg.replace(/^[A-Z_]+:\s*/, ''), true);
       } else if (/NO_CLIENT_ID/.test(msg)) {
         const adv = $('svSpAdv'); if (adv) { adv.hidden = false; adv.open = true; }
         $('svSpClientId')?.focus();
@@ -328,7 +328,7 @@
       '<div class="card sv-sp-card">' +
         '<div class="sv-sp-row">' +
           '<span class="sv-conn-logo sv-sp-logo" aria-hidden="true"><img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" /></span>' +
-          '<div class="sv-conn-meta"><div class="sv-sp-title"><b>Spotify</b><span id="svSpBadge" class="sv-sp-badge">Ready</span></div><small id="svSpStatus">Play, pause, skip &amp; see live album art — one click</small></div>' +
+          '<div class="sv-conn-meta"><div class="sv-sp-title"><b>Spotify</b><span id="svSpBadge" class="sv-sp-badge">Ready</span></div><small id="svSpStatus">Play, pause, skip &amp; see live album art, one click</small></div>' +
           '<button id="svSpConnect" type="button" class="btn small sv-sp-btn">Connect</button>' +
         '</div>' +
         '<details id="svSpAdv" class="adv sv-sp-adv"><summary>Sign in with your Spotify account (optional)</summary>' +

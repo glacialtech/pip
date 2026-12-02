@@ -3,20 +3,20 @@
 (() => {
   const STEPS = [
     { sel: null, expr: 'happy',
-      title: "Hey — I'm Pip",
+      title: "Hey, I'm Pip",
       body: "I live right here on your PC, in this little island. Give me ten seconds and I'll show you around." },
     { sel: '#input', expr: 'curious',
       title: 'Ask me anything',
-      body: "Type it right here. I don't just chat — I can actually do things on your computer." },
+      body: "Type it right here. I don't just chat, I can actually do things on your computer." },
     { sel: '#micBtn', reveal: '#micBtn', kind: 'talk', expr: 'happy',
       title: 'Or just talk',
-      body: "Hold these two keys together and say something. Go on, try it now — I light up the moment I hear you." },
+      body: "Hold these two keys together and say something. Go on, try it now, I light up the moment I hear you." },
     { sel: '#modeBadge', reveal: '#modeBadge', expr: 'curious',
       title: 'Your brain, your rules',
       body: "Run a model free on your own PC with Ollama, or plug in an API key for Claude, OpenAI, Gemini, Groq, and more. Flip between them whenever." },
     { sel: '#openSettings', reveal: '#openSettings', expr: 'proud',
       title: 'Let me really help',
-      body: "Flip one switch in Settings and I can see your screen and use your computer — files, apps, clicks and all. You stay in charge." },
+      body: "Flip one switch in Settings and I can see your screen and use your computer, files, apps, clicks and all. You stay in charge." },
     { sel: '#island', expr: 'love', kind: 'finish',
       title: "That's the tour!",
       body: "I'll tuck back into the notch up top. Tap your hotkey or click me anytime. Let's go." }
@@ -158,7 +158,7 @@
     const tick = () => {
       if (!scrim) return;
       p.textContent = text.slice(0, ++n);
-      if (n < text.length) { const c = text[n - 1]; typeTimer = setTimeout(tick, c === ' ' ? 14 : /[.,!?—]/.test(c) ? 150 : 20); }
+      if (n < text.length) { const c = text[n - 1]; typeTimer = setTimeout(tick, c === ' ' ? 14 : /[.,!?, ]/.test(c) ? 150 : 20); }
       else finishTyping();
     };
     typeTimer = setTimeout(tick, 420);

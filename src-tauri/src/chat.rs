@@ -474,7 +474,7 @@ pub async fn send(
     } else {
         tools::CAPABILITIES_PROMPT
     };
-    // Which apps already have windows (process names only — never window titles, which can
+    // Which apps already have windows (process names only, never window titles, which can
     // hold private text). Lets the model switch to running apps instead of relaunching.
     let apps_line = if pc_on || native_ok {
         tokio::task::spawn_blocking(crate::apps::open_apps_line).await.unwrap_or_default()
@@ -570,7 +570,7 @@ pub async fn send(
                 String::new()
             } else {
                 format!(
-                    "\n[Detected non-Pip windows & controls (0..1 screen bounds — use these exact `at` and `size` coordinates when calling `draw`, and NEVER describe or box Pip's own chat interface):\n{}]",
+                    "\n[Detected non-Pip windows & controls (0..1 screen bounds, use these exact `at` and `size` coordinates when calling `draw`, and NEVER describe or box Pip's own chat interface):\n{}]",
                     layout
                 )
             };
@@ -598,13 +598,13 @@ pub async fn send(
         let is_table_req = clean.to_lowercase().contains("table") || clean.to_lowercase().contains("matrix");
         let board_note = if tools::is_short_board_followup(&clean) && !prior_user_topic.is_empty() {
             format!(
-                "\n\n[Whiteboard required: The user is asking you to draw the preceding topic (\"{}\") on the whiteboard. Call the `board` tool in this turn with 6-9 well-spaced shapes (`{{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component\",\"sub\":\"technical role\"}}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}}`, with `\"title\"` on the first shape — never put an arrow's from and to inside the same box!) AND write a clear structured walkthrough of the diagram.]",
+                "\n\n[Whiteboard required: The user is asking you to draw the preceding topic (\"{}\") on the whiteboard. Call the `board` tool in this turn with 6-9 well-spaced shapes (`{{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component\",\"sub\":\"technical role\"}}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}}`, with `\"title\"` on the first shape, never put an arrow's from and to inside the same box!) AND write a clear structured walkthrough of the diagram.]",
                 prior_user_topic
             )
         } else if is_table_req {
             "\n\n[Whiteboard required: The user asked for a comparison table on the whiteboard. Call `board` with `{\"op\":\"table\",\"at\":[0.08,0.16],\"size\":[0.84,0.62],\"color\":\"blue\",\"title\":\"Comparison\",\"cells\":[[\"Dimension\",\"Option A\",\"Option B\"], ...]}` (5-6 clear rows, NO stray arrows across the table!) AND write a thorough comparison breakdown in chat.]".to_string()
         } else {
-            "\n\n[Whiteboard required: The user asked for an explanation or structural diagram. Call `board` in this turn with 6-10 detailed shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component / Stage\",\"sub\":\"concrete technical detail\"}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}`, with `\"title\"` on the first shape — never put an arrow inside a single box!) AND ALSO write a detailed, structured markdown explanation in chat walking through how every part works.]".to_string()
+            "\n\n[Whiteboard required: The user asked for an explanation or structural diagram. Call `board` in this turn with 6-10 detailed shapes (`{\"op\":\"box\",\"at\":[x,y],\"size\":[0.23,0.15],\"color\":\"blue|purple|coral|green\",\"label\":\"Component / Stage\",\"sub\":\"concrete technical detail\"}` on a clean grid like x in 0.07, 0.38, 0.69 and y in 0.18, 0.54, connected between distinct boxes by `{\"op\":\"arrow\",\"from\":[x1,y1],\"to\":[x2,y2],\"color\":\"peach\",\"label\":\"data/action\"}`, with `\"title\"` on the first shape, never put an arrow inside a single box!) AND ALSO write a detailed, structured markdown explanation in chat walking through how every part works.]".to_string()
         };
         if let Some(last) = convo.last_mut() {
             if let Some(prev_txt) = last.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()) {
@@ -930,7 +930,7 @@ pub async fn send(
                         convo.push(json!({ "role": "assistant", "content": turn.text.clone() }));
                         convo.push(json!({
                             "role": "user",
-                            "content": "[System: Don't stop or ask — finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]"
+                            "content": "[System: Don't stop or ask, finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]"
                         }));
                         continue 'rounds;
                     }
@@ -954,7 +954,7 @@ pub async fn send(
                 let with_dup_hint = |base: String| -> String {
                     if is_dup {
                         format!(
-                            "{}\n[Hint: You already ran this exact {} call with identical arguments in this turn. Do not repeat it—try an alternative such as click_text, ui_click, screen, or open.]",
+                            "{}\n[Hint: You already ran this exact {} call with identical arguments in this turn. Do not repeat it, try an alternative such as click_text, ui_click, screen, or open.]",
                             base, name
                         )
                     } else {
@@ -997,7 +997,7 @@ pub async fn send(
                         let msg = if count > 0 {
                             if use_board && raw_streamed.trim().is_empty() {
                                 format!(
-                                    "Drew {} shape(s) on the whiteboard — the diagram is now live and animating on the user's whiteboard. Now write a detailed, well-structured markdown explanation in chat walking through each component, stage, and data flow in depth (do NOT call board again).",
+                                    "Drew {} shape(s) on the whiteboard, the diagram is now live and animating on the user's whiteboard. Now write a detailed, well-structured markdown explanation in chat walking through each component, stage, and data flow in depth (do NOT call board again).",
                                     count
                                 )
                             } else {
@@ -1008,7 +1008,7 @@ pub async fn send(
                                 )
                             }
                         } else {
-                            "No valid shapes — pass array shapes with op:'box'|'arrow' and 0..1 coordinates.".into()
+                            "No valid shapes, pass array shapes with op:'box'|'arrow' and 0..1 coordinates.".into()
                         };
                         convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
                     }
@@ -1214,7 +1214,7 @@ pub async fn send(
                     let controls_note = if ui_snap.is_empty() {
                         String::new()
                     } else {
-                        format!("\n[Active Window Controls (0..1 coords — prefer exact names here with ui_click / ui_type):\n{}]", ui_snap)
+                        format!("\n[Active Window Controls (0..1 coords, prefer exact names here with ui_click / ui_type):\n{}]", ui_snap)
                     };
                     prune_images(&mut convo, 1);
                     convo.push(json!({

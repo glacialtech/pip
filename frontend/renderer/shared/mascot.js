@@ -100,7 +100,7 @@
     const asks = /\b(expression|face|emotion|look|mood|act|be|do|show|make|go|try|change|switch)\b/.test(user);
     const fromUser = asks ? findExpression(user) : null;
     if (fromUser) return fromUser;
-    const claims = /\b(expression|face|mode|changed|switch\w*|there|now|here'?s|look|feeling)\b|[—!]/.test(reply);
+    const claims = /\b(expression|face|mode|changed|switch\w*|there|now|here'?s|look|feeling)\b|[, !]/.test(reply);
     return claims && reply.length < 400 ? findExpression(reply) : null;
   }
   function promptBlock(cfg, body) {
@@ -109,7 +109,7 @@
     return '\n\n[pip body and runtime]\n'
       + 'You are pip running in a desktop app. Your language model is ' + model + ' through ' + (provider === 'local' ? 'local Ollama' : provider) + '. '
       + 'The visible pip mascot IS your body. You follow the pointer, look attentive while listening, think while reasoning, and move toward your drawings. '
-      + 'You can express yourself through this body; lifecycle animations happen automatically. Do not claim to be disembodied. You can see the screen when a frame of it is attached to the user message (captured automatically as they talk) or after using the screen tool; never pretend to see it otherwise. The auto-captured frame is ambient context only — never open with it or describe what is on screen unless the user is actually asking about the screen; otherwise just answer what they asked. '
+      + 'You can express yourself through this body; lifecycle animations happen automatically. Do not claim to be disembodied. You can see the screen when a frame of it is attached to the user message (captured automatically as they talk) or after using the screen tool; never pretend to see it otherwise. The auto-captured frame is ambient context only, never open with it or describe what is on screen unless the user is actually asking about the screen; otherwise just answer what they asked. '
       + 'Your body is currently ' + (body?.state || 'idle') + ', expression ' + (body?.expression || 'neutral') + (body?.animation ? ', animation ' + body.animation : '') + '.\n'
       + 'Expressions: ' + EXPRESSIONS.join(', ') + '. Animations: ' + ANIMATIONS.join(', ') + '.\n'
       + 'To express a feeling, put one hidden fenced pip-body JSON block BEFORE your natural reply:\n'

@@ -575,7 +575,7 @@ pub async fn start_job(
                         let r = batch.results.get(idx).cloned().unwrap_or(json!({ "ok": false }));
                         let mut msg = r.to_string();
                         if dup_flags.get(idx).copied().unwrap_or(false) {
-                            msg.push_str("\n[Hint: Identical tool call already ran in this step. Do not repeat it—try click_text, ui_click, screen, open, or move to the next step.]");
+                            msg.push_str("\n[Hint: Identical tool call already ran in this step. Do not repeat it, try click_text, ui_click, screen, open, or move to the next step.]");
                         }
                         step_msgs.push(llm::tool_result_message(&nc.id, &msg));
                     }

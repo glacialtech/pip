@@ -1056,7 +1056,7 @@ pub fn open_target(raw: &str) -> String {
     if trimmed.is_empty() {
         return "error: say what to open".into();
     }
-    // Already running? Switch to it (restoring from the tray if hidden) — never relaunch,
+    // Already running? Switch to it (restoring from the tray if hidden), never relaunch,
     // which re-runs updaters/splash screens (Discord) or spawns duplicate windows.
     if let Some(focused) = crate::apps::focus_if_running(trimmed) {
         return focused;
@@ -1071,7 +1071,7 @@ pub fn open_target(raw: &str) -> String {
         if let Ok(val) = native_request("open", json!({ "target": resolved }), 8000) {
             if let Some(s) = val.as_str() {
                 if !s.starts_with("error") && s.contains("foreground:") && !s.contains("Pip") {
-                    return format!("launched {} — {}", trimmed, s);
+                    return format!("launched {}, {}", trimmed, s);
                 }
             }
         }
@@ -1093,7 +1093,7 @@ pub fn open_target(raw: &str) -> String {
             for _ in 0..6 {
                 let f = focus_window("Settings");
                 if !f.starts_with("error:") {
-                    return format!("opened {} — {}", canon.map(|(_, l)| l).unwrap_or("Settings"), f);
+                    return format!("opened {}, {}", canon.map(|(_, l)| l).unwrap_or("Settings"), f);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
@@ -1129,7 +1129,7 @@ pub fn open_target(raw: &str) -> String {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let f = focus_window(wait_name);
                 if !f.starts_with("error:") {
-                    return format!("launched {} — {}", label, f);
+                    return format!("launched {}, {}", label, f);
                 }
             }
             return format!("launched {}", label);
@@ -1740,7 +1740,7 @@ pub fn sysinfo_prompt_block(cfg: &Value) -> String {
         .or_else(|| crate::providers::by_id(prov).map(|p| p.model))
         .unwrap_or("configured model");
     let prov_label = if prov == "local" {
-        format!("a local model ({}) running through Ollama on this machine — no cloud and no API key", model)
+        format!("a local model ({}) running through Ollama on this machine, no cloud and no API key", model)
     } else if prov == "anthropic" {
         format!("Claude ({}) via the Anthropic API", model)
     } else {
@@ -1775,7 +1775,7 @@ pub fn sysinfo_prompt_block(cfg: &Value) -> String {
         .unwrap_or_else(|_| "user".into());
 
     format!(
-        "\n\nAbout you and this computer (these are true — use them, never ask the user for them):\n\
+        "\n\nAbout you and this computer (these are true, use them, never ask the user for them):\n\
          - You are Pip, a desktop app running natively on the user's own Windows PC (Rust + Tauri). You are {}.\n\
          - You can act on this PC yourself with your tools: open apps & websites, click, type, run commands, read/write files, sketch on the screen, draw on the whiteboard, and run background agent tasks{}.\n\
          - OS: Windows ({}). User: {}. Home folder: {}. GPU: {}.\n\

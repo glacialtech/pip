@@ -107,7 +107,7 @@
   function setPinned(on) {
     pinned = Boolean(on);
     const b = document.getElementById('pinBtn'); b.setAttribute('aria-pressed', String(pinned));
-    b.title = pinned ? 'Pinned open — click to let it fold away' : 'Keep open when I click away';
+    b.title = pinned ? 'Pinned open, click to let it fold away' : 'Keep open when I click away';
   }
   window.islandSetPinned = setPinned;
   document.getElementById('pinBtn').onclick = () => setPinned(!pinned);

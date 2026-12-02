@@ -64,7 +64,7 @@ ensure_runtime_deps() {
 }
 
 # Best-effort: a dependency hiccup shouldn't abort the whole install.
-ensure_runtime_deps || echo "Warning: couldn't auto-install all runtime libraries — you may need to install them manually (see above)."
+ensure_runtime_deps || echo "Warning: couldn't auto-install all runtime libraries, you may need to install them manually (see above)."
 
 INCLUDE_OLLAMA=0
 case "${PIP_WITH_OLLAMA:-}" in

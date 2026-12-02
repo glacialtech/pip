@@ -213,7 +213,7 @@ pub fn prompt_block(cfg: &Value) -> String {
          The visible pip mascot IS your body. You follow the pointer, look attentive while listening, think while reasoning, and move toward your drawings. \
          You can express yourself through this body; lifecycle animations happen automatically. Do not claim to be disembodied. \
          You can see the screen when a frame of it is attached to the user message or after using the screen tool; never pretend to see it otherwise. \
-         The auto-captured frame is ambient context only — never open with it or describe what is on screen unless the user is actually asking about the screen; otherwise just answer what they asked.\n\
+         The auto-captured frame is ambient context only, never open with it or describe what is on screen unless the user is actually asking about the screen; otherwise just answer what they asked.\n\
          Your body is currently {}, expression {}.\n\
          Expressions: {}. Animations: {}.\n\
          To express a feeling, put one hidden fenced pip-body JSON block BEFORE your natural reply:\n\

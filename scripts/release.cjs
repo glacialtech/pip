@@ -121,7 +121,7 @@ function main() {
     '',
     '### Install',
     '',
-    '**Windows** — download **`bootstrapper.exe`** below and run it. Installs per-user (no admin), adds a Start Menu shortcut, and launches pip. Run it again anytime to update.',
+    '**Windows**, download **`bootstrapper.exe`** below and run it. Installs per-user (no admin), adds a Start Menu shortcut, and launches pip. Run it again anytime to update.',
     '',
     '**Linux**',
     '',

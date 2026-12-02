@@ -93,14 +93,14 @@ function main() {
 
   lines.push('## Mozilla Public License 2.0 components', '');
   lines.push('The following components are licensed under the MPL-2.0 (for `priority-queue`, offered as LGPL-3.0-or-later OR MPL-2.0, pip elects MPL-2.0). pip uses them **unmodified**. Their Source Code Form is available at the links below, and the full MPL-2.0 text is reproduced in each component\'s entry further down.', '');
-  for (const m of mpl) lines.push(`- \`${m.key}\` — ${src(m.pkg)} (crate source: https://crates.io/crates/${m.pkg.name}/${m.pkg.version})`);
+  for (const m of mpl) lines.push(`- \`${m.key}\`, ${src(m.pkg)} (crate source: https://crates.io/crates/${m.pkg.name}/${m.pkg.version})`);
   lines.push('');
 
   lines.push('## Bundled assets', '');
-  lines.push('- **Shantell Sans** (whiteboard font, embedded in `pip.exe`) — Copyright 2022 The Shantell Sans Project Authors (https://github.com/arrowtype/shantell-sans). Licensed under the SIL Open Font License 1.1:', '');
+  lines.push('- **Shantell Sans** (whiteboard font, embedded in `pip.exe`), Copyright 2022 The Shantell Sans Project Authors (https://github.com/arrowtype/shantell-sans). Licensed under the SIL Open Font License 1.1:', '');
   const ofl = path.join(ROOT, 'frontend', 'renderer', 'board', 'fonts', 'OFL.txt');
   if (fs.existsSync(ofl)) lines.push(fence(fs.readFileSync(ofl, 'utf8').replace(/\r\n/g, '\n').trim()), '');
-  lines.push('- **App and service logos** (`frontend/renderer/shared/logos/`) — trademarks and logos of their respective owners, shown only to identify the services pip connects to. No endorsement is implied.', '');
+  lines.push('- **App and service logos** (`frontend/renderer/shared/logos/`), trademarks and logos of their respective owners, shown only to identify the services pip connects to. No endorsement is implied.', '');
 
   lines.push('## Rust crates', '');
   const sorted = [...groups.values()].sort((a, b) => a.members[0].key.localeCompare(b.members[0].key));

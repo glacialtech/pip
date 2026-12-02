@@ -1,4 +1,4 @@
-// Spotify integration — two ways to connect, simplest first:
+// Spotify integration, two ways to connect, simplest first:
 //
 // 1. Desktop (default, one click, no account setup): pip links to the Spotify
 //    desktop app through Windows' media session API (GSMTC). Play / pause /
@@ -233,7 +233,7 @@ fn store_tokens(app: &AppHandle, tok: &Value) {
         "accessToken": access,
         "expiresAt": unix_now() + expires_in - 60,
     });
-    // Refresh responses may omit refresh_token — keep the existing one then.
+    // Refresh responses may omit refresh_token, keep the existing one then.
     if let Some(r) = tok.get("refresh_token").and_then(|v| v.as_str()) {
         patch["refreshToken"] = json!(r);
     }
@@ -343,7 +343,7 @@ async fn ensure_token(app: &AppHandle) -> Result<String, String> {
         ("client_id", &client_id),
     ])
     .await
-    .map_err(|_| "Spotify sign-in expired — reconnect in Integrations.".to_string())?;
+    .map_err(|_| "Spotify sign-in expired, reconnect in Integrations.".to_string())?;
     store_tokens(app, &tok);
     Ok(tok.get("access_token").and_then(|v| v.as_str()).unwrap_or("").to_string())
 }
@@ -359,7 +359,7 @@ async fn profile_name(token: &str) -> Result<String, String> {
     Ok(j.get("display_name").and_then(|v| v.as_str()).unwrap_or("Spotify").to_string())
 }
 
-// (track uri, "Song — Artist", album uri)
+// (track uri, "Song, Artist", album uri)
 async fn search_track(token: &str, query: &str) -> Result<Option<(String, String, String)>, String> {
     let url = format!("https://api.spotify.com/v1/search?q={}&type=track&limit=1", enc(query));
     let res = reqwest::Client::new()
@@ -379,7 +379,7 @@ async fn search_track(token: &str, query: &str) -> Result<Option<(String, String
             if uri.is_empty() {
                 Ok(None)
             } else {
-                Ok(Some((uri, format!("{} — {}", name, artist), album)))
+                Ok(Some((uri, format!("{}, {}", name, artist), album)))
             }
         }
         None => Ok(None),
@@ -391,7 +391,7 @@ fn device_hint(status: u16, detail: &str) -> String {
     if status == 404 {
         "No active Spotify device. Open Spotify (it can stay minimized in the background), start any track once, then try again.".to_string()
     } else if status == 403 {
-        "Spotify refused the request — this usually needs Spotify Premium for remote playback control.".to_string()
+        "Spotify refused the request, this usually needs Spotify Premium for remote playback control.".to_string()
     } else {
         format!("Spotify playback error ({}). {}", status, detail)
     }
@@ -461,7 +461,7 @@ pub async fn play(app: &AppHandle, query: &str) -> Result<Value, String> {
         return match search_track(&token, q).await? {
             Some((uri, label, album)) => {
                 crate::spotify_headless::play_uri(&uri, Some(&album)).await?;
-                Ok(json!({ "ok": true, "action": "play", "track": label, "via": "headless", "note": "Playing through pip's own hidden Spotify player — no Spotify window needed." }))
+                Ok(json!({ "ok": true, "action": "play", "track": label, "via": "headless", "note": "Playing through pip's own hidden Spotify player, no Spotify window needed." }))
             }
             None => Err(format!("Couldn't find \"{}\" on Spotify.", q)),
         };

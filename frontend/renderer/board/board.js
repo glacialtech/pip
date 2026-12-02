@@ -207,7 +207,7 @@ function buildShape(c, idx) {
     const baseLbl = String(c.label || c.text || '').trim();
     const subLbl = String(c.sub || '').trim();
     const combinedLbl = (subLbl && !baseLbl.toLowerCase().includes(subLbl.toLowerCase()))
-      ? (baseLbl ? `${baseLbl} — ${subLbl}` : subLbl)
+      ? (baseLbl ? `${baseLbl}, ${subLbl}` : subLbl)
       : baseLbl;
     return finish({
       type: 'box',

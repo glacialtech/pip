@@ -415,7 +415,7 @@ async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str)
 
     let opened_ctx = if cur_step == 0 && !opened_label.is_empty() {
         format!(
-            "IMPORTANT: Pip ALREADY opened {} for the user and it is open on screen right now (foreground: \"{}\" / {}). Do NOT tell the user to open the Start menu or launch Settings! Start your instruction with \"Opened {} for you — \" and guide them directly to the first visible control inside this window.",
+            "IMPORTANT: Pip ALREADY opened {} for the user and it is open on screen right now (foreground: \"{}\" / {}). Do NOT tell the user to open the Start menu or launch Settings! Start your instruction with \"Opened {} for you, \" and guide them directly to the first visible control inside this window.",
             opened_label, fg_title, fg_proc, opened_label
         )
     } else {
@@ -423,7 +423,7 @@ async fn observe_walkthrough_step(app: &AppHandle, mut guide: Value, note: &str)
     };
 
     let system = "You guide a user interactively through their live Windows desktop, ONE single action at a time, waiting for them after each step. \
-        Do not click for them — tell them what single control to click/toggle next and point at it. \
+        Do not click for them, tell them what single control to click/toggle next and point at it. \
         Return ONLY valid JSON: {\"instruction\":\"...\",\"expected\":\"...\",\"targetText\":\"exact control text from UI list\",\"target\":{\"x\":0.5,\"y\":0.5,\"label\":\"...\"}|null,\"completedPrevious\":boolean,\"done\":boolean,\"observation\":\"...\"}. \
         Rules:\n\
         - Never tell the user to open an app from the Start menu if that app/settings window is already open in the screenshot or UI list.\n\

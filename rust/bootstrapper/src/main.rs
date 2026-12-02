@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// `CREATE_NO_WINDOW` — stops child console processes from flashing a terminal window.
+/// `CREATE_NO_WINDOW`, stops child console processes from flashing a terminal window.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -422,7 +422,7 @@ async fn do_install(app: &AppHandle, repair: bool) -> anyhow::Result<()> {
 
     let exe = dir.join("pip.exe");
     if !exe.exists() {
-        anyhow::bail!("pip.exe not found after extracting — the archive layout changed.");
+        anyhow::bail!("pip.exe not found after extracting, the archive layout changed.");
     }
 
     emit(

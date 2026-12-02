@@ -3,7 +3,7 @@
 (function () {
   const T = window.__TAURI__;
   if (!T) {
-    console.error('Tauri global not found — is withGlobalTauri enabled?');
+    console.error('Tauri global not found, is withGlobalTauri enabled?');
     return;
   }
   const invoke = T.core.invoke;

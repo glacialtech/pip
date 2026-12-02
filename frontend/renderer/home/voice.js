@@ -77,7 +77,7 @@
     }
     const queue = new SentenceQueue({ enabled: () => ctx.settings()?.voice?.enabled !== false && ctx.settings()?.tts?.mode === 'api', synthesize: (text) => g.speak(text), play, onError: failSpeech });
     function state(next) { g.setState(next).catch(() => {}); }
-    function failSpeech(error) { stopAudio(); ctx.status('Voice unavailable — open Voice settings'); ctx.announce(error.message || 'Local speech is unavailable.', true); }
+    function failSpeech(error) { stopAudio(); ctx.status('Voice unavailable, open Voice settings'); ctx.announce(error.message || 'Local speech is unavailable.', true); }
     function stopAudio() {
       manualVersion++;
       if (audio) { audio.pause(); audio.onended = null; audio.onerror = null; audio = null; }
@@ -125,7 +125,7 @@
       if (!current(session)) return; release(session); const value = String(text || '').trim();
       if (!value) { ctx.announce('No speech detected. Try speaking a little closer to the microphone.'); return; }
       if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? (r.style ? r.message : 'Copied to clipboard') : (r?.message || 'Could not copy to clipboard.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
-      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed — dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce(r?.style ? 'Rewritten and inserted' : 'Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
+      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed, dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce(r?.style ? 'Rewritten and inserted' : 'Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
       else await ctx.send(value);
     }
     async function start({ mode = 'chat', interrupt = false } = {}) {
@@ -162,7 +162,7 @@
           if (!blob.size) return release(session);
           setMic(false, true); ctx.status(session.interim ? `“${session.interim}”` : 'Transcribing with Whisper…'); state('thinking');
           try { const bytes = await blob.arrayBuffer(); if (!current(session)) return; const text = await g.transcribe(bytes, blob.type); await accept(session, text); }
-          catch (error) { if (current(session)) { release(session); ctx.status('Transcription unavailable — open Microphone settings'); ctx.announce(error.message, true); } }
+          catch (error) { if (current(session)) { release(session); ctx.status('Transcription unavailable, open Microphone settings'); ctx.announce(error.message, true); } }
         };
         stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => { if (current(session) && session.recording) { discard(); ctx.announce('Microphone disconnected. Choose another input and try again.', true); } }));
         recorder.start(1200);

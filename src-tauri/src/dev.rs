@@ -128,7 +128,7 @@ pub fn snapshot(app: &AppHandle) -> Value {
     })
 }
 
-const HELP: &str = "pip debug terminal — commands:
+const HELP: &str = "pip debug terminal, commands:
   help                     this list
   status                   version, uptime, memory, state, model, windows
   logs [n] | errors        recent log lines (default 40) / only warnings + errors

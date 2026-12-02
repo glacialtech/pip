@@ -371,7 +371,7 @@ function handleLiveEvent(evt) {
     greetUntil = Date.now() + 8000;
     $('sub').textContent = text;
     bump();
-    showToast({ text: `${text} — click to join`, kind: 'info' });
+    showToast({ text: `${text}, click to join`, kind: 'info' });
     if (evt.joinUrl) {
       $('sub').style.cursor = 'pointer';
       $('sub').onclick = (e) => { e.stopPropagation(); g.openExternalUrl?.(evt.joinUrl).catch(() => {}); };
@@ -1114,7 +1114,7 @@ async function refreshSpotify() {
         ? ('Connected' + (s.name ? ' · ' + s.name : ' · Account'))
         : (spotifyConnected
             ? 'Connected · Spotify app'
-            : (s.headlessAvailable ? 'Plays in the background — no Spotify window (Premium)' : (s.canSignIn ? 'Ready — click Connect to sign in' : 'Play, pause & skip by voice — one click')));
+            : (s.headlessAvailable ? 'Plays in the background, no Spotify window (Premium)' : (s.canSignIn ? 'Ready, click Connect to sign in' : 'Play, pause & skip by voice, one click')));
       txt.classList.toggle('ok', spotifyConnected);
     }
     if (btn) {
@@ -1148,7 +1148,7 @@ async function runSpotifyConnect(mode, triggerBtn) {
       // Free accounts (or a cancelled sign-in): fall back to driving the Spotify app.
       try { await g.spotifyConnect?.('desktop'); refreshNowPlaying(); } catch {}
       await refreshSpotify();
-      if (t) t.textContent = (/premium/i.test(msg) ? 'Background player needs Premium — using the Spotify app' : msg.replace(/^[A-Z_]+:\s*/, ''));
+      if (t) t.textContent = (/premium/i.test(msg) ? 'Background player needs Premium, using the Spotify app' : msg.replace(/^[A-Z_]+:\s*/, ''));
       return;
     }
     if (/NO_CLIENT_ID/.test(msg)) {

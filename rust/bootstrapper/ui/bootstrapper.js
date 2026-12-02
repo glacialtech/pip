@@ -63,7 +63,7 @@ function renderStatus(st) {
     $('nodeDetail').textContent = 'Connected · can download and update pip from GitHub.';
     setBadge($('nodeBadge'), 'Online', 'ok');
   } else {
-    $('nodeDetail').textContent = 'Offline — connect to the internet to install or update pip.';
+    $('nodeDetail').textContent = 'Offline, connect to the internet to install or update pip.';
     setBadge($('nodeBadge'), 'Offline', 'err');
   }
 
@@ -71,7 +71,7 @@ function renderStatus(st) {
     $('pythonDetail').textContent = `${st.python.version} · local Whisper STT & Kokoro TTS ready`;
     setBadge($('pythonBadge'), 'Ready', 'ok');
   } else {
-    $('pythonDetail').textContent = 'Optional — install Python 3.10+ for local voice servers.';
+    $('pythonDetail').textContent = 'Optional, install Python 3.10+ for local voice servers.';
     setBadge($('pythonBadge'), 'Optional', 'warn');
   }
 
@@ -79,7 +79,7 @@ function renderStatus(st) {
     $('ollamaDetail').textContent = `${st.ollama.version} · runs only when a local model is selected`;
     setBadge($('ollamaBadge'), 'Ready', 'ok');
   } else {
-    $('ollamaDetail').textContent = 'Optional — cloud AI keys work without Ollama.';
+    $('ollamaDetail').textContent = 'Optional, cloud AI keys work without Ollama.';
     setBadge($('ollamaBadge'), 'Optional', '');
   }
 
@@ -93,7 +93,7 @@ function renderStatus(st) {
       $('primaryBtn').textContent = 'Update pip';
       $('buildDetail').textContent = `Installed v${st.current} · update to v${st.latest} available`;
       setBadge($('buildBadge'), 'Update ready', 'warn');
-      setState('ready', `Update available — pip ${st.latest}`, 'ready');
+      setState('ready', `Update available, pip ${st.latest}`, 'ready');
     } else if (st.checked && st.current) {
       $('primaryBtn').textContent = 'Reinstall';
       $('buildDetail').textContent = `${st.installPath} · v${st.current} · up to date`;
@@ -106,7 +106,7 @@ function renderStatus(st) {
       setState('ready', 'pip is installed', 'ready');
     }
   } else {
-    $('buildDetail').textContent = 'Not installed yet — click Install pip to download and set up pip.';
+    $('buildDetail').textContent = 'Not installed yet, click Install pip to download and set up pip.';
     setBadge($('buildBadge'), 'Not installed', 'warn');
     $('primaryBtn').hidden = false;
     $('primaryBtn').textContent = 'Install pip';

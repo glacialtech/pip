@@ -358,7 +358,7 @@
       ? (isMultiAiPrompt
           ? `${detail.pendingApproval.label}${detail.pendingApproval.why ? ' · ' + detail.pendingApproval.why : ''}`
           : (detail.pendingApproval?.why || 'Waiting for your approval'))
-      : (detail.currentAction || detail.message || (phase === 'done' ? 'Result ready' : (phase === 'paused' || phase === 'interrupted') ? 'Paused — type in chat to continue or stop' : 'Waiting for the next step'))));
+      : (detail.currentAction || detail.message || (phase === 'done' ? 'Result ready' : (phase === 'paused' || phase === 'interrupted') ? 'Paused, type in chat to continue or stop' : 'Waiting for the next step'))));
 
     if (plan.length) {
       const details = dom(doc, 'details', 'task-plan'); details.open = !compact && !terminal.has(phase);

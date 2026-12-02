@@ -133,7 +133,7 @@ mod imp {
         let token = tokio::task::spawn_blocking(|| {
             librespot_oauth::OAuthClientBuilder::new(OAUTH_CLIENT_ID, OAUTH_REDIRECT, OAUTH_SCOPES.to_vec())
                 .open_in_browser()
-                .with_custom_message("pip is linked to Spotify — you can close this tab and go back to pip.")
+                .with_custom_message("pip is linked to Spotify, you can close this tab and go back to pip.")
                 .build()
                 .map_err(|e| e.to_string())?
                 .get_access_token()

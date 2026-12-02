@@ -306,8 +306,8 @@ async function pageAction(call) {
 
     const resolve = (ref) => {
       const refs = globalThis.__pipRefs, node = refs && refs.nodes.get(ref);
-      if (!node || !node.isConnected) throw new Error('That element reference is stale — observe the page again.');
-      if (sensitive(node)) throw new Error('Refused sensitive field (password, verification code, or payment details) — enter it yourself.');
+      if (!node || !node.isConnected) throw new Error('That element reference is stale, observe the page again.');
+      if (sensitive(node)) throw new Error('Refused sensitive field (password, verification code, or payment details), enter it yourself.');
       if (node.disabled || node.getAttribute('aria-disabled') === 'true') throw new Error('That control is disabled.');
       return node;
     };
@@ -349,7 +349,7 @@ async function pageAction(call) {
       const k = KEYS[String(name || '').toLowerCase().trim()];
       if (!k) throw new Error('Unsupported key. Use enter, tab, esc, backspace, delete, up, down, left, right, space, home, or end.');
       const target = globalThis.__pipRefs?.lastActive && globalThis.__pipRefs.lastActive.isConnected ? globalThis.__pipRefs.lastActive : (document.activeElement || document.body);
-      if (target && sensitive(target)) throw new Error('Refused sensitive field (password, verification code, or payment details) — enter it yourself.');
+      if (target && sensitive(target)) throw new Error('Refused sensitive field (password, verification code, or payment details), enter it yourself.');
       for (const type of ['keydown', 'keypress', 'keyup']) {
         if (type === 'keypress' && k.key !== 'Enter' && k.key.length !== 1) continue;
         try { target.dispatchEvent(new KeyboardEvent(type, { key: k.key, code: k.code, keyCode: k.keyCode, which: k.keyCode, bubbles: true, cancelable: true, composed: true })); } catch {}
@@ -434,7 +434,7 @@ async function pageAction(call) {
     if (call.action === 'key') { const r = await runStep(call); return { ...r, observation: await observe() }; }
     if (call.action === 'point') {
       const target = globalThis.__pipRefs?.nodes.get(call.ref);
-      if (!target || !target.isConnected) throw new Error('That element reference is stale — observe the page again.');
+      if (!target || !target.isConnected) throw new Error('That element reference is stale, observe the page again.');
       if (sensitive(target)) throw new Error('Pip will not point at a password/payment field.');
       await bringIntoView(target);
       drawPointer(target, call.shape || 'arrow', String(call.text || '').slice(0, 60));

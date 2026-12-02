@@ -61,7 +61,7 @@
         if (bar.children.length) drawer.append(bar);
       }
       if (window.PipBlobStage && activeTasks.length) drawer.append(window.PipBlobStage(activeTasks, { g, openThread: H.selectThread, refresh: refreshAll }));
-      if (!tasks.length) drawer.append(el('p', 'cap-muted', 'Plans, progress and completed files will appear here — or just ask in chat and pip will spin up a colored mascot job automatically.'));
+      if (!tasks.length) drawer.append(el('p', 'cap-muted', 'Plans, progress and completed files will appear here, or just ask in chat and pip will spin up a colored mascot job automatically.'));
       tasks.slice(0, 12).forEach((task, index) => drawer.append(window.PipTaskCard(task, { g, openThread: H.selectThread, refresh: refreshAll, announce: H.announce, index })));
     }
     catch (error) { drawer.append(el('p', 'cap-status cap-error', error.message)); }

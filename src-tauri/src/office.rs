@@ -58,7 +58,7 @@ switch ([string]$a.action) {
   'open' { $d = $w.Documents.Open((Exp $a.path)); "opened $($d.FullName)" }
   'read' {
     $d = Doc; $t = ([string]$d.Content.Text) -replace "`r`a`r`a", "`n" -replace "`r`a", "`t" -replace "`a", '' -replace "`r", "`n"
-    "$($d.Name) — $($d.Paragraphs.Count) paragraphs, $($d.Words.Count) words, $($d.Tables.Count) tables:`n" + (Clip $t 7000)
+    "$($d.Name), $($d.Paragraphs.Count) paragraphs, $($d.Words.Count) words, $($d.Tables.Count) tables:`n" + (Clip $t 7000)
   }
   'write' {
     $d = Doc; $txt = ([string]$a.text) -replace "`r?`n", "`r"
@@ -194,7 +194,7 @@ switch ([string]$a.action) {
   'read' {
     $pr = Pres
     $out = for ($i = 1; $i -le $pr.Slides.Count; $i++) { "Slide ${i}: " + (SlideText $pr.Slides.Item($i)) }
-    Clip ("$($pr.Name) — $($pr.Slides.Count) slides`n" + ($out -join "`n")) 8000
+    Clip ("$($pr.Name), $($pr.Slides.Count) slides`n" + ($out -join "`n")) 8000
   }
   'add_slide' {
     $pr = Pres; $idx = if ($a.slide) { [int]$a.slide } else { $pr.Slides.Count + 1 }
@@ -240,7 +240,7 @@ switch ([string]$a.action) {
   'inbox' {
     $items = $ns.GetDefaultFolder(6).Items; $items.Sort('[ReceivedTime]', $true)
     $n = if ($a.count) { [int]$a.count } else { 10 }; $i = 0; $out = @()
-    foreach ($m in $items) { if ($i -ge $n) { break }; $i++; $out += "$i. $(if ($m.UnRead) { '[unread] ' })$($m.SenderName) — $($m.Subject) ($($m.ReceivedTime))" }
+    foreach ($m in $items) { if ($i -ge $n) { break }; $i++; $out += "$i. $(if ($m.UnRead) { '[unread] ' })$($m.SenderName), $($m.Subject) ($($m.ReceivedTime))" }
     $out -join "`n"
   }
   'read' {
@@ -252,13 +252,13 @@ switch ([string]$a.action) {
     $items = $ns.GetDefaultFolder(9).Items; $items.IncludeRecurrences = $true; $items.Sort('[Start]')
     $from = (Get-Date).Date; $to = $from.AddDays($(if ($a.days) { [int]$a.days } else { 7 }))
     $f = "[Start] >= '" + $from.ToString('g') + "' AND [Start] < '" + $to.ToString('g') + "'"
-    $out = foreach ($e in $items.Restrict($f)) { "$($e.Start.ToString('ddd dd MMM HH:mm')) — $($e.Subject)$(if ($e.Location) { ' @ ' + $e.Location })" }
+    $out = foreach ($e in $items.Restrict($f)) { "$($e.Start.ToString('ddd dd MMM HH:mm')), $($e.Subject)$(if ($e.Location) { ' @ ' + $e.Location })" }
     if ($out) { $out -join "`n" } else { 'no events in that window' }
   }
   'draft' {
     $m = $o.CreateItem(0); if ($a.to) { $m.To = [string]$a.to }; if ($a.cc) { $m.CC = [string]$a.cc }
     $m.Subject = [string]$a.subject; $m.Body = [string]$a.body; $m.Display()
-    "opened a draft to $($a.to) — the user reviews it and presses Send themselves"
+    "opened a draft to $($a.to), the user reviews it and presses Send themselves"
   }
   'event' {
     $e = $o.CreateItem(1); $e.Subject = [string]$a.subject; $e.Start = [datetime]$a.start
@@ -282,7 +282,7 @@ fn app_body(app: &str) -> Option<&'static str> {
 }
 
 /// Run via a temp .ps1 (UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII text
-/// correctly) — avoids the ~32K command-line limit for large tables/documents.
+/// correctly), avoids the ~32K command-line limit for large tables/documents.
 fn run_script_file(script: &str) -> String {
     let path = std::env::temp_dir().join(format!("pip-office-{}.ps1", uuid::Uuid::new_v4()));
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
@@ -326,7 +326,7 @@ mod tests {
         let steps = vec![
             json!({"app":"word","action":"new"}),
             json!({"app":"word","action":"write","text":"Quarterly Report","style":"heading1"}),
-            json!({"app":"word","action":"write","text":"Sales grew 12% — strong quarter.\nSecond line.","bold":false}),
+            json!({"app":"word","action":"write","text":"Sales grew 12%, strong quarter.\nSecond line.","bold":false}),
             json!({"app":"word","action":"table","cells":[["Region","Q1"],["North","120"],["South","95"]]}),
             json!({"app":"word","action":"replace","find":"strong","replace":"record"}),
             json!({"app":"word","action":"read"}),
@@ -358,12 +358,12 @@ mod tests {
 pub fn run(args: &Value) -> Value {
     let app = args.get("app").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let Some(body) = app_body(&app) else {
-        let e = format!("error: unknown Office app '{}' — use word, excel, powerpoint, or outlook", app);
+        let e = format!("error: unknown Office app '{}', use word, excel, powerpoint, or outlook", app);
         return json!({ "tool": "office", "ok": false, "error": e, "result": e });
     };
     let payload = base64::engine::general_purpose::STANDARD.encode(args.to_string());
     let script = format!(
-        "{}try {{\n{}\n}} catch {{ \"error: \" + $_.Exception.Message + $(if ($_.Exception.Message -match '80040154|Class not registered|Invalid class string') {{ ' (Microsoft Office desktop isn''t installed for this app — the new Outlook/web apps have no automation)' }} else {{ '' }}) }}",
+        "{}try {{\n{}\n}} catch {{ \"error: \" + $_.Exception.Message + $(if ($_.Exception.Message -match '80040154|Class not registered|Invalid class string') {{ ' (Microsoft Office desktop isn''t installed for this app, the new Outlook/web apps have no automation)' }} else {{ '' }}) }}",
         PRELUDE.replace("__ARGS__", &payload),
         body
     );

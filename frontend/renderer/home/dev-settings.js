@@ -158,7 +158,7 @@
   function initTerminal() {
     const form = $('devTermForm'), input = $('devTermInput');
     if (!form || !input) return;
-    termAppend('pip debug terminal — type help. Live logs from every pip window stream in below.', 'dim');
+    termAppend('pip debug terminal, type help. Live logs from every pip window stream in below.', 'dim');
     form.addEventListener('submit', (e) => { e.preventDefault(); const v = input.value; input.value = ''; runCommand(v); });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {

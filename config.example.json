@@ -1,5 +1,5 @@
 {
-  "_note": "Pip auto-creates the REAL config at %APPDATA%/pip/config.json on first launch. This file only documents the shape — do NOT put real API keys in any committed file. Enter keys in Settings -> Model; they are stored in userData, never in the repo. A slot for every supported provider is created automatically; only a few are shown here.",
+  "_note": "Pip auto-creates the REAL config at %APPDATA%/pip/config.json on first launch. This file only documents the shape, do NOT put real API keys in any committed file. Enter keys in Settings -> Model; they are stored in userData, never in the repo. A slot for every supported provider is created automatically; only a few are shown here.",
 
   "assistantName": "pip",
 
