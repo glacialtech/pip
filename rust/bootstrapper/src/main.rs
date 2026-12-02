@@ -8,6 +8,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// `CREATE_NO_WINDOW` — stops child console processes from flashing a terminal window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A `Command` that never pops a visible console window on Windows. Use this for
+/// every spawned helper (`where`, `tar`, `taskkill`, version probes, the pip launch)
+/// so the installer stays fully windowless.
+fn quiet_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 const REPO: &str = "glacialtech/pip";
 const ASSET: &str = "Pip-windows-x64.zip";
 const VERSION_MARKER: &str = ".pip-version";
@@ -54,7 +72,7 @@ fn installed_exe() -> PathBuf {
 }
 
 fn have(cmd: &str) -> bool {
-    Command::new("where")
+    quiet_command("where")
         .arg(cmd)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -64,7 +82,7 @@ fn have(cmd: &str) -> bool {
 }
 
 fn probe(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd)
+    let out = quiet_command(cmd)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -258,7 +276,7 @@ impl ActionResult {
 
 fn stop_running_pip() {
     for exe in ["pip.exe", "pip-native.exe"] {
-        let _ = Command::new("taskkill")
+        let _ = quiet_command("taskkill")
             .args(["/IM", exe, "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -395,7 +413,7 @@ async fn do_install(app: &AppHandle, repair: bool) -> anyhow::Result<()> {
     }
     fs::create_dir_all(&dir)?;
 
-    let status = Command::new("tar")
+    let status = quiet_command("tar")
         .args(["-xf", zip.to_str().unwrap(), "-C", dir.to_str().unwrap()])
         .status()?;
     if !status.success() {
@@ -513,7 +531,7 @@ fn launch_app(app: AppHandle) -> ActionResult {
     if !exe.exists() {
         return ActionResult::err("pip is not installed yet.");
     }
-    let _ = Command::new(&exe).current_dir(install_dir()).spawn();
+    let _ = quiet_command(&exe).current_dir(install_dir()).spawn();
     let app2 = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));

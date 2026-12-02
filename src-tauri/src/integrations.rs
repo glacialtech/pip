@@ -234,6 +234,9 @@ pub fn status(app: &AppHandle) -> Value {
                     "mode": v.get("mode").and_then(|x| x.as_str()).unwrap_or("direct"),
                     "label": v.get("label").and_then(|x| x.as_str()).unwrap_or("Connected"),
                     "toolkit": v.get("toolkit").and_then(|x| x.as_str()).unwrap_or(""),
+                    "actions": v.get("actions").cloned().unwrap_or(Value::Null),
+                    "checkedAt": v.get("checkedAt").cloned().unwrap_or(Value::Null),
+                    "checkError": v.get("checkError").cloned().unwrap_or(Value::Null),
                 }),
             );
         }
@@ -306,9 +309,47 @@ pub fn prompt_block(app: &AppHandle) -> String {
             "\nEach connection exposes a SPECIFIC, often narrow set of actions — usually narrower than the app's full feature set — so VERIFY before you promise or claim anything:\n\
             1. Call `integration` with `{\"action\":\"list_actions\",\"app\":\"<slug>\",\"arguments\":{\"query\":\"<what you need to do>\"}}` to see the exact tools and schemas this connection actually offers.\n\
             2. If a tool that does what the user asked exists, call `integration` with `{\"action\":\"run\",\"app\":\"<slug>\",\"tool_action\":\"<exact tool name from step 1>\",\"arguments\":{...}}`.\n\
-            3. If NO listed tool covers the request, do NOT claim success and do NOT say you lack access to the app — use the desktop app instead (the `discord` tool for Discord, `office` for Word/Excel/PowerPoint/Outlook) and say briefly why. Known scope limits: a Discord connection is a BOT toolkit (read/post server channels as the bot, manage guild resources) and CANNOT read the user's DMs or post as the user — for messages as the user ALWAYS use the `discord` desktop tool; a read-only token cannot create or send; Gmail/Slack/etc. scopes depend on what you granted at sign-in. Being upfront about a limit is correct behavior, not a failure."
+            3. If NO listed tool covers the request, do NOT claim success and do NOT say you lack access to the app — use the desktop app instead (the `discord` tool for Discord, `office` for Word/Excel/PowerPoint/Outlook) and say briefly why. Known scope limits: a Discord connection is a BOT toolkit (read/post server channels as the bot, manage guild resources) and CANNOT read the user's DMs or post as the user — for messages as the user ALWAYS use the `discord` desktop tool; a read-only token cannot create or send; Gmail/Slack/etc. scopes depend on what you granted at sign-in. Being upfront about a limit is correct behavior, not a failure.\n\
+            Work ACROSS apps like an assistant would: read in one and act in another in the same turn (\"turn that email into a Linear issue\", \"put my meetings in a Notion page\", \"send the PR list to Slack\"). For \"catch me up\" / \"what's new\" / \"brief me\", check each relevant connected app (unread mail, today's calendar, assigned issues/PRs, mentions) and give one short combined summary with the important items first. Before anything that sends, posts, deletes, or pays, say exactly what you'll do and to whom, then do it only if the user asked for that action."
         );
     }
+    out
+}
+
+/// Ask a connected app which actions it really exposes, the same way the AI does
+/// (`list_actions`), and remember the count so Integrations can show "N actions ready".
+pub async fn check(app: &AppHandle, raw_slug: &str) -> Value {
+    let Some((slug, mut entry)) = find_connected_app_entry(app, raw_slug) else {
+        return json!({ "ok": false, "error": "Not connected." });
+    };
+    let res = run_tool(app, "list_actions", &slug, "", &json!({})).await;
+    fn count(v: &Value) -> Option<usize> {
+        for k in ["actions", "tools", "items"] {
+            if let Some(a) = v.get(k).and_then(|x| x.as_array()) {
+                return Some(a.len());
+            }
+        }
+        match v {
+            Value::Array(a) => Some(a.len()),
+            Value::Object(o) => o.values().filter_map(count).next(),
+            _ => None,
+        }
+    }
+    let out = match &res {
+        Ok(v) => {
+            let n = count(v);
+            entry["actions"] = n.map(|n| json!(n)).unwrap_or(json!("ready"));
+            entry["checkError"] = Value::Null;
+            json!({ "ok": true, "slug": slug, "actions": entry["actions"].clone() })
+        }
+        Err(e) => {
+            let short: String = e.chars().take(160).collect();
+            entry["checkError"] = json!(short);
+            json!({ "ok": false, "slug": slug, "error": short })
+        }
+    };
+    entry["checkedAt"] = json!(unix_now());
+    save_app_entry(app, &slug, entry);
     out
 }
 

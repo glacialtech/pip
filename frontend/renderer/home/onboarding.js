@@ -23,9 +23,11 @@
   ];
   const REVEAL_AT = { '#micBtn': 2, '#modeBadge': 3, '#openSettings': 4 };
   const CONF = ['#4c8dff', '#8fb6ff', '#ff7bac', '#ffe08a', '#eef4ff'];
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let g, i = 0, island, scrim, pip, pipImg, mascot, bubble, keys, lit = null, started = false;
-  let typeTimer = 0, typing = false, fullText = '', tapAt = 0;
+  let g, i = 0, island, scrim, spot, ring, pip, pipImg, mascot, bubble, tail, keys, lit = null, started = false;
+  let typeTimer = 0, typing = false, fullText = '', tapAt = 0, moveTimer = 0, layoutTimer = 0;
+  let lastBubble = null, lastPip = null;
 
   const q = (s) => document.querySelector(s);
   const vis = (el) => { const r = el && el.getBoundingClientRect(); return r && r.width > 1 && r.height > 1; };
@@ -44,6 +46,9 @@
     started = true; window.__pipTourRan = true; window.__pipTourActive = true;
     g = g || window.pip || null;
 
+    // Cover the whole monitor so the dim reaches every corner of the screen.
+    try { g && g.tourFullscreen && g.tourFullscreen(true); } catch {  }
+
     island = q('#island');
     if (window.islandSetPinned) window.islandSetPinned(true);
     if (island) { island.classList.add('pip-tour-focus'); island.setAttribute('data-m3', 'dark'); }
@@ -53,17 +58,22 @@
     });
 
     scrim = document.createElement('div'); scrim.id = 'pip-tour-scrim'; scrim.setAttribute('data-m3', 'dark');
+    spot = document.createElement('div'); spot.className = 'pt-spot';
+    ring = document.createElement('div'); ring.className = 'pt-ring';
+    scrim.append(spot, ring);
+
     bubble = document.createElement('div'); bubble.id = 'pip-tour-bubble'; bubble.setAttribute('data-m3', 'dark');
     bubble.innerHTML =
+      '<span class="pt-tail" aria-hidden="true"></span>' +
       '<div class="pt-progress"><span></span></div>' +
       '<button class="pt-skip" type="button">Skip</button>' +
-      '<div class="pt-step"></div><h3></h3><p></p>' +
+      '<div class="pt-content"><div class="pt-step"></div><h3></h3><p></p>' +
       '<div class="pt-keys">' +
         '<span class="m3-key" data-k="ctrl">Ctrl</span>' +
         '<span class="pt-plus">+</span>' +
         '<span class="m3-key" data-k="alt">Alt</span>' +
         '<span class="pt-hint">Hold both to talk</span>' +
-      '</div>' +
+      '</div></div>' +
       '<div class="pt-foot"><div class="pt-dots"></div>' +
       '<button class="m3-btn text" data-act="back" type="button">Back</button>' +
       '<button class="m3-btn" data-act="next" type="button">Next</button></div>';
@@ -72,6 +82,7 @@
     pip.appendChild(pipImg);
     document.body.append(scrim, pip, bubble);
     keys = bubble.querySelector('.pt-keys');
+    tail = bubble.querySelector('.pt-tail');
 
     const dots = bubble.querySelector('.pt-dots');
     STEPS.forEach(() => { const d = document.createElement('span'); d.className = 'pt-dot'; dots.appendChild(d); });
@@ -92,9 +103,12 @@
     window.addEventListener('blur', releaseKeys);
     window.addEventListener('resize', relayout);
 
+    // Spotlight opens wide over the whole screen, then irises in on the island.
+    const vw = window.innerWidth, vh = window.innerHeight;
+    placeSpot({ left: -40, top: -40, width: vw + 80, height: vh + 80 }, 0, true);
     requestAnimationFrame(() => { scrim.classList.add('in'); pip.classList.add('in'); bubble.classList.add('in'); });
     i = 0;
-    setTimeout(() => go(0), 520);
+    setTimeout(() => go(0), 420);
   }
 
   function advance() {
@@ -120,6 +134,7 @@
     keys.querySelectorAll('.m3-key').forEach((k) => k.classList.toggle('down', on));
     keys.querySelector('.pt-hint').textContent = on ? "I'm listening…" : 'Hold both to talk';
     if (pip) pip.classList.toggle('listening', on);
+    if (spot) spot.classList.toggle('listening', on);
     if (mascot) mascot.setExpression(on ? 'surprised' : STEPS[i].expr);
   }
 
@@ -137,6 +152,7 @@
   function typeBody(text) {
     clearTimeout(typeTimer); typing = true; fullText = text;
     const p = bubble.querySelector('p'); p.textContent = '';
+    bubble.classList.add('typing');
     if (pip) pip.classList.add('talking');
     let n = 0;
     const tick = () => {
@@ -145,16 +161,17 @@
       if (n < text.length) { const c = text[n - 1]; typeTimer = setTimeout(tick, c === ' ' ? 14 : /[.,!?—]/.test(c) ? 150 : 20); }
       else finishTyping();
     };
-    typeTimer = setTimeout(tick, 220);
+    typeTimer = setTimeout(tick, 420);
   }
   function finishTyping() {
     clearTimeout(typeTimer); typing = false;
-    if (bubble) bubble.querySelector('p').textContent = fullText;
+    if (bubble) { bubble.querySelector('p').textContent = fullText; bubble.classList.remove('typing'); }
     if (pip) pip.classList.remove('talking');
     if (mascot && STEPS[i]) mascot.setExpression(STEPS[i].expr);
   }
 
   function go(n) {
+    const prev = i;
     i = clamp(n, 0, STEPS.length - 1);
     const step = STEPS[i];
     setListening(false);
@@ -171,16 +188,23 @@
     bubble.querySelector('[data-act="next"]').textContent = i >= STEPS.length - 1 ? "Let's go" : 'Next';
     bubble.querySelectorAll('.pt-dot').forEach((d, k) => { d.classList.toggle('on', k === i); d.classList.toggle('seen', k < i); });
 
+    // Re-run the staggered content entrance, sliding in from the direction of travel.
+    const content = bubble.querySelector('.pt-content');
+    content.style.setProperty('--from', i >= prev ? '14px' : '-14px');
+    content.classList.remove('swap'); void content.offsetWidth; content.classList.add('swap');
+
     if (lit) { lit.classList.remove('pip-tour-lit'); lit = null; }
     const target = step.sel ? q(step.sel) : null;
     if (target && (step.sel === '#island' || vis(target))) { target.classList.add('pip-tour-lit'); lit = target; }
 
     if (mascot) mascot.setExpression(step.expr);
-    pip.classList.remove('hop'); void pip.offsetWidth; pip.classList.add('hop');
     typeBody(step.body);
-    if (step.kind === 'finish') setTimeout(() => { burst(26); pip.classList.add('cheer'); }, 360);
-    requestAnimationFrame(() => layout(target));
-    setTimeout(() => layout(target), 200);
+    if (step.kind === 'finish') setTimeout(() => { burst(26); pip.classList.add('cheer'); }, 520);
+
+    // Revealed controls animate in, so measure again once they've settled.
+    clearTimeout(layoutTimer);
+    requestAnimationFrame(() => layout(target, true));
+    layoutTimer = setTimeout(() => layout(target, false), 260);
   }
 
   function burst(count) {
@@ -201,35 +225,84 @@
     }
   }
 
-  function layout(target) {
-    if (!scrim) return;
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const isl = island && island.getBoundingClientRect();
-
-    const bw = bubble.offsetWidth || 384, bh = bubble.offsetHeight || 180;
-    let bx = isl ? isl.left + isl.width / 2 - bw / 2 : vw / 2 - bw / 2;
-    let by = isl ? isl.bottom + 30 : vh * 0.6;
-    if (by + bh > vh - 14 && isl) by = isl.top - bh - 30;
-    bx = clamp(bx, 14, vw - bw - 14); by = clamp(by, 14, vh - bh - 14);
-    bubble.style.left = bx + 'px'; bubble.style.top = by + 'px';
-
-    const pw = 76, ph = 76;
-    let px, py;
-    const t = target && target !== island && vis(target) ? target.getBoundingClientRect() : null;
-    if (t) {
-      px = t.left + t.width / 2 - pw / 2 + (t.left + t.width / 2 > vw * 0.55 ? -pw * 0.32 : pw * 0.32);
-      py = t.top - ph * 0.72;
-    } else {
-      px = bx + 6; py = by - ph * 0.66;
-    }
-    pip.style.left = clamp(px, 6, vw - pw - 6) + 'px';
-    pip.style.top = clamp(py, 6, vh - ph - 6) + 'px';
+  // Rounded cutout that glides between targets; its giant box-shadow is the screen dim.
+  function placeSpot(r, radius, instant) {
+    if (!spot) return;
+    if (instant) spot.classList.add('no-anim');
+    spot.style.left = r.left + 'px'; spot.style.top = r.top + 'px';
+    spot.style.width = r.width + 'px'; spot.style.height = r.height + 'px';
+    spot.style.borderRadius = radius;
+    ring.style.left = r.left + 'px'; ring.style.top = r.top + 'px';
+    ring.style.width = r.width + 'px'; ring.style.height = r.height + 'px';
+    ring.style.borderRadius = radius;
+    if (instant) { void spot.offsetWidth; spot.classList.remove('no-anim'); }
   }
 
-  function relayout() { layout(lit); }
+  function padRadius(el, pad) {
+    const cs = el ? getComputedStyle(el) : null;
+    const corner = (v) => `${(parseFloat(v) || 0) + pad}px`;
+    if (!cs) return `${pad + 10}px`;
+    return [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map(corner).join(' ');
+  }
+
+  // Glide an element to (x, y); it leans into the direction of travel, then lands with a squash.
+  function glide(el, x, y, last) {
+    const dx = last ? x - last.x : 0, dy = last ? y - last.y : 0;
+    const dist = Math.hypot(dx, dy);
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    if (dist > 8 && !reduced()) {
+      el.style.setProperty('--tilt', `${clamp(dx / 28, -7, 7)}deg`);
+      el.style.setProperty('--lift', `${clamp(-dist / 18, -14, -4)}px`);
+      el.classList.remove('landing'); el.classList.add('moving');
+      clearTimeout(el._moveTimer);
+      el._moveTimer = setTimeout(() => { el.classList.remove('moving'); el.classList.add('landing'); }, 460);
+    }
+    return { x, y };
+  }
+
+  function layout(target, stepChanged) {
+    if (!scrim) return;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const step = STEPS[i];
+    const isl = island && island.getBoundingClientRect();
+    const usable = target && vis(target) ? target : island;
+    const t = usable ? usable.getBoundingClientRect() : { left: vw / 2 - 200, top: 0, width: 400, height: 200, right: vw / 2 + 200, bottom: 200 };
+
+    // Spotlight: snug around small controls, roomier around the whole island.
+    const whole = !target || target === island;
+    const pad = whole ? 10 : 9;
+    placeSpot({ left: t.left - pad, top: t.top - pad, width: t.width + pad * 2, height: t.height + pad * 2 }, padRadius(usable, pad), false);
+    if (stepChanged) { ring.classList.remove('pulse'); void ring.offsetWidth; ring.classList.add('pulse'); }
+
+    // Card: right under what's spotlighted (above it if there's no room), pointing at it.
+    const bw = bubble.offsetWidth || 384, bh = bubble.offsetHeight || 190;
+    const gap = 22;
+    const cx = t.left + t.width / 2;
+    let by = (whole && isl ? isl.bottom : t.bottom) + pad + gap;
+    let below = true;
+    if (by + bh > vh - 14) { by = t.top - pad - gap - bh; below = false; }
+    let bx = cx - bw / 2;
+    bx = clamp(bx, 14, vw - bw - 14); by = clamp(by, 14, vh - bh - 14);
+    lastBubble = glide(bubble, bx, by, lastBubble);
+    bubble.classList.toggle('above', !below);
+    tail.style.left = clamp(cx - bx, 26, bw - 26) + 'px';
+
+    // Pip perches on the card's top edge on the side facing the target and leans toward it.
+    const pw = 76, ph = 76;
+    const towardRight = cx > bx + bw / 2;
+    let px = towardRight ? bx + bw - pw - 14 : bx + 14;
+    let py = below ? by - ph * 0.7 : by + bh - ph * 0.3;
+    if (whole) { px = bx + 10; py = by - ph * 0.68; }
+    px = clamp(px, 6, vw - pw - 6); py = clamp(py, 6, vh - ph - 6);
+    pip.style.setProperty('--lean', whole ? '0deg' : `${towardRight ? 8 : -8}deg`);
+    lastPip = glide(pip, px, py, lastPip);
+    if (stepChanged && step.kind !== 'finish') { pip.classList.remove('hop'); void pip.offsetWidth; pip.classList.add('hop'); }
+  }
+
+  function relayout() { layout(lit, false); }
 
   function cleanup() {
-    clearTimeout(typeTimer); typing = false;
+    clearTimeout(typeTimer); clearTimeout(moveTimer); clearTimeout(layoutTimer); typing = false;
     Object.keys(REVEAL_AT).forEach((sel) => {
       const el = q(sel); if (el) el.classList.remove('pip-tour-anim', 'pip-tour-hide');
     });
@@ -249,9 +322,17 @@
     if (window.islandSetPinned) window.islandSetPinned(false);
     try { g && g.setSettings && g.setSettings({ onboardingDone: true }); } catch {  }
     try { g && g.finishOnboarding && g.finishOnboarding(); } catch {  }
+    // Iris back out to the whole screen while everything fades.
+    const vw = window.innerWidth, vh = window.innerHeight;
+    placeSpot({ left: -40, top: -40, width: vw + 80, height: vh + 80 }, '0px', false);
     const nodes = [scrim, pip, bubble]; scrim = null;
     nodes.forEach((n) => n && n.classList.remove('in'));
-    setTimeout(() => { try { mascot && mascot.destroy(); } catch {} nodes.forEach((n) => n && n.remove()); }, 380);
+    lastBubble = null; lastPip = null;
+    setTimeout(() => {
+      try { mascot && mascot.destroy(); } catch {}
+      nodes.forEach((n) => n && n.remove());
+      try { g && g.tourFullscreen && g.tourFullscreen(false); } catch {  }
+    }, 420);
   }
 
   if (window.pip && window.pip.onOnboarding) {

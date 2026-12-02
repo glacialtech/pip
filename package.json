@@ -1,6 +1,6 @@
 {
   "name": "pip",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "pip â€” a voice-first AI desktop companion built in Rust & Tauri 2 (your own backend, your own data).",
   "license": "MIT",
   "private": true,

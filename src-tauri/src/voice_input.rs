@@ -5,7 +5,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 const CLEANUP_SYSTEM: &str = "You clean up raw speech-to-text dictation. Fix capitalization, punctuation, and obvious transcription slips. Remove filler words (um, uh, er, \"like\", \"you know\") and false starts. Keep the speaker's exact wording, meaning, and language — never add, summarize, answer, explain, or translate. Output ONLY the cleaned text, with no quotes, labels, or commentary.";
 
 // Mirrors stream_chat's mock condition: true only when a usable LLM provider is configured.
-fn provider_ready(cfg: &Value) -> bool {
+pub(crate) fn provider_ready(cfg: &Value) -> bool {
     let api = cfg.get("api").cloned().unwrap_or_else(|| json!({}));
     let pr = api.get("provider").and_then(|v| v.as_str()).unwrap_or("local");
     let provider = if pr != "dynamic" { pr } else { "local" };
@@ -55,18 +55,41 @@ async fn cleanup_text(text: &str, app: &AppHandle) -> String {
     }
 }
 
+/// "make my prompt better, …" / "make this sound smarter, …" at the start of a transcript
+/// switches from plain cleanup to a full rewrite in that style.
+async fn styled_or_clean(text: &str, app: &AppHandle) -> (String, Option<&'static str>) {
+    if let Some((style, rest)) = crate::rewrite::detect_command(text) {
+        if let Ok(out) = crate::rewrite::rewrite_text(app, style, &rest, "").await {
+            return (out, Some(style));
+        }
+    }
+    (cleanup_text(text, app).await, None)
+}
+
+fn styled_message(style: Option<&str>, copied: bool) -> String {
+    let what = match style {
+        Some("prompt") => "Improved prompt",
+        Some("smarter") => "Sharper version",
+        Some("humanize") => "Humanized text",
+        Some(_) => "Rewritten text",
+        None => "Transcript",
+    };
+    if copied { format!("{} copied to clipboard.", what) } else { "Could not write to clipboard.".into() }
+}
+
 pub async fn to_clipboard(text: &str, app: &AppHandle) -> Result<Value, String> {
     if text.trim().is_empty() {
         return Ok(json!({ "ok": true, "text": "", "copied": false }));
     }
-    let cleaned = cleanup_text(text, app).await;
+    let (cleaned, style) = styled_or_clean(text, app).await;
     let clean = cleaned.as_str();
     let copied = app.clipboard().write_text(clean).is_ok();
     Ok(json!({
         "ok": copied,
         "text": clean,
         "copied": copied,
-        "message": if copied { "Copied to clipboard." } else { "Could not write to clipboard." }
+        "style": style,
+        "message": styled_message(style, copied)
     }))
 }
 
@@ -74,7 +97,7 @@ pub async fn dictate(text: &str, app: &AppHandle) -> Result<Value, String> {
     if text.trim().is_empty() {
         return Ok(json!({ "ok": true, "text": "", "copied": false }));
     }
-    let cleaned = cleanup_text(text, app).await;
+    let (cleaned, style) = styled_or_clean(text, app).await;
     let clean = cleaned.as_str();
 
     let fg = crate::desktop::get_foreground_info();
@@ -95,7 +118,7 @@ pub async fn dictate(text: &str, app: &AppHandle) -> Result<Value, String> {
         .unwrap_or_else(|e| Err(e.to_string()));
 
     match typed {
-        Ok(_) => Ok(json!({ "ok": true, "text": clean, "copied": false })),
+        Ok(_) => Ok(json!({ "ok": true, "text": clean, "copied": false, "style": style })),
         Err(e) => {
             log::warn!("[pip] Direct dictation typing failed: {}. Falling back to clipboard.", e);
             let copied = app.clipboard().write_text(clean).is_ok();

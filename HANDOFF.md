@@ -1,9 +1,10 @@
 # Pip — AI Session Handoff
 
-> **Last updated:** 2026-12-01  
-> **Repo:** `glacialtech/pip` · **Branch:** `main` · **Last committed release:** `v0.1.7` (`86b4cb0`)  
-> **Working tree:** **UNCOMMITTED** (23 modified files + 5 new files/dirs — all tested, built, and smoke-verified, ready to commit & ship as **`v0.1.8`**)  
-> **Staged binary:** `dist/pip-win32-x64/pip.exe` (`11.16 MB` · `npm run check` 28/28 · `npm test` 24 Rust + 5 readiness · **0 Rust warnings** · `SMOKE_EXIT:0 LINGERING:0`)
+> **Last updated:** 2026-12-02  
+> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.9`** (published 2026-12-02 — https://github.com/glacialtech/pip/releases/tag/v0.1.9)  
+> **Working tree:** clean after the v0.1.9 commit (only this handoff update follows it).  
+> **v0.1.9 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · release `pip.exe` 13.9 MB · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe`, `Pip-windows-x64.zip`, `install.sh`.  
+> **Prior release:** `v0.1.8` (`e6b1ab5`, 2026-12-01).
 
 ---
 
@@ -22,6 +23,7 @@ Everything below is committed, tagged `v0.1.8` and published as a GitHub release
   - Added recursive `emit_rerun_tree("../frontend/renderer")` to `src-tauri/build.rs` so Cargo always re-embeds updated frontend assets and logos.
 
 ### B. Full AI Awareness & Live Tool Execution for Connected Apps
+> Superseded in part by E/F: the "never use the desktop / never say you lack access" wording was replaced with verify-first behavior, and Discord-as-the-user now goes through the `discord` desktop tool.
 - **System prompt injection** (`integrations.rs::prompt_block()`, `chat.rs`, `agent_runner.rs`, `tools.rs` Rule #8):
   - Main Chat, Voice, Notch Quick Ask (`presence.rs` → `chat.rs`), and Background Blob Agents all receive a structured `Connected integrations` block listing every live connected app with its exact `app` slug and the 2-step `list_actions` → `run` workflow, instructing the AI to always use `integration` / `spotify` tools directly (never desktop `open`/`click`/`navigate` and never claiming it lacks access).
 - **Reliable tool routing & execution** (`tools.rs`, `chat.rs`, `integrations.rs`):
@@ -71,16 +73,71 @@ Everything below is committed, tagged `v0.1.8` and published as a GitHub release
 
 ---
 
+## 1b. What shipped in `v0.1.9` (released 2026-12-02)
+
+Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub release (assets: `bootstrapper.exe`, `Pip-windows-x64.zip`, `install.sh`).
+
+### H. Notch click-through fix (2026-12-02)
+- **Bug:** apps right next to the collapsed pill couldn't be clicked. The notch HWND is a rectangle (118×12 collapsed, 176×42 while the hold ring shows, 118×32 in voice mode, bigger mid-animation) and every transparent pixel in it swallowed clicks.
+- **Fix:** the notch window is now click-through by default (`windows.rs` sets `set_ignore_cursor_events(true)` at startup). `notch.js::updateNotchHit()` hit-tests every cursor update (backend `notch:cursor` feed + webview `mousemove`) against the live pill/panel rect (1px pad collapsed, 4px expanded) and the visible mascot-dock pieces, and calls the new `notch_hit` IPC (`ipc.rs`, shim `setNotchHit`) to accept clicks only over real UI. It's re-run from `reportHitRegion()` after layout changes. The cursor feed in `runtime.rs` now covers 420px below the top (was 300) so tall panels stay covered.
+- **Verified:** with `WS_EX_TRANSPARENT` readings, the area beside the pill is click-through (it wasn't in v0.1.8), and the pill itself takes clicks. Via WebView2 CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`), hover-hold still expands after 900 ms, the panel takes clicks, and leaving closes it. The agent sandbox desktop's cursor feed doesn't follow `SetCursorPos`, so real hover can't be tested there; CDP `handleHover(x, y)` is the reliable way.
+- Not released yet; ship as `v0.1.9` when the user says so.
+
+### I. Livelier first-run tour with full-screen dim + spotlight (2026-12-02)
+- **Full-screen dim:** `onboarding.js` calls the new `tour_fullscreen` IPC (`ipc.rs` → `windows::set_home_fullscreen`, shim `tourFullscreen`) to stretch the home/island window over the whole primary monitor while the tour runs, then restores `island_bounds` after the exit fade. The island is CSS-centered at the top, so it doesn't move.
+- **Spotlight:** `.pt-spot` is a rounded cutout whose `0 0 0 200vmax` box-shadow is the dim; it glides/morphs (spring transitions on left/top/width/height/radius, radius copied from the target + padding) between targets, with a glow, a breathing `.pt-ring`, and a ripple pulse each step. It opens over the whole screen and irises in at start, and irises out on finish. The island is no longer raised above the scrim, so everything except the spotlit control is dimmed; only the card and pip sit above.
+- **Moving card + pip:** the card glides under the target (above it if there's no room) with a pointer tail aimed at the target's center, leans into the direction of travel (`.moving`), and lands with a squash (`.landing`). Content re-enters staggered from the travel direction, with a typing caret and a progress-bar shimmer. Pip perches on the card edge facing the target, follows with a slight delay, leans toward it, floats, and hops each step. Everything respects `prefers-reduced-motion`.
+- **Verified** in a browser preview of `home/index.html` (served locally) by driving `PipTour.start()`: the spotlight lands exactly on each target (mic: 9px pad, tail centered on it), and finish removes all tour nodes/classes. A hidden preview pane throttles animations, so mid-motion screenshots look stale. Rust compiled with 0 warnings and readiness tests pass. **Not yet seen in the real app window** (the user's own `npm run dev` instance held the single-instance lock).
+
+
+### J. Rewrite mode, integrations pass, Now Playing + small fixes (2026-12-02)
+- **Wispr-style rewriting (`src-tauri/src/rewrite.rs`, new):** styles `prompt` (rough words → a clear prompt for an AI; never answers it), `smarter` (sharper but human), `humanize` (de-AI text), `polish`, `shorter`, `formal`, `casual`, `friendly`, `email`. Every style shares `HUMAN_RULES` (no em dashes, no stock AI words like delve/tapestry/pivotal, varied sentence length, contractions, no triplets or summary endings, keep meaning, output only the text); `strip_wrapping` removes fences, quotes, labels and stray em dashes. Result always goes to the clipboard, a `notch:toast` says "Improved prompt copied", and `paste:true` presses Ctrl+V in the focused app. Sources: `text`, `clipboard`, `selection` (Ctrl+C from the foreground app; refused when pip is focused).
+  - **AI:** new `rewrite` tool in `tools.rs` (schema, NATIVE_PROMPT rule 12, PC_TOOLS_PROMPT line, `wants_rewrite()` regex feeds both tool selection and `needs_tools`, `is_mutator` only when `paste`, label "improving your prompt").
+  - **Voice hotkeys:** `voice_input.rs` `styled_or_clean()` — if a dictation / copy-transcript recording starts with a command ("make my prompt better, …", "make this sound smarter: …", "humanize this …", "make it more formal …"), `rewrite::detect_command` picks the style and rewrites the rest instead of plain cleanup. `voice.js` announces the styled message.
+  - IPC `rewrite_text` + shim `rewriteText(opts)` for any future UI button. Unit tests: `rewrite::tests` (command detection, wrapper stripping).
+- **Integrations pass (inspired by ChatGPT/Claude connectors, Poke/Martin-style briefings):**
+  - Catalog is now sectioned: **Daily brief** card → **Connected** → **On this PC · no sign-in** → **Add more**. Connected apps that aren't in the static catalog (custom MCP, synced Composio) are listed too.
+  - **Health check:** `integrations::check(slug)` (IPC `integrations_check`, shim `integrationsCheck`) runs the same `list_actions` the AI uses and stores `actions` / `checkError` / `checkedAt` on the app entry; `status()` returns them. The notch auto-checks newly connected apps and shows "N actions ready for pip" or "needs attention" + Retry.
+  - **Try-asking chips:** per-app starter prompts (`INTG_TRY`, `BUILTIN_TRY` in `notch.js`); clicking one sends it to the notch quick ask (`askPipFromNotch`).
+  - **On this PC:** `apps::builtin_status()` (IPC `apps_builtin_status`, shim `builtinApps`) reports Discord / Word / Excel / PowerPoint / Outlook installed+running (process snapshot + Office16/15 and `%LOCALAPPDATA%\Discord*\Update.exe` paths). Logos map to the "Microsoft X" brand icons.
+  - **Daily brief:** "Brief me" asks pip now; the "Every morning at 8:30" checkbox creates/pauses a routine named `Daily brief` via `saveRoutine` / `pauseRoutine`.
+  - `integrations::prompt_block` gained cross-app guidance (read in one app, act in another; "catch me up" sweeps connected apps; state exactly what will be sent before sending).
+- **Now Playing:** the placeholder vinyl is replaced by a record sleeve (album art, or a gradient + note when there's no art) with a grooved disc that slides out and spins while playing (label = album art, static shine layer). The progress bar is now a seek slider (18px hit area, knob on hover/drag, arrow keys ±5 s / Shift ±15 s, Home/End). Seeking goes through new `spotify::seek` → Web API `/me/player/seek`, librespot `spirc.set_position_ms` (headless), or SMTC `TryChangePlaybackPositionAsync` (desktop app). IPC `spotify_seek`, shim `spotifySeek`. Polls within 1.8 s of a seek keep the local position so the knob doesn't snap back.
+- **Fixes:** settings view — the bar's Conversations button now closes settings and opens the history drawer, New conversation closes settings and starts a chat (`home.js`). Tour card — the progress bar is a full-card clip layer with `border-radius: inherit`, so it follows the rounded corners instead of sticking out as a flat strip (`onboarding.css`).
+- **Verified:** `cargo test` 26 passed (2 ignored live tests), readiness tests 5/5, no compiler warnings. Notch UI checked in a browser preview with a mocked `window.pip` (seek drag → one `spotifySeek(173390)` call; sleeve/disc with and without art; integrations sections, health text, chips → quick ask). **Not verified:** real seeking on each Spotify mode, rewrite quality on the user's model, selection grab/paste in real apps, Office/Discord detection on the user's PC.
+- **Gotcha:** Python `open(..., 'w')` on Windows writes CRLF; this repo is LF. Use `newline=''` or run `sed -i 's/\r$//'` afterwards.
+
+### K. Developer settings: working Reload UI, debug terminal, richer diagnostics (2026-12-02)
+- **Reload UI bug:** `location.reload()` restarted the home page with the island closed while `runtime.island_open` stayed true and `HOME_READY` stayed set, so the window came back empty and the button looked dead. Now `dev::reload_ui(scope, reopen)` (IPC `dev_reload_ui`, shim `devReloadUi`) marks home unready (`windows::mark_home_unready`), clears `island_open`, hides home, and `eval("location.reload()")`s every webview ("all") or just home. `home_ready` then calls `dev::take_reopen()` → `open_island` + `ui:openSettings {cat:"developer"}`. `openSettingsView(opts)` in `home.js` accepts `{cat}`.
+- **Log buffer (`debug_log.rs`, new):** 2000-line ring buffer. `debug_log::install()` runs first in `run()` and is the `log` crate logger (previously no logger was set, so every `log::` call was dropped). All `eprintln!` in `src/*.rs` (except `main.rs`/`debug_log.rs`) became `crate::dlog!`, which prints and records. Webview errors, unhandled rejections and `console.error`/`warn` (max 10/s, shim) go through `pip_log` into the buffer with source `ui:<window>`.
+- **Debug terminal (`dev.rs`, new; UI in Developer settings):** live log stream (polls `dev_logs` every 1 s only while Developer is visible), Errors-only and Follow toggles, Copy/Clear, history (↑/↓), Ctrl L, quick chips. Commands: help, status, logs [n], errors, clear-logs, config [path] (secrets redacted; `hotkey` keys kept), tools <message> (shows the exact tool set the router would send), tool <name> <json> (runs one pip tool via `tools::execute_calls`), fg, windows, apps, ui [filter], integrations, spotify, rewrite <style> <text>, ps <cmd> / !<cmd>, reload [home], clear.
+- **Diagnostics card:** backend `dev::snapshot` (IPC `dev_snapshot`): version + build profile, uptime, pid, working-set RAM (`Win32_System_ProcessStatus` feature added), state, model, STT/TTS modes, hotkeys, integrations, Spotify mode, window visibility, log/warn/error counts, data folder. Buttons: Copy diagnostics (now includes snapshot + recent errors; clipboard fallback for WebView2), Reload UI, Reload this window, Export logs (`dev_export_logs` → `Downloads\pip-log-<time>.txt`, revealed in Explorer), Open data folder (`dev_open`; reveal is limited to exported `pip-log-*.txt`).
+- **Verified:** `cargo test` 27 passed (new `dev::tests::redacts_secrets_but_keeps_shape`), readiness 5/5, JS syntax checks. **Not seen in the real app yet.**
+
+### L. Bootstrapper runs fully windowless (2026-12-02)
+- **Bug:** the installer/updater (`rust/bootstrapper/src/main.rs`) is a Tauri GUI app, but every console helper it spawned used a bare `Command::new`, so each flashed a black terminal window: `where` (dependency probe), the `python`/`py`/`ollama` `--version` probes (these run at startup via the `status` command, so windows popped the moment the installer opened), `taskkill` (stop running pip), `tar` (extract the archive), and the final `pip.exe` launch.
+- **Fix:** new `quiet_command()` helper sets the Windows `CREATE_NO_WINDOW` creation flag (`0x08000000`) via `std::os::windows::process::CommandExt::creation_flags`; all five spawn sites go through it. Guarded with `#[cfg(windows)]` (+ `#[allow(unused_mut)]`) so it still builds on other platforms.
+- **Verified:** `cargo check` and `cargo build --release` on the bootstrapper both at **0 warnings**; `bootstrapper.exe` 6.7 MB. Real end-user install flow not re-run on hardware (behavior change is the creation flag only).
+
+---
+
 ## 2. Next AI Playbook (What's Pending)
 
-1. **When the user asks to publish the next release (`v0.1.9`):**
-   - Run `node scripts/third-party-notices.cjs` first if dependencies changed.
-   - Bump the version in **all 5 places** (`VERSION`, `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and the `.sv-version` label in `frontend/renderer/home/index.html`) — or use `npm run release` (`scripts/release.cjs`).
-   - Run `npm run check`, `npm test` (**0 Rust warnings**), `npm run build`, and `PIP_SMOKE=1` (`SMOKE_EXIT:0 LINGERING:0`).
-   - Commit all uncommitted changes above (including the 5 untracked files/dirs, **never** committing `%APPDATA%\pip\config.json` or any secrets), tag `v0.1.8`, push, and publish the GitHub release with the summary from Section 1.
-2. **Optional future follow-ups:**
-   - Fill `DEFAULT_CLIENT_ID` in `src-tauri/src/spotify.rs` if shipping a registered Spotify app (note Spotify's dev-mode user allowlist cap).
-   - If the user tests a specific connected app (e.g., Discord or Notion) and hits a tool-schema edge case, inspect `integrations::run_tool()` in `src-tauri/src/integrations.rs`.
+1. **Not yet verified on real accounts (do these first if the user reports problems):**
+   - **Headless Spotify** — never run end-to-end (needs the user's Spotify Premium sign-in). Test: Integrations → disconnect Spotify → Connect → sign in → "play <song>". Things to watch: login5 token rejected by the Web API search (fallback is the keymaster `token_provider`), `spirc.load` ignored if `activate` hasn't landed yet, no audio device. Linux headless is untested entirely.
+   - **`discord` tool** — compiled and window detection verified, but no message was actually sent in testing. Quick-switcher timing (`sleep` values in `apps.rs`) may need tuning on slower machines.
+   - **`office` Outlook actions** — Word/Excel/PowerPoint passed the live test; Outlook was not run (new Outlook / `olk` has no COM and returns a clear error).
+2. **When the user asks to publish the next release (`v0.1.9`)** — this is exactly what was done for v0.1.8:
+   - `node scripts/third-party-notices.cjs` if dependencies changed.
+   - Bump the version in **all 5 places** (`VERSION`, `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and the `.sv-version` label in `frontend/renderer/home/index.html`), plus the `VERSION-x.y.z` badge in `README.md`.
+   - `npm run check`, `npm test` (**0 Rust warnings**), `node scripts/build.cjs`, `cargo build --release --manifest-path rust/bootstrapper/Cargo.toml`, then `PIP_SMOKE=1` (`SMOKE_EXIT:0 LINGERING:0`).
+   - Package: zip `dist/pip-win32-x64` → `dist/Pip-windows-x64.zip`, copy `rust/bootstrapper/target/release/bootstrapper.exe` → `dist/`. (`npm run release` does build+zip but only commits the version files and uses short notes — doing it by hand keeps the full commit and template notes.)
+   - Commit everything (no `Co-Authored-By` trailer — see rules), tag, push `main` + tag, then `gh release create vX.Y.Z dist/bootstrapper.exe dist/Pip-windows-x64.zip install.sh --repo glacialtech/pip --latest --title "pip X.Y.Z" --notes-file <notes>`.
+   - **Release notes template** (match v0.1.7/v0.1.8): `## pip X.Y.Z` → `_say it, pip does it._` → `### What's new` (bold lead + plain explanation per bullet) → `### Bug fixes` → `### Install` (Windows bootstrapper paragraph + Linux `curl … install.sh | bash` + "Or grab the archive…").
+3. **Optional future follow-ups:**
+   - Fill `DEFAULT_CLIENT_ID` in `src-tauri/src/spotify.rs` if shipping a registered Spotify app (note Spotify's dev-mode user allowlist cap). Less important now that headless mode needs no Client ID.
+   - If a connected app hits a tool-schema edge case, inspect `integrations::run_tool()` in `src-tauri/src/integrations.rs`.
+   - Add more apps to `apps.rs::process_aliases()` when users name apps whose process name differs from their everyday name.
 
 ---
 
@@ -92,6 +149,9 @@ Everything below is committed, tagged `v0.1.8` and published as a GitHub release
 - **PowerShell:** Use `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }` (never `&&`). Keep **0 Rust compiler warnings** across `src-tauri` and `rust/pip-native`.
 - **Process & secret hygiene:** Spawned helpers must stay headless (`pythonw.exe` + `CREATE_NO_WINDOW`). Never print or commit tokens/API keys from `%APPDATA%\pip\config.json`.
 - **Locale:** User's Windows 11 machine is in **Bosnian (`bs`)** (Notepad `"Bez naslova - Notes"`, Add Tab `"Dodaj novu karticu"`, OCR defaults to `bs`). Keep UIA/OCR locale-safe.
+- **Commits:** never add a `Co-Authored-By` trailer (CLAUDE.md rule; `.claude/settings.json` has no `attribution.commit`). Commit subject style: `Release vX.Y.Z: <summary>`.
+- **Legal:** every shipped binary's dependencies must stay covered by `THIRD_PARTY_NOTICES.md` (regenerate, don't hand-edit). Avoid adding GPL/LGPL-only crates; MPL-2.0 is fine unmodified.
+- **Junk files:** shell commands containing `>` inside quoted code (e.g. `m.pkg.license`, `s.TryPlayAsync().and_then(`, `5)`, `Value`, `ok`, `{`) sometimes leave 0-byte files in the repo root or `src-tauri/`. Check `git status` and delete empty untracked ones before committing. Stray `.claude-flow/` folders can also appear inside subfolders (the real one is at the repo root).
 - **UI invariants:** Dark off-black (`#0a0b10`, accent `#4c8dff`), no traffic lights, macOS Sequoia / Raycast solid satin squircles in Settings, white rounded `.brand-tile` logo frames, `.view.np-view` / `.view.intg-view` 2-class specificity (beats `.view`), and borderless `.np-btn.playing` album art.
 
 ---
@@ -101,7 +161,9 @@ Everything below is committed, tagged `v0.1.8` and published as a GitHub release
 | Area | Key Files |
 |---|---|
 | App entry & IPC | `src-tauri/src/{lib.rs,ipc.rs,windows.rs,store.rs}`, `src-tauri/shim/pip-shim.js`, `src-tauri/build.rs` |
-| Integrations & Spotify | `src-tauri/src/{integrations.rs,spotify.rs}`, `scripts/fetch-brand-logos.cjs`, `frontend/renderer/shared/{brand-icons.js,logos/}` |
+| Integrations & Spotify | `src-tauri/src/{integrations.rs,spotify.rs,spotify_headless.rs}`, `scripts/fetch-brand-logos.cjs`, `frontend/renderer/shared/{brand-icons.js,logos/}` |
+| App control (running apps, Discord, Office) | `src-tauri/src/{apps.rs,office.rs}`, hooked from `desktop::open_target` and `tools.rs` |
+| Release & legal | `scripts/{build.cjs,release.cjs,third-party-notices.cjs}`, `THIRD_PARTY_NOTICES.md`, `frontend/renderer/board/fonts/OFL.txt` |
 | AI chat, tools & jobs | `src-tauri/src/{chat.rs,llm.rs,tools.rs,agent_runner.rs,presence.rs}` |
 | Voice & desktop daemon | `src-tauri/src/{audio.rs,tts.rs,desktop.rs,voice_input.rs,runtime.rs}`, `rust/pip-native/`, `scripts/audio/tts_server.py` |
 | Notch & Home/Settings UI | `frontend/renderer/notch/{index.html,notch.js,notch.css,pet.js}`, `frontend/renderer/home/{index.html,home.js,settings.css,feature-settings.js,voice.js}` |

@@ -495,3 +495,38 @@ pub fn discord(args: &Value) -> Value {
         Err(e) => json!({ "tool": "discord", "ok": false, "error": e, "result": e }),
     }
 }
+
+/// Desktop apps pip drives directly (no sign-in): are they installed / running right now?
+/// Shown in Integrations under "On this PC".
+pub fn builtin_status() -> Value {
+    #[cfg(windows)]
+    let running: Vec<String> = sys::process_names().into_values().map(|n| n.to_lowercase().trim_end_matches(".exe").to_string()).collect();
+    #[cfg(not(windows))]
+    let running: Vec<String> = Vec::new();
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let exists = |p: String| !p.is_empty() && std::path::Path::new(&p).exists();
+    let office = |exe: &str| {
+        let mut roots = Vec::new();
+        for pf in [env("ProgramFiles"), env("ProgramFiles(x86)"), env("ProgramW6432")] {
+            if pf.is_empty() { continue; }
+            for v in ["root/Office16", "Office16", "root/Office15", "Office15"] {
+                roots.push(format!("{}/Microsoft Office/{}/{}", pf, v, exe));
+            }
+        }
+        roots.into_iter().any(|p| std::path::Path::new(&p).exists())
+    };
+    let local = env("LOCALAPPDATA");
+    let discord_installed = ["Discord", "DiscordPTB", "DiscordCanary"].iter().any(|d| exists(format!("{}/{}/Update.exe", local, d)));
+    let is_running = |names: &[&str]| running.iter().any(|r| names.contains(&r.as_str()));
+    let row = |id: &str, name: &str, installed: bool, procs: &[&str]| {
+        let run = is_running(procs);
+        json!({ "id": id, "name": name, "installed": installed || run, "running": run })
+    };
+    json!([
+        row("discord", "Discord", discord_installed, &["discord", "discordptb", "discordcanary"]),
+        row("word", "Word", office("WINWORD.EXE"), &["winword"]),
+        row("excel", "Excel", office("EXCEL.EXE"), &["excel"]),
+        row("powerpoint", "PowerPoint", office("POWERPNT.EXE"), &["powerpnt"]),
+        row("outlook", "Outlook", office("OUTLOOK.EXE"), &["outlook"]),
+    ])
+}

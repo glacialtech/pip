@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/RUNTIME-TAURI%202-ffc131?style=flat-square&labelColor=23272e&logo=tauri&logoColor=white" alt="Tauri 2">
   <img src="https://img.shields.io/badge/RUST-1.85%2B-29b6d8?style=flat-square&labelColor=23272e&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/DEPS-0%20npm-4c8dff?style=flat-square&labelColor=23272e" alt="Dependencies">
-  <img src="https://img.shields.io/badge/VERSION-0.1.8-a371f7?style=flat-square&labelColor=23272e" alt="Version">
+  <img src="https://img.shields.io/badge/VERSION-0.1.9-a371f7?style=flat-square&labelColor=23272e" alt="Version">
 </p>
 
 <p align="center">

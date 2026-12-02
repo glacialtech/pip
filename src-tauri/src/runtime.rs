@@ -63,7 +63,7 @@ fn start_cursor_loop(app: AppHandle) {
                 }
             }
             let cx = b.x + b.w * 0.5;
-            if logy <= b.y + 300.0 && logy >= b.y - 40.0 && (logx - cx).abs() <= 420.0 {
+            if logy <= b.y + 420.0 && logy >= b.y - 40.0 && (logx - cx).abs() <= 420.0 {
                 if let Some(notch) = app.get_webview_window("notch") {
                     if let Ok(npos) = notch.outer_position() {
                         let (nx, ny) = (npos.x as f64 / scale, npos.y as f64 / scale);
@@ -160,8 +160,8 @@ fn register_hotkeys(app: &AppHandle) {
             }
         });
         match result {
-            Ok(_) => eprintln!("[pip] hotkey registered: {} ({})", accel, action),
-            Err(e) => eprintln!("[pip] hotkey FAILED: {} ({}): {}", accel, action, e),
+            Ok(_) => crate::dlog!("[pip] hotkey registered: {} ({})", accel, action),
+            Err(e) => crate::dlog!("[pip] hotkey FAILED: {} ({}): {}", accel, action, e),
         }
     };
     bind(cfg.get("hotkey").and_then(|v| v.as_str()).unwrap_or(""), "talk");
@@ -246,7 +246,7 @@ mod esc {
                     let _ = UnhookWindowsHookEx(hook);
                 }
                 Err(e) => {
-                    eprintln!("[pip] esc watch unavailable: {}", e);
+                    crate::dlog!("[pip] esc watch unavailable: {}", e);
                     let _ = tx.send(0);
                 }
             }

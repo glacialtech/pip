@@ -177,8 +177,15 @@
         <div class="view np-view" data-view="nowplaying" hidden>
           <div class="np-backdrop" id="npBackdrop" aria-hidden="true"></div>
           <div class="np-hero">
-            <div class="np-cover" id="npCover" aria-hidden="true">
-              <div class="np-vinyl"><span class="np-vinyl-core"></span></div>
+            <!-- Record sleeve with the disc sliding out of it; the disc spins while music plays. -->
+            <div class="np-art" id="npCover" aria-hidden="true">
+              <div class="np-disc-wrap">
+                <div class="np-disc"><span class="np-disc-label" id="npDiscLabel"></span></div>
+                <span class="np-disc-shine"></span>
+              </div>
+              <div class="np-sleeve" id="npSleeve">
+                <svg class="np-sleeve-note" viewBox="0 0 24 24" fill="currentColor"><path d="M19.2 3.1 9.2 5.2a1 1 0 0 0-.8 1v8.6a3 3 0 1 0 2 2.8V9.9l8-1.7v4.6a3 3 0 1 0 2 2.8V4.1a1 1 0 0 0-1.2-1z"/></svg>
+              </div>
             </div>
             <div class="np-info">
               <div class="np-info-top">
@@ -191,7 +198,7 @@
           </div>
           <div class="np-progress-row" id="npProgressRow">
             <span id="npTimeCur" class="np-time">0:00</span>
-            <div class="np-bar"><span id="npProgressFill" class="np-bar-fill"></span></div>
+            <div class="np-bar" id="npBar" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span id="npProgressFill" class="np-bar-fill"></span><span class="np-bar-thumb" aria-hidden="true"></span></div>
             <span id="npTimeDur" class="np-time">0:00</span>
           </div>
           <div class="np-controls">

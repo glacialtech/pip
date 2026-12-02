@@ -6,6 +6,8 @@ mod body;
 mod browser_bridge;
 mod chat;
 mod db;
+mod debug_log;
+mod dev;
 mod desktop;
 mod game;
 mod game_knowledge;
@@ -13,6 +15,7 @@ mod integrations;
 mod ipc;
 mod llm;
 mod office;
+mod rewrite;
 mod ollama;
 mod policy;
 mod presence;
@@ -78,11 +81,12 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = *BOOT_START;
+    debug_log::install();
     std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0");
     let smoke_mode = std::env::var("PIP_SMOKE").is_ok();
     let app_state = AppState::new(user_data_dir());
     if smoke_mode {
-        eprintln!("[pip-bench] stage1_config_db_ms={}", elapsed_ms());
+        crate::dlog!("[pip-bench] stage1_config_db_ms={}", elapsed_ms());
     }
 
     let mut builder = tauri::Builder::default();
@@ -130,12 +134,12 @@ pub fn run() {
             }
 
             if smoke_mode {
-                eprintln!("[pip-bench] stage2_windows_setup_ms={}", elapsed_ms());
+                crate::dlog!("[pip-bench] stage2_windows_setup_ms={}", elapsed_ms());
                 let h = handle.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(4500));
-                    eprintln!("[pip-bench] stage4_timeout_ms={}", elapsed_ms());
-                    eprintln!("[pip] smoke ok (timeout fallback)");
+                    crate::dlog!("[pip-bench] stage4_timeout_ms={}", elapsed_ms());
+                    crate::dlog!("[pip] smoke ok (timeout fallback)");
                     crate::audio::stop_sidecars();
                     h.exit(0);
                 });
@@ -209,6 +213,7 @@ pub fn run() {
             ipc::home_ready,
             ipc::pip_log,
             ipc::onboarding_done,
+            ipc::tour_fullscreen,
             ipc::board_idle,
 
             ipc::providers_list,
@@ -277,6 +282,16 @@ pub fn run() {
             ipc::spotify_prev,
             ipc::spotify_now,
             ipc::spotify_repeat,
+            ipc::spotify_seek,
+            ipc::dev_exec,
+            ipc::dev_logs,
+            ipc::dev_snapshot,
+            ipc::dev_reload_ui,
+            ipc::dev_export_logs,
+            ipc::dev_open,
+            ipc::integrations_check,
+            ipc::apps_builtin_status,
+            ipc::rewrite_text,
             ipc::integrations_status,
             ipc::integrations_set_composio_key,
             ipc::integrations_sync,
@@ -308,6 +323,7 @@ pub fn run() {
 
             ipc::notch_setInteractive,
             ipc::notch_hit_region,
+            ipc::notch_hit,
             ipc::notch_focus,
             ipc::notch_ask,
             ipc::notch_cancelQuick,

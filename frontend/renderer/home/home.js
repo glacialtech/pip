@@ -749,14 +749,16 @@ function svMoveNavPill() {
   pill.style.transform = `translate3d(0, ${active.offsetTop}px, 0)`;
   pill.style.height = `${active.offsetHeight}px`;
 }
-function openSettingsView() {
+// `opts.cat` opens a specific category (e.g. after Developer → Reload UI brings the island back).
+function openSettingsView(opts) {
   if (!settings) return;
   svFill(); renderMemories();
   const sv = $('settingsView');
   sv.classList.remove('hidden');
   sv.classList.remove('sv-opening'); void sv.offsetWidth; sv.classList.add('sv-opening');
   $('openSettings').classList.add('on');
-  svSelectCat('model');
+  const cat = opts && typeof opts.cat === 'string' && document.querySelector(`.sv-nav-btn[data-cat="${CSS.escape(opts.cat)}"]`) ? opts.cat : 'model';
+  svSelectCat(cat);
   islandLayout();
   requestAnimationFrame(svMoveNavPill);
   document.querySelector('.sv-nav-btn.active')?.focus();
@@ -1156,7 +1158,7 @@ async function init() {
   if (g.onUsageUpdated) g.onUsageUpdated((u) => { providerUsage = u; svRenderUsage(); if (!$('settingsView').classList.contains('hidden')) svRenderProviders(); });
   if ($('usageResetBtn')) $('usageResetBtn').onclick = async () => { try { providerUsage = await g.resetProviderUsage(); svRenderUsage(); svRenderProviders(); announce('AI usage stats reset'); } catch (e) { announce(e.message, true); } };
   updateModeBadge(); showEmpty(); await renderThreads();
-  $('newChat').onclick = newConversation; $('sendBtn').onclick = () => send(); $('micBtn').onclick = () => toggleListen();
+  $('newChat').onclick = () => { if (settingsOpen()) closeSettingsView(); newConversation(); }; $('sendBtn').onclick = () => send(); $('micBtn').onclick = () => toggleListen();
   $('modeBadge').onclick = toggleModeMenu;
   if ($('api_dynamicMode')) $('api_dynamicMode').onchange = async () => {
     try {
@@ -1166,7 +1168,7 @@ async function init() {
   };
   $('openSettings').onclick = () => (settingsOpen() ? closeSettingsView() : openSettingsView()); $('settingsBack').onclick = closeSettingsView; $('settingsSave').onclick = svSave;
   $('threadSearch').addEventListener('input', drawThreads);
-  $('toggleSidebar').onclick = () => toggleHistory();
+  $('toggleSidebar').onclick = () => { if (settingsOpen()) { closeSettingsView(); toggleHistory(true); $('threadSearch').focus(); return; } toggleHistory(); };
   $('voiceToggle').onclick = async () => { const enabled = settings.voice.enabled === false; if (!enabled) stopSpeak(); try { settings = await g.setSettings({ voice: { enabled } }); updateVoiceToggle(); } catch (error) { announce(error.message, true); } };
   $('scrollLatest').onclick = () => scrollBottom(true); transcript.addEventListener('scroll', () => { $('scrollLatest').hidden = nearBottom() || transcript.classList.contains('is-empty'); }, { passive: true });
   $('pvFetch').onclick = svFetchModels; $('pvCheck').onclick = svCheckProvider; $('pv_model').addEventListener('input', svMarkChips);

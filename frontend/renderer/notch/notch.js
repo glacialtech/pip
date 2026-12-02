@@ -849,8 +849,29 @@ function pointInRect(x, y, r, pad = 6) {
   return r && r.width > 0 && x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 }
 
+// The notch window is a rectangle (bigger than the pill while it animates, holds, or shows
+// voice), but only the pill/panel and the mascot dock are real UI. Make the window
+// click-through everywhere else so whatever sits right next to the pill stays clickable.
+let notchHit = null, lastCurX = -1, lastCurY = -1;
+function updateNotchHit(x = lastCurX, y = lastCurY) {
+  if (!g.setNotchHit) return;
+  lastCurX = x; lastCurY = y;
+  let inside = false;
+  if (x >= 0 && y >= 0) {
+    inside = pointInRect(x, y, notch.getBoundingClientRect(), expanded ? 4 : 1);
+    const dock = $('sideMascotDock');
+    if (!inside && dock && !dock.hidden && !dock.classList.contains('is-hidden')) {
+      for (const el of [$('sideMascotBtn'), orbOpen && $('sideMascotDropdown'), orbOpen && $('sideMascotJobCard')]) {
+        if (el && !el.hidden && pointInRect(x, y, el.getBoundingClientRect(), 4)) { inside = true; break; }
+      }
+    }
+  }
+  if (inside !== notchHit) { notchHit = inside; g.setNotchHit(inside).catch(() => {}); }
+}
+
 let waitForPointerExit = false;
 function handleHover(x, y) {
+  updateNotchHit(x, y);
   if (waitForPointerExit) {
     if (pointInRect(x, y, notch.getBoundingClientRect(), 5)) return;
     waitForPointerExit = false;
@@ -960,6 +981,7 @@ function reportHitRegion(force = false) {
       shrinkRegionTimer = setTimeout(() => { shrinkRegionTimer = null; reportHitRegion(true); }, 500);
     }
 
+    updateNotchHit();
     if (nextW <= 0 || nextH <= 0 || (force !== true && nextW === lastSentW && nextH === lastSentH)) return;
     lastSentW = nextW;
     lastSentH = nextH;
@@ -1174,19 +1196,69 @@ function fmtMs(ms) {
   const s = sec % 60;
   return m + ':' + String(s).padStart(2, '0');
 }
-function renderNpProgress() {
+let npDrag = null;      // { pct } while the seek knob is held
+let npSeekAt = 0;       // when we last seeked; polls right after can still report the old spot
+function npCurrentMs() {
   const dur = Math.max(0, Number(npState.duration) || 0);
   let cur = Math.max(0, Number(npState.progress) || 0);
-  if (npState.playing && npState.fetchedAt && dur > 0) {
-    cur = Math.min(dur, cur + (Date.now() - npState.fetchedAt));
+  if (npState.playing && npState.fetchedAt && dur > 0) cur = Math.min(dur, cur + (Date.now() - npState.fetchedAt));
+  return cur;
+}
+function renderNpProgress() {
+  const dur = Math.max(0, Number(npState.duration) || 0);
+  const cur = npDrag ? npDrag.pct * dur : npCurrentMs();
+  const bar = $('npBar'), tCur = $('npTimeCur'), tDur = $('npTimeDur');
+  if (bar) {
+    bar.style.setProperty('--p', dur > 0 ? Math.min(100, (cur / dur) * 100).toFixed(2) + '%' : '0%');
+    bar.classList.toggle('disabled', !(dur > 0));
+    bar.setAttribute('aria-valuemax', String(Math.round(dur / 1000)));
+    bar.setAttribute('aria-valuenow', String(Math.round(cur / 1000)));
+    bar.setAttribute('aria-valuetext', fmtMs(cur) + ' of ' + fmtMs(dur));
   }
-  const fill = $('npProgressFill'), tCur = $('npTimeCur'), tDur = $('npTimeDur');
-  if (fill) fill.style.width = dur > 0 ? Math.min(100, (cur / dur) * 100).toFixed(1) + '%' : '0%';
   if (tCur) tCur.textContent = fmtMs(cur);
   if (tDur) tDur.textContent = fmtMs(dur);
 }
+async function npSeekTo(ms) {
+  const dur = Math.max(0, Number(npState.duration) || 0);
+  if (!(dur > 0)) return;
+  ms = Math.max(0, Math.min(dur - 500, ms));
+  npState.progress = ms; npState.fetchedAt = Date.now(); npSeekAt = Date.now();
+  renderNpProgress();
+  try { await g.spotifySeek?.(ms); } catch (err) { console.warn('seek failed', err); }
+  setTimeout(refreshNowPlaying, 900);
+}
+(function wireNpSeek() {
+  const bar = $('npBar');
+  if (!bar) return;
+  const pctAt = (e) => { const r = bar.getBoundingClientRect(); return r.width > 0 ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) : 0; };
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !(Number(npState.duration) > 0)) return;
+    e.preventDefault(); e.stopPropagation();
+    try { bar.setPointerCapture(e.pointerId); } catch {}
+    npDrag = { pct: pctAt(e) }; bar.classList.add('dragging'); renderNpProgress();
+  });
+  bar.addEventListener('pointermove', (e) => { if (!npDrag) return; npDrag.pct = pctAt(e); renderNpProgress(); });
+  const finish = (commit) => {
+    if (!npDrag) return;
+    const pct = npDrag.pct; npDrag = null; bar.classList.remove('dragging');
+    if (commit) npSeekTo(pct * npState.duration); else renderNpProgress();
+  };
+  bar.addEventListener('pointerup', () => finish(true));
+  bar.addEventListener('pointercancel', () => finish(false));
+  bar.addEventListener('lostpointercapture', () => finish(true));
+  bar.addEventListener('keydown', (e) => {
+    const dur = Number(npState.duration) || 0; if (!(dur > 0)) return;
+    const step = e.shiftKey ? 15000 : 5000, cur = npCurrentMs();
+    const to = { ArrowRight: cur + step, ArrowUp: cur + step, ArrowLeft: cur - step, ArrowDown: cur - step, Home: 0, End: dur - 1000 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); npSeekTo(to);
+  });
+})();
 function applyNowPlaying(s) {
+  const keepSpot = Date.now() - npSeekAt < 1800 && s && npState.track && s.track === npState.track;
+  const localMs = keepSpot ? npCurrentMs() : 0;
   npState = Object.assign({ playing: false, art: '', repeat: 'off', progress: 0, duration: 0 }, s || {}, { fetchedAt: Date.now() });
+  if (keepSpot) npState.progress = localMs;
   const btn = $('nowPlayingBtn'), thumb = btn && btn.querySelector('.np-thumb');
   const playing = Boolean(npState.playing && npState.art);
   if (btn) btn.classList.toggle('playing', playing);
@@ -1196,8 +1268,11 @@ function applyNowPlaying(s) {
   const isConnected = Boolean(npState.connected || spotifyConnected || hasMedia);
   if (npState.connected) spotifyConnected = true;
   if (cover) {
-    if (npState.art) { cover.style.backgroundImage = `url("${npState.art}")`; cover.classList.add('has-art'); }
-    else { cover.style.backgroundImage = ''; cover.classList.remove('has-art'); }
+    const artBg = npState.art ? `url("${String(npState.art).replace(/["\\\n]/g, '')}")` : '';
+    const sleeve = $('npSleeve'), label = $('npDiscLabel');
+    if (sleeve) sleeve.style.backgroundImage = artBg;
+    if (label) label.style.backgroundImage = artBg;
+    cover.classList.toggle('has-art', Boolean(npState.art));
     cover.classList.toggle('playing', Boolean(npState.playing));
   }
   if (backdrop) backdrop.style.backgroundImage = npState.art ? `url("${npState.art}")` : '';
@@ -1404,54 +1479,244 @@ const DIRECT_HINTS = {
   openai: { placeholder: 'OpenAI API key (sk-…)', url: 'https://platform.openai.com/api-keys' },
 };
 function intgSlug(name) { return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
-async function refreshIntegrations() {
-  try { intgState = (await g.integrationsStatus?.()) || { apps: {} }; }
-  catch { intgState = { apps: {} }; }
-  renderIntgCatalog($('intgSearch')?.value || '');
+// Starter prompts per app (the "try asking" chips ChatGPT/Claude connectors show). Clicking one
+// asks pip right away in the notch, so connecting an app immediately proves it works with the AI.
+const INTG_TRY = {
+  gmail: ['Summarize my unread emails', 'Find the last email from my boss'],
+  'google-calendar': ["What's on my calendar today?", 'Find a free hour this week'],
+  'google-drive': ['Find my most recent docs', 'Search my Drive for invoices'],
+  'google-docs': ['Summarize my latest Google Doc'],
+  'google-sheets': ['What sheets did I edit this week?'],
+  github: ['Which pull requests need my review?', 'List my open issues'],
+  gitlab: ['Which merge requests need my review?'],
+  notion: ['Search my Notion for meeting notes', 'Make a Notion page with my to-dos'],
+  obsidian: ['What did I write in my notes this week?', 'Find my notes about this project'],
+  linear: ['What Linear issues are assigned to me?', 'Create a bug issue for the login crash'],
+  jira: ['What Jira tickets are assigned to me?'],
+  slack: ['What did I miss in Slack today?', 'Any messages mentioning me?'],
+  todoist: ["What's on my to-do list today?", 'Add "call mom" for tomorrow'],
+  outlook: ['Summarize my unread Outlook email'],
+  'microsoft-teams': ['What did I miss in Teams?'],
+  hubspot: ['Show my open deals'],
+  stripe: ["How much did we make this week?"],
+  vercel: ['Did my last deploy succeed?'],
+  zoom: ['What Zoom meetings do I have today?'],
+  discord: ['What did people say in my server today?'],
+  'discord-bot': ['Post "hello" in my server\'s general channel'],
+};
+const BUILTIN_TRY = {
+  discord: ['Read the chat I have open in Discord', 'Message Sam on Discord: running late'],
+  word: ['Write a one-page cover letter in Word', 'Proofread my open Word doc'],
+  excel: ['Make a monthly budget sheet in Excel', 'Chart the data in my open sheet'],
+  powerpoint: ['Make a 5-slide deck about our launch', 'Start my presentation'],
+  outlook: ['Summarize my Outlook inbox', 'What meetings do I have tomorrow?'],
+};
+const BUILTIN_DESC = {
+  discord: 'Read and send messages in the Discord app as you',
+  word: 'Write, format and save documents',
+  excel: 'Fill sheets, formulas, charts and formatting',
+  powerpoint: 'Build decks, add slides and present',
+  outlook: 'Read mail and calendar, draft emails and events',
+};
+const BRIEF_NAME = 'Daily brief';
+const BRIEF_PROMPT = 'Give me my daily brief. Use my connected apps (email, calendar, tasks, issues, messages) and anything open on my PC: what needs me today, meetings and times, anything urgent or waiting on me, then one line on what to do first. Keep it short and skimmable.';
+let builtinApps = [];
+let briefRoutine = null;
+const intgChecking = new Set();
+
+function askPipFromNotch(text) {
+  selectTab('quick');
+  const inp = $('quickInput');
+  if (!inp) return;
+  inp.value = text;
+  $('quickForm')?.requestSubmit();
 }
-function renderIntgCatalog(filter = '') {
-  const host = document.getElementById('intgCatalog');
-  if (!host) return;
-  const q = String(filter || '').trim().toLowerCase();
-  const appsMap = intgState.apps || {};
-  let list = q ? INTEGRATIONS.filter(([n, d]) => n.toLowerCase().includes(q) || d.toLowerCase().includes(q)) : INTEGRATIONS.slice();
-  // Sort connected apps to the top so they're always immediately visible.
-  list.sort((a, b) => {
-    const ca = appsMap[intgSlug(a[0])]?.connected ? 1 : 0;
-    const cb = appsMap[intgSlug(b[0])]?.connected ? 1 : 0;
-    return cb - ca;
-  });
-  const spCard = document.querySelector('.intg-card[data-intg="spotify"]');
-  if (spCard) spCard.hidden = Boolean(q && !'spotify music song play'.includes(q));
-  host.replaceChildren();
-  const frag = document.createDocumentFragment();
-  list.forEach(([name, desc], i) => {
-    const slug = intgSlug(name);
-    const conn = appsMap[slug] && appsMap[slug].connected ? appsMap[slug] : null;
-    const card = document.createElement('div');
-    card.className = 'intg-card intg-anim' + (conn ? ' is-connected' : '');
-    card.dataset.slug = slug;
-    card.dataset.name = name;
-    card.style.animationDelay = Math.min(i * 10, 220) + 'ms';
-    const row = document.createElement('div'); row.className = 'intg-row';
-    const logo = document.createElement('span'); logo.className = 'intg-logo brand'; logo.setAttribute('aria-hidden', 'true');
-    if (window.PipBrandIcons) window.PipBrandIcons.apply(logo, name);
-    else logo.textContent = name[0].toUpperCase();
-    const meta = document.createElement('div'); meta.className = 'intg-meta';
-    const b = document.createElement('b'); b.textContent = name;
-    const sm = document.createElement('small');
-    sm.textContent = conn ? ('Connected' + (conn.label && conn.label !== 'Connected' ? ' · ' + conn.label : '')) : desc;
-    if (conn) sm.classList.add('ok');
-    meta.append(b, sm);
+
+async function refreshIntegrations() {
+  const [st, apps, routines] = await Promise.all([
+    g.integrationsStatus?.().catch(() => null),
+    g.builtinApps?.().catch(() => []),
+    g.listRoutines?.().catch(() => []),
+  ]);
+  intgState = st || { apps: {} };
+  builtinApps = Array.isArray(apps) ? apps : [];
+  briefRoutine = (Array.isArray(routines) ? routines : []).find((r) => r && r.name === BRIEF_NAME) || null;
+  renderIntgCatalog($('intgSearch')?.value || '');
+  // First look at a freshly connected app: ask it which actions it really offers.
+  for (const [slug, v] of Object.entries(intgState.apps || {})) {
+    if (v && v.connected && v.actions == null && !v.checkError && !intgChecking.has(slug)) checkIntegration(slug);
+  }
+}
+
+async function checkIntegration(slug) {
+  if (intgChecking.has(slug)) return;
+  intgChecking.add(slug);
+  renderIntgCatalog($('intgSearch')?.value || '');
+  try {
+    const r = await g.integrationsCheck?.(slug);
+    const cur = intgState.apps?.[slug];
+    if (cur && r) { cur.actions = r.ok ? r.actions : null; cur.checkError = r.ok ? null : (r.error || 'Check failed'); }
+  } catch (err) {
+    const cur = intgState.apps?.[slug];
+    if (cur) cur.checkError = String(err?.message || err || 'Check failed');
+  } finally {
+    intgChecking.delete(slug);
+    renderIntgCatalog($('intgSearch')?.value || '');
+  }
+}
+
+function intgSection(label) {
+  const h = document.createElement('div');
+  h.className = 'intg-section';
+  h.textContent = label;
+  return h;
+}
+
+function intgChips(list) {
+  const row = document.createElement('div');
+  row.className = 'intg-try';
+  for (const text of list.slice(0, 2)) {
+    const chip = document.createElement('button');
+    chip.type = 'button'; chip.className = 'intg-chip'; chip.dataset.ask = text;
+    chip.textContent = text;
+    chip.title = 'Ask pip: ' + text;
+    row.append(chip);
+  }
+  return row;
+}
+
+function intgBriefCard(connectedCount) {
+  const card = document.createElement('div');
+  card.className = 'intg-card intg-brief intg-anim';
+  const row = document.createElement('div'); row.className = 'intg-row';
+  const logo = document.createElement('span'); logo.className = 'intg-logo intg-brief-ico'; logo.setAttribute('aria-hidden', 'true');
+  logo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  const meta = document.createElement('div'); meta.className = 'intg-meta';
+  const b = document.createElement('b'); b.textContent = 'Daily brief';
+  const sm = document.createElement('small');
+  const on = briefRoutine && briefRoutine.enabled !== false;
+  sm.textContent = on ? 'Every morning at 8:30 · from ' + (connectedCount ? connectedCount + ' connected app' + (connectedCount > 1 ? 's' : '') : 'your PC')
+    : (connectedCount ? 'pip sums up mail, calendar and tasks in one go' : 'Connect apps below and pip sums them up for you');
+  if (on) sm.classList.add('ok');
+  meta.append(b, sm);
+  const now = document.createElement('button'); now.type = 'button'; now.className = 'intg-btn intg-brief-now'; now.textContent = 'Brief me';
+  row.append(logo, meta, now);
+  const foot = document.createElement('label'); foot.className = 'intg-brief-auto';
+  const box = document.createElement('input'); box.type = 'checkbox'; box.className = 'intg-brief-toggle'; box.checked = Boolean(on);
+  const lab = document.createElement('span'); lab.textContent = 'Every morning at 8:30';
+  foot.append(box, lab);
+  card.append(row, foot);
+  return card;
+}
+
+function intgCard(i, { slug, name, desc, conn, kind }) {
+  const card = document.createElement('div');
+  card.className = 'intg-card intg-anim' + (conn && (kind !== 'builtin' || conn.installed) ? ' is-connected' : '') + (kind === 'builtin' ? ' is-builtin' : '');
+  card.dataset.slug = slug;
+  card.dataset.name = name;
+  if (kind === 'builtin') card.dataset.builtin = '1';
+  card.style.animationDelay = Math.min(i * 10, 220) + 'ms';
+  const row = document.createElement('div'); row.className = 'intg-row';
+  const logo = document.createElement('span'); logo.className = 'intg-logo brand'; logo.setAttribute('aria-hidden', 'true');
+  const logoName = kind === 'builtin' && slug !== 'discord' ? 'Microsoft ' + name : name;
+  if (window.PipBrandIcons) window.PipBrandIcons.apply(logo, logoName);
+  else logo.textContent = name[0].toUpperCase();
+  const meta = document.createElement('div'); meta.className = 'intg-meta';
+  const b = document.createElement('b'); b.textContent = name;
+  const sm = document.createElement('small');
+  if (kind === 'builtin') {
+    sm.textContent = conn.running ? 'Open now · pip can use it' : (conn.installed ? 'Installed · pip opens it when needed' : 'Not installed on this PC');
+    if (conn.installed) sm.classList.add('ok');
+  } else if (conn) {
+    let health = '';
+    if (intgChecking.has(slug)) health = 'checking what pip can do…';
+    else if (conn.checkError) health = 'needs attention';
+    else if (typeof conn.actions === 'number') health = conn.actions + ' action' + (conn.actions === 1 ? '' : 's') + ' ready for pip';
+    else if (conn.actions) health = 'ready for pip';
+    sm.textContent = 'Connected' + (health ? ' · ' + health : (conn.label && conn.label !== 'Connected' ? ' · ' + conn.label : ''));
+    sm.classList.add(conn.checkError ? 'warn' : 'ok');
+    if (conn.checkError) sm.title = conn.checkError;
+  } else {
+    sm.textContent = desc;
+  }
+  meta.append(b, sm);
+  row.append(logo, meta);
+  if (kind !== 'builtin') {
     const btn = document.createElement('button');
     btn.className = 'intg-btn ' + (conn ? 'ghost' : 'intg-connect ghost') + ' intg-action';
     btn.type = 'button';
     btn.textContent = conn ? 'Disconnect' : 'Connect';
-    row.append(logo, meta, btn);
-    card.append(row);
-    frag.append(card);
-  });
+    if (conn && conn.checkError) {
+      const re = document.createElement('button');
+      re.type = 'button'; re.className = 'intg-btn ghost intg-recheck'; re.textContent = 'Retry';
+      row.append(re);
+    }
+    row.append(btn);
+  }
+  card.append(row);
+  const tries = kind === 'builtin' ? (conn.installed ? BUILTIN_TRY[slug] : null)
+    : (conn && !conn.checkError ? (INTG_TRY[slug] || ['What can you do with ' + name + '?', "What's new in " + name + '?']) : null);
+  if (tries && tries.length) card.append(intgChips(tries));
+  return card;
+}
+
+function renderIntgCatalog(filter = '') {
+  const host = document.getElementById('intgCatalog');
+  if (!host) return;
+  const q = String(filter || '').trim().toLowerCase();
+  const hit = (n, d) => !q || n.toLowerCase().includes(q) || String(d || '').toLowerCase().includes(q);
+  const appsMap = intgState.apps || {};
+  const spCard = document.querySelector('.intg-card[data-intg="spotify"]');
+  if (spCard) spCard.hidden = Boolean(q && !'spotify music song play'.includes(q));
+
+  const connected = [], rest = [];
+  for (const [name, desc] of INTEGRATIONS) {
+    if (!hit(name, desc)) continue;
+    const slug = intgSlug(name);
+    const conn = appsMap[slug] && appsMap[slug].connected ? appsMap[slug] : null;
+    (conn ? connected : rest).push({ slug, name, desc, conn });
+  }
+  // Apps connected outside the catalog (custom MCP URLs, synced Composio accounts).
+  for (const [slug, v] of Object.entries(appsMap)) {
+    if (!v || !v.connected || INTEGRATIONS.some(([n]) => intgSlug(n) === slug)) continue;
+    const name = v.name || slug;
+    if (hit(name, '')) connected.push({ slug, name, desc: '', conn: v });
+  }
+  const builtins = builtinApps.filter((a) => hit(a.name, BUILTIN_DESC[a.id]));
+
+  host.replaceChildren();
+  const frag = document.createDocumentFragment();
+  let i = 0;
+  if (!q) frag.append(intgBriefCard(connected.length));
+  if (connected.length) {
+    frag.append(intgSection('Connected'));
+    for (const c of connected) frag.append(intgCard(i++, c));
+  }
+  if (builtins.length) {
+    frag.append(intgSection('On this PC · no sign-in'));
+    for (const a of builtins) frag.append(intgCard(i++, { slug: a.id, name: a.name, desc: BUILTIN_DESC[a.id] || '', conn: a, kind: 'builtin' }));
+  }
+  if (rest.length) {
+    frag.append(intgSection(connected.length || builtins.length ? 'Add more' : 'Apps'));
+    for (const c of rest) frag.append(intgCard(i++, c));
+  }
   host.append(frag);
+}
+
+async function toggleDailyBrief(on) {
+  try {
+    if (on) {
+      const saved = await g.saveRoutine({ id: briefRoutine?.id, name: BRIEF_NAME, prompt: BRIEF_PROMPT, schedule: 'every day at 08:30', enabled: true });
+      briefRoutine = saved || briefRoutine;
+      showToast({ text: 'Daily brief every morning at 8:30' });
+    } else if (briefRoutine) {
+      await g.pauseRoutine(briefRoutine.id, true);
+      showToast({ text: 'Daily brief turned off' });
+    }
+  } catch (err) {
+    showToast({ text: 'Could not change the daily brief' });
+  }
+  refreshIntegrations();
 }
 function openConnectDrawer(card, slug, name, initialErr = '') {
   const existing = card.querySelector('.intg-drawer');
@@ -1501,7 +1766,15 @@ function openConnectDrawer(card, slug, name, initialErr = '') {
   inp.focus();
 }
 $('intgSearch')?.addEventListener('input', (e) => renderIntgCatalog(e.target.value));
+document.getElementById('intgCatalog')?.addEventListener('change', (e) => {
+  if (e.target.closest('.intg-brief-toggle')) toggleDailyBrief(e.target.checked);
+});
 document.getElementById('intgCatalog')?.addEventListener('click', async (e) => {
+  const chip = e.target.closest('.intg-chip');
+  if (chip) { askPipFromNotch(chip.dataset.ask || chip.textContent); return; }
+  if (e.target.closest('.intg-brief-now')) { askPipFromNotch(BRIEF_PROMPT); return; }
+  const re = e.target.closest('.intg-recheck');
+  if (re) { const c = re.closest('.intg-card'); if (c?.dataset.slug) checkIntegration(c.dataset.slug); return; }
   const btn = e.target.closest('.intg-action');
   if (!btn || btn.disabled) return;
   const card = btn.closest('.intg-card'); if (!card) return;

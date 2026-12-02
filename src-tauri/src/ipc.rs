@@ -14,9 +14,9 @@ pub fn settings_get(state: State<AppState>) -> R {
     use std::sync::atomic::{AtomicBool, Ordering};
     static LOGGED: AtomicBool = AtomicBool::new(false);
     if !LOGGED.swap(true, Ordering::Relaxed) && std::env::var("PIP_SMOKE").is_ok() {
-        eprintln!("[pip-bench] stage3_first_ipc_ms={}", crate::elapsed_ms());
+        crate::dlog!("[pip-bench] stage3_first_ipc_ms={}", crate::elapsed_ms());
     }
-    eprintln!("[pip] settings_get (renderer reached backend via window.pip)");
+    crate::dlog!("[pip] settings_get (renderer reached backend via window.pip)");
     Ok(state.config.lock().get())
 }
 
@@ -162,9 +162,13 @@ pub fn home_ready(state: State<AppState>, app: AppHandle) -> R {
 
     state.runtime.lock().booted_open = true;
     crate::windows::mark_home_ready(&app);
+    if let Some(cat) = crate::dev::take_reopen() {
+        crate::windows::open_island(&app);
+        crate::windows::emit_to_home(&app, "ui:openSettings", json!({ "cat": cat }));
+    }
     if !READY.swap(true, Ordering::Relaxed) && std::env::var("PIP_SMOKE").is_ok() {
-        eprintln!("[pip-bench] stage4_home_ready_ms={}", crate::elapsed_ms());
-        eprintln!("[pip] smoke ok: config + db + windows started");
+        crate::dlog!("[pip-bench] stage4_home_ready_ms={}", crate::elapsed_ms());
+        crate::dlog!("[pip] smoke ok: config + db + windows started");
         let h = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -180,6 +184,15 @@ pub fn pip_log(payload: Value) -> R {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("log");
     let msg = payload.get("msg").and_then(|v| v.as_str()).unwrap_or("");
     eprintln!("[renderer:{}] {}", kind, msg);
+    let level = if kind == "error" || kind == "reject" { "error" } else if kind == "warn" { "warn" } else { "info" };
+    let source = payload.get("source").and_then(|v| v.as_str()).unwrap_or("ui");
+    crate::debug_log::push(level, &format!("ui:{}", source.chars().take(20).collect::<String>()), msg);
+    Ok(Value::Null)
+}
+
+#[tauri::command]
+pub fn tour_fullscreen(payload: Value, app: AppHandle) -> R {
+    crate::windows::set_home_fullscreen(&app, payload.as_bool().unwrap_or(false));
     Ok(Value::Null)
 }
 
@@ -1120,6 +1133,90 @@ pub async fn spotify_now(app: AppHandle) -> R {
 }
 
 #[tauri::command]
+pub async fn dev_exec(payload: Value, app: AppHandle) -> R {
+    let line = payload.as_str().map(|s| s.to_string()).or_else(|| payload.get("line").and_then(|v| v.as_str()).map(|s| s.to_string())).unwrap_or_default();
+    if line.len() > 20_000 {
+        return Err("Command too long.".into());
+    }
+    Ok(crate::dev::exec(&app, &line).await)
+}
+
+#[tauri::command]
+pub fn dev_logs(payload: Value) -> R {
+    let since = payload.get("since").and_then(|v| v.as_u64()).unwrap_or(0);
+    let errors = payload.get("errorsOnly").and_then(|v| v.as_bool()).unwrap_or(false);
+    let limit = payload.get("limit").and_then(|v| v.as_u64()).unwrap_or(400).min(2000) as usize;
+    Ok(crate::debug_log::since(since, errors, limit))
+}
+
+#[tauri::command]
+pub fn dev_snapshot(app: AppHandle) -> R {
+    Ok(crate::dev::snapshot(&app))
+}
+
+#[tauri::command]
+pub fn dev_reload_ui(payload: Value, app: AppHandle) -> R {
+    let scope = payload.get("scope").and_then(|v| v.as_str()).unwrap_or("all").to_string();
+    let reopen = payload.get("reopen").and_then(|v| v.as_str()).filter(|s| s.len() < 40).map(|s| s.to_string());
+    crate::dev::reload_ui(&app, &scope, reopen)
+}
+
+/// Open pip's data folder, or reveal an exported log file in Explorer.
+#[tauri::command]
+pub fn dev_open(payload: Value, state: State<AppState>, app: AppHandle) -> R {
+    use tauri_plugin_opener::OpenerExt;
+    if let Some(p) = payload.get("reveal").and_then(|v| v.as_str()) {
+        let path = std::path::PathBuf::from(p);
+        let ok_name = path.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with("pip-log-") && n.ends_with(".txt")).unwrap_or(false);
+        if !ok_name || !path.exists() {
+            return Err("Can only reveal exported pip logs.".into());
+        }
+        return app.opener().reveal_item_in_dir(path).map(|_| Value::Null).map_err(|e| e.to_string());
+    }
+    let dir = state.user_data_dir.clone();
+    app.opener().open_path(dir.to_string_lossy().to_string(), None::<&str>).map(|_| Value::Null).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn dev_export_logs(app: AppHandle) -> R {
+    crate::dev::export_logs(&app).map(|p| json!({ "path": p }))
+}
+
+#[tauri::command]
+pub async fn integrations_check(payload: Value, app: AppHandle) -> R {
+    let slug = payload.as_str().map(|s| s.to_string()).or_else(|| payload.get("slug").and_then(|v| v.as_str()).map(|s| s.to_string())).unwrap_or_default();
+    if slug.trim().is_empty() || slug.len() > 80 {
+        return Err("Missing integration slug.".into());
+    }
+    Ok(crate::integrations::check(&app, &slug).await)
+}
+
+#[tauri::command]
+pub async fn apps_builtin_status() -> R {
+    tokio::task::spawn_blocking(crate::apps::builtin_status).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn rewrite_text(payload: Value, app: AppHandle) -> R {
+    if !payload.is_object() {
+        return Err("rewrite expects { style, text | source }".into());
+    }
+    Ok(crate::rewrite::run(&app, &payload).await)
+}
+
+#[tauri::command]
+pub async fn spotify_seek(payload: Value, app: AppHandle) -> R {
+    let ms = payload
+        .as_f64()
+        .or_else(|| payload.get("ms").and_then(|v| v.as_f64()))
+        .ok_or("seek needs a position in milliseconds")?;
+    if !ms.is_finite() || ms < 0.0 || ms > 24.0 * 3_600_000.0 {
+        return Err("seek position out of range".into());
+    }
+    crate::spotify::seek(&app, ms as u64).await
+}
+
+#[tauri::command]
 pub async fn spotify_repeat(payload: Value, app: AppHandle) -> R {
     let state = payload
         .as_str()
@@ -1312,6 +1409,18 @@ pub fn notch_hit_region(payload: Value, app: AppHandle) -> R {
 
     let g = |k: &str| payload.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
     crate::windows::set_notch_region(&app, g("x"), g("y"), g("w"), g("h"));
+    Ok(Value::Null)
+}
+
+/// The notch HWND is a rectangle, but only the pill / panel / mascot dock inside it are real
+/// UI. The renderer hit-tests the live cursor and turns the window click-through everywhere
+/// else, so apps right next to (or under) the pill stay clickable.
+#[tauri::command]
+pub fn notch_hit(payload: Value, app: AppHandle) -> R {
+    let inside = payload.as_bool().unwrap_or(false);
+    if let Some(notch) = app.get_webview_window("notch") {
+        let _ = notch.set_ignore_cursor_events(!inside);
+    }
     Ok(Value::Null)
 }
 

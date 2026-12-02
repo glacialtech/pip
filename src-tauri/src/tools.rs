@@ -53,6 +53,7 @@ END-TO-END EXAMPLE — \"open Notepad and write a grocery list\": (1) call `open
 9. APPS ALREADY OPEN: the system prompt lists the apps that have windows open right now. Never re-launch one of those — `open` on a running app only switches to it, and `focus` does the same. Check that list before deciding to open anything.\n\
 10. DISCORD: to write/read messages as the user (DMs, group chats, server channels) use the `discord` tool — it works the real desktop client. \"Send X in this chat\" = `discord` send with `message` and NO `to` (it types into the chat already open). \"Message Sam\" = send with `to:\"Sam\"`, `kind:\"dm\"`; a server channel = `kind:\"channel\"`. Use `read` to see what people said before replying. Never use open+click+type sequences for Discord.\n\
 11. MICROSOFT OFFICE (Word, Excel, PowerPoint, Outlook): use the `office` tool, never screen clicking/typing. It edits the document the user already has open; call `status` first to see what's open. Write real, complete content (full paragraphs, real numbers, real formulas), format it (headings, bold header rows, charts, slide layouts), and save when asked. For anything the structured actions don't cover, use action `script` with the live COM objects. Outlook `draft` only opens the email — the user presses Send.\n\
+12. REWRITING (Wispr-style): when the user asks to improve/enhance a prompt, make a sentence or message sound smarter/more human/more professional, polish, proofread, shorten, or change the tone of some text, call the `rewrite` tool (style prompt|smarter|humanize|polish|shorter|formal|casual|friendly|email). Pass only their words (not the command) in `text`; if they say \"this\" or \"what I selected\" use source `selection`, if they mean what they copied use `clipboard`; set `paste` true only when they ask to replace or paste it. The tool already copies the result to the clipboard; reply with one short line and the text. Never rewrite it yourself instead of calling the tool.\n\
 Keep spoken replies concise: one short sentence before acting, one short sentence when done.";
 
 pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. When you need to, emit exactly one ```pip-pc``` fenced block holding a JSON array of tool calls (and a short plain sentence outside the block saying what you're doing). Tools:\n\
@@ -69,6 +70,7 @@ pub const PC_TOOLS_PROMPT: &str = "\n\nYou can see and control THIS computer. Wh
 - {\"tool\":\"navigate\",\"app\":\"Settings\",\"target\":\"Bluetooth\"} — find and open a named page/control inside an app. Apps that are already open are switched to, never relaunched.\n\
 - {\"tool\":\"discord\",\"action\":\"send|draft|read|goto|search\",\"to\":\"name (omit = the chat open now)\",\"kind\":\"dm|channel|server\",\"message\":\"...\"} — act in the Discord desktop app as the user.\n\
 - {\"tool\":\"office\",\"app\":\"word|excel|powerpoint|outlook\",\"action\":\"status|read|write|table|add_slide|chart|save|...\"} — full Word/Excel/PowerPoint/Outlook control on the open document (call status first).\n\
+- {\"tool\":\"rewrite\",\"style\":\"prompt|smarter|humanize|polish|shorter|formal|casual|friendly|email\",\"text\":\"...\",\"source\":\"text|clipboard|selection\",\"paste\":false} — rewrite text Wispr-style and copy it to the clipboard\n\
 - {\"tool\":\"click_text\",\"text\":\"New Project\"} — click visible text anywhere on screen. {\"tool\":\"screen_text\"} lists visible text with positions.\n\
 - {\"tool\":\"ui_list\"} / {\"tool\":\"ui_click\",\"name\":\"Save\"} / {\"tool\":\"ui_type\",\"name\":\"Search\",\"text\":\"...\"} — named UI Automation controls of the front window.\n\
 - {\"tool\":\"board\",\"shapes\":[{\"op\":\"box\",\"at\":[0.1,0.25],\"size\":[0.22,0.14],\"color\":\"blue\",\"label\":\"Stage 1\",\"title\":\"Topic\"},{\"op\":\"arrow\",\"from\":[0.32,0.32],\"to\":[0.42,0.32],\"color\":\"peach\",\"label\":\"flows to\"},{\"op\":\"box\",\"at\":[0.42,0.25],\"size\":[0.22,0.14],\"color\":\"purple\",\"label\":\"Stage 2\"}]} — draw an animated diagram on the whiteboard.\n\
@@ -265,6 +267,8 @@ fn schema_defs() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["open", "goto", "send", "draft", "read", "search", "edit_last", "mute", "deafen", "mark_read", "unread"] }, "to": { "type": "string", "description": "Person, channel, or server name exactly as shown in Discord. Omit to use the chat that is already open." }, "kind": { "type": "string", "enum": ["dm", "channel", "voice", "server", "any"] }, "message": { "type": "string", "description": "Message text; newlines stay in one message" }, "query": { "type": "string" } }, "required": ["action"] })),
         ("office", "Full control of Microsoft Word, Excel, PowerPoint and Outlook through Office's own automation — works in the background and edits the document the user ALREADY has open (opens Office only if it isn't running). Always start with `status` to see what's open. Word: new, open(path), read, write(text, style heading1|heading2|heading3|title|subtitle|normal|bullet|numbered|quote, bold, italic, size, font, color #hex, align, at end|cursor), replace(find, replace), table(cells), page_break, save(path .docx/.pdf/.txt). Excel: new, open, read(sheet, range), write(range start cell, values 2D — strings starting with = are formulas, bold_header), add_sheet(sheet), chart(range, chart_type column|bar|line|pie|scatter|area|doughnut, title), format(range, bold, fill #hex, color #hex, number_format, borders, autofit), sort(range, key, descending), save(path .xlsx/.csv/.pdf). PowerPoint: new, open, read, add_slide(title, body array of bullets, notes, layout title|content|two_column|title_only|blank, image path), set_text(slide, title, body), image(slide, image), delete_slide(slide), theme(path), goto(slide), present(slide), next, previous, end_show, save(path .pptx/.pdf). Outlook: status, inbox(count), read(index), calendar(days), draft(to, subject, body — opens for the user to send), event(subject, start, minutes, location). Anything else: action `script` with PowerShell `script` using the live COM objects ($w/$doc Word, $x/$wb/$ws Excel, $p/$pres PowerPoint, $o/$ns Outlook).",
             serde_json::from_str(OFFICE_SCHEMA).unwrap_or_else(|_| json!({ "type": "object" }))),
+        ("rewrite", "Wispr-Flow-style rewriting. Rewrites text in a style and COPIES the result to the clipboard (optionally pastes it over the user's selection). style: prompt = turn rough words into a clear, effective prompt for an AI (never answers it); smarter = sharper and more articulate but still human; humanize = make AI-sounding text read like a person wrote it; polish = fix grammar/filler, keep their voice; shorter; formal; casual; friendly; email. source: text (default, pass the words in `text`), clipboard, or selection (what's highlighted in the focused app). Use this for every rewrite/rephrase/improve-my-prompt request.",
+            json!({ "type": "object", "properties": { "style": { "type": "string", "enum": ["prompt", "smarter", "humanize", "polish", "shorter", "formal", "casual", "friendly", "email"] }, "text": { "type": "string", "description": "The user's words to rewrite (without the command part)" }, "source": { "type": "string", "enum": ["text", "clipboard", "selection"] }, "paste": { "type": "boolean", "description": "Paste the result into the focused app, replacing the selection" }, "instruction": { "type": "string", "description": "Optional extra direction, e.g. 'for a Midjourney image' or 'keep it under 50 words'" } }, "required": ["style"] })),
         ("integration", "Use any app the user connected in Integrations (Gmail, GitHub, Notion, Linear, Slack, Google Calendar/Drive/Docs, Obsidian, Discord, Todoist, Jira, HubSpot, etc.). Call `list_connected` to see connected apps, `list_actions` with `app` to discover available tool slugs, or `run` with `app`, `tool_action`, and `arguments`.",
             json!({ "type": "object", "properties": { "action": { "type": "string", "enum": ["list_connected", "list_actions", "run"] }, "app": { "type": "string", "description": "App name or slug e.g. github, gmail, notion, slack, obsidian" }, "tool_action": { "type": "string", "description": "Action slug from list_actions (or list/search/read/write/repos/issues/send/tasks)" }, "arguments": { "type": "object", "description": "Arguments JSON object for the action" } }, "required": ["action"] })),
         ("draw", "Draw colorful hand-painted marks and sketches directly over the user's real PC screen (arrow, line, box, circle, highlight, ring, text with 0..1 screen coords). Example shapes: [{\"op\":\"box\",\"at\":[0.2,0.3],\"size\":[0.25,0.14],\"color\":\"blue\",\"label\":\"Active Input\"},{\"op\":\"arrow\",\"from\":[0.45,0.37],\"to\":[0.6,0.37],\"color\":\"peach\",\"label\":\"routes to\"}].",
@@ -370,8 +374,20 @@ fn select_schema_defs(is_agent: bool, hint: Option<&str>) -> Vec<(&'static str, 
         keep.insert("office");
     }
 
+    if wants_rewrite(&lower) {
+        keep.insert("rewrite");
+        keep.insert("clipboard");
+    }
+
     defs.retain(|(n, _, _)| keep.contains(n));
     defs
+}
+
+/// "make my prompt better", "make this sound smarter", "rephrase", "proofread"...
+pub fn wants_rewrite(text: &str) -> bool {
+    regex::Regex::new(r"(?i)\b(prompts?|rewrite|re-?word|rephrase|paraphrase|proofread|polish|humani[sz]e|sound\s+(?:smarter|better|human|more|less|professional|natural)|more\s+(?:formal|casual|professional|concise|human)|shorten|make\s+(?:it|this)\s+(?:shorter|better|clearer)|fix\s+(?:my|the|this)\s+(?:grammar|wording|sentence|message|text)|word\s+(?:this|it)\s+better)\b")
+        .map(|re| re.is_match(text))
+        .unwrap_or(false)
 }
 
 pub fn openai_tools_for(is_agent: bool, hint: Option<&str>) -> Value {
@@ -408,6 +424,9 @@ pub fn anthropic_tools_for(is_agent: bool, hint: Option<&str>) -> Value {
 }
 
 pub fn needs_tools(text: &str) -> bool {
+    if wants_rewrite(text) {
+        return true;
+    }
     let re = regex::Regex::new(r"(?i)\b(file|folder|director(?:y|ies)|computer|browser|website|youtube|google|github|reddit|spotify|music|songs?|playlists?|albums?|play(?:ing)?|pause|resume|skip|discord|vs\s?code|visual\s+studio|steam|slack|notion|obsidian|gmail|linear|jira|confluence|trello|todoist|asana|clickup|airtable|hubspot|salesforce|stripe|supabase|gitlab|zoom|dropbox|zendesk|canva|figma|miro|monday|coda|basecamp|attio|webflow|intercom|paypal|square|sentry|klaviyo|brevo|mailchimp|contentful|fireflies|wix|posthog|zapier|whatsapp|outlook|teams|vercel|integrations?|connected|messages?|dms?|channels?|pages?|word|excel|power\s?point|office|docx?|xlsx?|pptx?|spreadsheets?|workbook|slides?|deck|presentation|documents?|chrome|edge|firefox|terminal|powershell|cmd|task\s+manager|calculat(?:e|or)|settings|notepad|explorer|windows?|apps?|volume|wi-?fi|bluetooth|ram|cpu|disk|process(?:es)?|screen|cursor|pointer|mouse|hover(?:ing)?|drag|scroll|clipboard|copy|click|press|tap|select|toggle|check|button|menu|tab|bar|icon|field|type|paste|note|focus|switch\s+to|execute|save|write|download|email|inbox|calendar|open|launch|start|run|search|research|compare|summarize|analyze|monitor|background|parallel|job|task|find|install|create|make|build|draft|report|remember|memor(?:y|ies)|routine|schedule|remind|games?|library|mcp|look at|what'?s (?:on|this|happening|under)|explain (?:this|the screen|what'?s happening))\b|https?://").unwrap();
     re.is_match(text)
 }
@@ -456,6 +475,9 @@ pub fn is_mutator(name: &str, args: &Value) -> bool {
         let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
         return !["read", "search", "open"].contains(&act);
     }
+    if name == "rewrite" {
+        return args.get("paste").and_then(|v| v.as_bool()).unwrap_or(false);
+    }
     if name == "office" {
         let act = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
         return !["status", "read", "inbox", "calendar"].contains(&act);
@@ -475,6 +497,12 @@ pub fn action_label(name: &str, args: &Value) -> String {
             a => format!("Discord: {}", a),
         },
         "office" => format!("{} in {}", s("action").replace('_', " "), s("app")),
+        "rewrite" => match s("style").as_str() {
+            "prompt" => "improving your prompt".into(),
+            "smarter" => "making it sound sharper".into(),
+            "humanize" => "making it sound human".into(),
+            st => format!("rewriting ({})", if st.is_empty() { "polish" } else { st }),
+        },
         "click_text" => format!("clicking \"{}\"", s("text")),
         "ui_click" => format!("clicking {}", s("name")),
         "type" | "ui_type" => "typing".into(),
@@ -1640,6 +1668,7 @@ async fn execute_one(
                 .await
                 .unwrap_or_else(|e| json!({ "tool": tool, "ok": false, "error": e.to_string() }))
         }
+        "rewrite" => crate::rewrite::run(app, args).await,
         "office" => {
             let a = args.clone();
             tokio::task::spawn_blocking(move || crate::office::run(&a))

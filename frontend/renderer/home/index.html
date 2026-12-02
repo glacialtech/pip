@@ -73,7 +73,7 @@
 
           <div class="sv-nav-foot">
             <button id="settingsBack" class="sv-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Back to chat</span></button>
-            <span class="sv-version">pip 0.1.8</span>
+            <span class="sv-version">pip 0.1.9</span>
           </div>
         </nav>
 
@@ -288,12 +288,33 @@
                 <div class="set-row"><span class="set-text"><b>Speak a line</b><small>Runs your current voice engine end to end.</small></span><button id="devSpeak" class="btn small" type="button">Test voice</button></div>
               </div>
 
+              <div class="sv-label">Debug terminal</div>
+              <div class="card dev-term-card">
+                <div class="dev-term-bar">
+                  <span class="dev-term-dot" id="devTermDot" aria-hidden="true"></span>
+                  <span class="dev-term-title">Live log + commands</span>
+                  <label class="dev-term-opt"><input id="devTermErrors" type="checkbox" /> Errors only</label>
+                  <label class="dev-term-opt"><input id="devTermFollow" type="checkbox" checked /> Follow</label>
+                  <button id="devTermCopy" class="dev-term-btn" type="button" title="Copy everything in the terminal">Copy</button>
+                  <button id="devTermClear" class="dev-term-btn" type="button" title="Clear the terminal (Ctrl L)">Clear</button>
+                </div>
+                <div id="devTermOut" class="dev-term-out" role="log" aria-live="off" tabindex="0"></div>
+                <form id="devTermForm" class="dev-term-in" autocomplete="off">
+                  <span class="dev-term-prompt" aria-hidden="true">pip&gt;</span>
+                  <input id="devTermInput" type="text" spellcheck="false" placeholder="type help — status, logs, tools &lt;message&gt;, tool &lt;name&gt; {json}, ps &lt;cmd&gt;…" aria-label="Debug command" />
+                </form>
+                <div class="dev-term-quick" id="devTermQuick"></div>
+              </div>
+
               <div class="sv-label">Diagnostics</div>
               <div class="card">
                 <div id="devDiag" class="dev-diag"></div>
                 <div class="dev-row">
                   <button id="devCopyDiag" class="btn small" type="button">Copy diagnostics</button>
                   <button id="devReload" class="btn small" type="button">Reload UI</button>
+                  <button id="devReloadHome" class="btn small" type="button">Reload this window</button>
+                  <button id="devExportLogs" class="btn small" type="button">Export logs</button>
+                  <button id="devOpenData" class="btn small" type="button">Open data folder</button>
                 </div>
               </div>
             </section>

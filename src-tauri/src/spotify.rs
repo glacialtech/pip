@@ -510,7 +510,7 @@ where
         return match web().await {
             Ok(v) => Ok(v),
             Err(e) => match local_action {
-                "pause" | "next" | "previous" => crate::spotify_headless::control(local_action)
+                a if matches!(a, "pause" | "next" | "previous") || a.starts_with("seek:") => crate::spotify_headless::control(local_action)
                     .await
                     .map(|_| json!({ "ok": true, "action": local_action, "via": "headless" }))
                     .map_err(|_| e),
@@ -547,6 +547,16 @@ pub async fn previous(app: &AppHandle) -> Result<Value, String> {
     account_or_local(app, "previous", || async {
         player_post(app, "/previous").await?;
         Ok(json!({ "ok": true, "action": "previous" }))
+    })
+    .await
+}
+
+/// Jump to a position in the current track (milliseconds).
+pub async fn seek(app: &AppHandle, position_ms: u64) -> Result<Value, String> {
+    let local_action = format!("seek:{}", position_ms);
+    account_or_local(app, &local_action, || async move {
+        player_put(app, &format!("/seek?position_ms={}", position_ms), None).await?;
+        Ok(json!({ "ok": true, "action": "seek", "position_ms": position_ms }))
     })
     .await
 }
@@ -774,6 +784,11 @@ mod local {
                         _ => Repeat::None,
                     };
                     s.TryChangeAutoRepeatModeAsync(mode).and_then(|op| op.get())
+                }
+                a if a.starts_with("seek:") => {
+                    let ms: i64 = a[5..].parse().map_err(|_| "Bad seek position.".to_string())?;
+                    // SMTC positions are in 100ns ticks.
+                    s.TryChangePlaybackPositionAsync(ms.max(0) * 10_000).and_then(|op| op.get())
                 }
                 other => return Err(format!("Unknown Spotify action: {}", other)),
             }

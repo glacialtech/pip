@@ -124,8 +124,8 @@
     async function accept(session, text) {
       if (!current(session)) return; release(session); const value = String(text || '').trim();
       if (!value) { ctx.announce('No speech detected. Try speaking a little closer to the microphone.'); return; }
-      if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? 'Copied to clipboard' : (r?.message || 'Could not copy to clipboard.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
-      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed — dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce('Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
+      if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? (r.style ? r.message : 'Copied to clipboard') : (r?.message || 'Could not copy to clipboard.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
+      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed — dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce(r?.style ? 'Rewritten and inserted' : 'Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
       else await ctx.send(value);
     }
     async function start({ mode = 'chat', interrupt = false } = {}) {

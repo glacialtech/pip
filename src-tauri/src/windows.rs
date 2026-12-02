@@ -32,6 +32,11 @@ pub fn emit_to_home(app: &AppHandle, event: &str, payload: Value) {
     }
 }
 
+/// Queue home events again until the reloaded page reports ready.
+pub fn mark_home_unready() {
+    HOME_READY.store(false, Ordering::Release);
+}
+
 pub fn mark_home_ready(app: &AppHandle) {
     HOME_READY.store(true, Ordering::Release);
     let queued: Vec<(String, Value)> = {
@@ -184,7 +189,9 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
                 strip_dwm_frame(&notch);
                 place(&notch, notch_collapsed_bounds(b));
                 let _ = notch.set_always_on_top(true);
-                let _ = notch.set_ignore_cursor_events(false);
+                // Click-through until the cursor is actually over the pill (see ipc::notch_hit);
+                // hover still works because runtime.rs streams the cursor position to the notch.
+                let _ = notch.set_ignore_cursor_events(true);
                 let _ = notch.set_content_protected(protect);
                 if overlay_on {
                     show_inactive(&notch);
@@ -245,14 +252,28 @@ pub fn open_island(app: &AppHandle) {
             s.runtime.lock().island_open = true;
         }
         emit_to_home(app, "island:open", serde_json::json!({ "from": "pill" }));
-        eprintln!(
+        crate::dlog!(
             "[pip] open_island: visible={:?} pos={:?} size={:?}",
             home.is_visible(),
             home.outer_position().ok(),
             home.inner_size().ok()
         );
     } else {
-        eprintln!("[pip] open_island: home window missing");
+        crate::dlog!("[pip] open_island: home window missing");
+    }
+}
+
+/// The first-run tour dims the whole screen: stretch the island window over the full monitor
+/// (the island itself is centered at the top, so it doesn't move), then put it back.
+pub fn set_home_fullscreen(app: &AppHandle, on: bool) {
+    let b = primary_bounds(app);
+    if let Some(home) = app.get_webview_window("home") {
+        place(&home, if on { b } else { island_bounds(b) });
+        strip_dwm_frame(&home);
+        if on {
+            let _ = home.set_ignore_cursor_events(false);
+            move_top(&home);
+        }
     }
 }
 

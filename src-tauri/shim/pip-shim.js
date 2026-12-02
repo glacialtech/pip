@@ -9,7 +9,7 @@
   }
 
   function report(kind, msg) {
-    try { T().core.invoke('pip_log', { payload: { kind: kind, msg: String(msg).slice(0, 500) } }); } catch (e) {}
+    try { T().core.invoke('pip_log', { payload: { kind: kind, source: (location.pathname.split('/').slice(-2, -1)[0] || 'ui'), msg: String(msg).slice(0, 500) } }); } catch (e) {}
   }
   window.addEventListener('error', function (e) {
     report('error', (e.message || '') + ' @ ' + (e.filename || '') + ':' + (e.lineno || ''));
@@ -17,6 +17,23 @@
   window.addEventListener('unhandledrejection', function (e) {
     report('reject', (e.reason && e.reason.message) || e.reason || '');
   });
+  // console.error / console.warn also land in Developer -> Debug terminal (max 10 per second).
+  (function () {
+    var sent = 0, since = Date.now();
+    ['error', 'warn'].forEach(function (lvl) {
+      var orig = console[lvl];
+      console[lvl] = function () {
+        try { orig.apply(console, arguments); } catch (e) {}
+        var now = Date.now();
+        if (now - since > 1000) { since = now; sent = 0; }
+        if (sent++ >= 10) return;
+        var text = Array.prototype.map.call(arguments, function (a) {
+          try { return a instanceof Error ? (a.message || String(a)) : (typeof a === 'string' ? a : JSON.stringify(a)); } catch (e) { return String(a); }
+        }).join(' ');
+        report(lvl, text);
+      };
+    });
+  })();
 
   function inv(cmd, payload) {
     try {
@@ -115,6 +132,7 @@
     spotifyPrev: function () { return inv('spotify_prev'); },
     spotifyNow: function () { return inv('spotify_now'); },
     spotifyRepeat: function (state) { return inv('spotify_repeat', state); },
+    spotifySeek: function (ms) { return inv('spotify_seek', Math.max(0, Math.round(Number(ms) || 0))); },
     integrationsStatus: function () { return inv('integrations_status'); },
     integrationsSetComposioKey: function (key) { return inv('integrations_set_composio_key', key); },
     integrationsSync: function () { return inv('integrations_sync'); },
@@ -122,6 +140,9 @@
     integrationsConnectDirect: function (slug, name, secret, extra) { return inv('integrations_connect_direct', { slug: slug, name: name, secret: secret, extra: extra || '' }); },
     integrationsDisconnect: function (slug) { return inv('integrations_disconnect', slug); },
     integrationsPickFolder: function () { return inv('integrations_pick_folder'); },
+    integrationsCheck: function (slug) { return inv('integrations_check', String(slug || '')); },
+    builtinApps: function () { return inv('apps_builtin_status'); },
+    rewriteText: function (opts) { return inv('rewrite_text', opts || {}); },
     mediaControl: function (action) { return inv('media_control', action); },
     emitVoiceLevel: function (level) { return inv('voice_level', level); },
     onVoiceLevel: function (cb) { return on('voice:level', cb); },
@@ -183,6 +204,7 @@
 
     setNotchInteractive: function (on_) { return inv('notch_setInteractive', on_); },
     setNotchHitRegion: function (r) { return inv('notch_hit_region', r); },
+    setNotchHit: function (inside) { return inv('notch_hit', Boolean(inside)); },
     setNotchFocus: function (on_) { return inv('notch_focus', Boolean(on_)); },
     askNotch: function (text, threadId) { return inv('notch_ask', { text: text, threadId: threadId }); },
     cancelNotchQuick: function () { return inv('notch_cancelQuick'); },
@@ -224,12 +246,19 @@
 
     onOnboarding: function (cb) { return on('onboarding:start', cb); },
     finishOnboarding: function () { return inv('onboarding_done'); },
+    tourFullscreen: function (on) { return inv('tour_fullscreen', Boolean(on)); },
 
     onIslandOpen: function (cb) { return on('island:open', cb); },
     onIslandClose: function (cb) { return on('island:close', cb); },
     onIslandBlurred: function (cb) { return on('island:blurred', cb); },
     islandHit: function (inside) { return inv('island_hit', Boolean(inside)); },
     homeReady: function () { return inv('home_ready'); },
+    devExec: function (line) { return inv('dev_exec', String(line || '')); },
+    devLogs: function (opts) { return inv('dev_logs', opts || {}); },
+    devSnapshot: function () { return inv('dev_snapshot'); },
+    devReloadUi: function (opts) { return inv('dev_reload_ui', opts || {}); },
+    devExportLogs: function () { return inv('dev_export_logs'); },
+    devOpen: function (opts) { return inv('dev_open', opts || {}); },
     islandCollapsing: function () { return inv('island_collapsing'); },
     islandCollapsed: function () { return inv('island_collapsed'); }
   };

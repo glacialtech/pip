@@ -188,7 +188,7 @@ mod imp {
         e.spirc.load(req).map_err(|e| e.to_string())
     }
 
-    /// Transport control on pip's device: play | pause | next | previous | activate.
+    /// Transport control on pip's device: play | pause | next | previous | activate | seek:<ms>.
     pub async fn control(action: &str) -> Result<(), String> {
         ensure_started().await?;
         let guard = ENGINE.lock().await;
@@ -199,6 +199,10 @@ mod imp {
             "next" => e.spirc.next(),
             "previous" => e.spirc.prev(),
             "activate" => e.spirc.activate(),
+            a if a.starts_with("seek:") => {
+                let ms: u32 = a[5..].parse().map_err(|_| "bad seek position".to_string())?;
+                e.spirc.set_position_ms(ms)
+            }
             _ => return Err(format!("unknown action {}", action)),
         };
         r.map_err(|e| e.to_string())

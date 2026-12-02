@@ -1,43 +1,86 @@
+/* ── Scrim + spotlight ─────────────────────────────────────────────
+   The window covers the whole monitor during the tour. The scrim itself is clear;
+   the dim is the giant box-shadow around .pt-spot, so the cutout can glide and morph
+   between targets. Only the tutorial card and pip sit above it, undimmed. */
 #pip-tour-scrim {
   position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
-  background: transparent;
-  backdrop-filter: none;
-  opacity: 0; transition: opacity var(--m3-dur-med) var(--m3-ease-emph);
+  opacity: 0; transition: opacity .5s var(--m3-ease-emph);
 }
 #pip-tour-scrim.in { opacity: 1; }
 
-.island.pip-tour-focus { z-index: 2147483001 !important; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--m3-primary) 35%, transparent) !important; }
+.pt-spot, .pt-ring {
+  position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none;
+  transition:
+    left .66s cubic-bezier(.2,1.12,.3,1), top .66s cubic-bezier(.2,1.12,.3,1),
+    width .66s cubic-bezier(.2,1.12,.3,1), height .66s cubic-bezier(.2,1.12,.3,1),
+    border-radius .5s var(--m3-ease-emph);
+}
+.pt-spot {
+  box-shadow:
+    0 0 34px 6px color-mix(in srgb, var(--m3-primary) 30%, transparent),
+    0 0 0 200vmax rgba(3, 5, 11, .68);
+  transition-property: left, top, width, height, border-radius, box-shadow;
+}
+.pt-spot.listening {
+  box-shadow:
+    0 0 46px 12px color-mix(in srgb, #ff7bac 45%, transparent),
+    0 0 0 200vmax rgba(3, 5, 11, .72);
+}
+.pt-spot.no-anim, .pt-spot.no-anim + .pt-ring { transition: none !important; }
+
+.pt-ring {
+  border: 1.5px solid color-mix(in srgb, var(--m3-primary) 85%, #fff);
+  animation: pt-breathe 2.6s ease-in-out infinite;
+}
+.pt-ring::after {
+  content: ''; position: absolute; inset: -2px; border-radius: inherit; opacity: 0;
+}
+.pt-ring.pulse::after { animation: pt-ripple 1.15s cubic-bezier(.2,.8,.3,1) .32s; }
+@keyframes pt-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes pt-ripple {
+  0% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, var(--m3-primary) 70%, transparent); }
+  100% { opacity: 1; box-shadow: 0 0 0 22px color-mix(in srgb, var(--m3-primary) 0%, transparent); }
+}
+
+/* The island sits under the dim like everything else; the spotlight decides what shows. */
+.island.pip-tour-focus { box-shadow: none !important; }
 
 .pip-tour-anim { transition: opacity var(--m3-dur-med) var(--m3-ease-emph), transform var(--m3-dur-long) var(--m3-ease-spring) !important; }
 .pip-tour-hide { opacity: 0 !important; transform: scale(.72) !important; pointer-events: none !important; }
 
-.pip-tour-lit { outline: 3px solid var(--m3-primary) !important; outline-offset: 4px;
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--m3-primary) 18%, transparent), 0 0 28px color-mix(in srgb, var(--m3-primary) 42%, transparent) !important;
-  transition: outline-color var(--m3-dur-short) var(--m3-ease-standard), box-shadow var(--m3-dur-short) var(--m3-ease-standard); }
+/* Spotlighted control gently glows (filter, not transform, so the island stays centered). */
+.pip-tour-lit { animation: pt-lit 1.8s ease-in-out infinite alternate; }
+@keyframes pt-lit { from { filter: brightness(1); } to { filter: brightness(1.22) saturate(1.1); } }
 
+/* ── Pip ─────────────────────────────────────────────────────────── */
 #pip-tour-pip {
-  position: fixed; left: 0; top: 0; width: 76px; height: 76px; z-index: 2147483002;
+  position: fixed; left: 0; top: 0; width: 76px; height: 76px; z-index: 2147483003;
   display: grid; place-items: center; pointer-events: auto; cursor: pointer;
   filter: drop-shadow(0 12px 26px rgba(0,0,0,.55));
-  opacity: 0; transition: left var(--m3-dur-long) var(--m3-ease-spring), top var(--m3-dur-long) var(--m3-ease-spring), opacity var(--m3-dur-short) ease;
+  opacity: 0; transform: rotate(var(--lean, 0deg)) scale(.6);
+  transition:
+    left .78s cubic-bezier(.2,1.1,.3,1) .07s, top .78s cubic-bezier(.2,1.1,.3,1) .07s,
+    transform .5s cubic-bezier(.2,1.2,.3,1), opacity .3s ease;
 }
-#pip-tour-pip.in { opacity: 1; }
+#pip-tour-pip.in { opacity: 1; transform: rotate(var(--lean, 0deg)) scale(1); }
+#pip-tour-pip.moving { transform: translateY(var(--lift, -8px)) rotate(calc(var(--tilt, 0deg) * 1.8)) scale(1.04); transition-duration: .78s, .78s, .32s, .3s; }
 #pip-tour-pip svg, #pip-tour-pip .pt-pip-img { width: 76px; height: 76px; overflow: visible; image-rendering: pixelated; }
-#pip-tour-pip .pt-pip-img { display: block; }
+#pip-tour-pip .pt-pip-img { display: block; animation: pt-float 3.2s ease-in-out infinite; }
 #pip-tour-pip:active { transform: scale(.94); }
-#pip-tour-pip.hop { animation: pip-tour-hop .52s var(--m3-ease-spring); }
+#pip-tour-pip.hop { animation: pip-tour-hop .56s var(--m3-ease-spring); }
 #pip-tour-pip.wiggle { animation: pip-tour-wiggle .5s ease-in-out; }
 #pip-tour-pip.cheer { animation: pip-tour-cheer .7s var(--m3-ease-spring); }
-#pip-tour-pip.talking { animation: pip-tour-talk .42s ease-in-out infinite; }
+#pip-tour-pip.talking .pt-pip-img { animation: pip-tour-talk .42s ease-in-out infinite; }
 #pip-tour-pip.listening { animation: pip-tour-listen 1.1s ease-in-out infinite; }
-@keyframes pip-tour-hop { 0% { transform: translateY(0) scale(1); } 42% { transform: translateY(-9px) scale(1.06); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pt-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes pip-tour-hop { 0% { transform: rotate(var(--lean, 0deg)) translateY(0) scale(1); } 40% { transform: rotate(var(--lean, 0deg)) translateY(-12px) scale(1.08, .95); } 70% { transform: rotate(var(--lean, 0deg)) translateY(1px) scale(.96, 1.04); } 100% { transform: rotate(var(--lean, 0deg)) translateY(0) scale(1); } }
 @keyframes pip-tour-wiggle { 0%,100% { transform: rotate(0) scale(1.05); } 25% { transform: rotate(-11deg) scale(1.12); } 75% { transform: rotate(11deg) scale(1.12); } }
-@keyframes pip-tour-cheer { 0% { transform: translateY(0) scale(1); } 35% { transform: translateY(-16px) scale(1.14); } 100% { transform: translateY(0) scale(1); } }
-@keyframes pip-tour-talk { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes pip-tour-cheer { 0% { transform: translateY(0) scale(1); } 35% { transform: translateY(-18px) scale(1.16) rotate(-6deg); } 65% { transform: translateY(-4px) scale(1.04) rotate(5deg); } 100% { transform: translateY(0) scale(1); } }
+@keyframes pip-tour-talk { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 @keyframes pip-tour-listen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 
 .pt-conf {
-  position: fixed; width: 7px; height: 7px; z-index: 2147483003; pointer-events: none;
+  position: fixed; width: 7px; height: 7px; z-index: 2147483004; pointer-events: none;
   border-radius: 1px; will-change: transform, opacity;
   animation: pt-conf-fly 1s var(--m3-ease-emph) forwards;
 }
@@ -46,40 +89,87 @@
   100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 90px)) scale(.5) rotate(var(--rot)); opacity: 0; }
 }
 
+/* ── Card ────────────────────────────────────────────────────────── */
 #pip-tour-bubble {
   position: fixed; left: 0; top: 0; width: 384px; max-width: calc(100vw - 32px); z-index: 2147483002;
   background: var(--m3-surface-container-high); color: var(--m3-on-surface);
-  border-radius: var(--m3-shape-xl); box-shadow: var(--m3-elev-3);
+  border-radius: var(--m3-shape-xl);
+  box-shadow: var(--m3-elev-3), 0 0 0 1px color-mix(in srgb, var(--m3-primary) 16%, transparent), 0 24px 60px rgba(0,0,0,.45);
   padding: 22px 22px 16px; pointer-events: auto;
-  opacity: 0; transition: left var(--m3-dur-long) var(--m3-ease-spring), top var(--m3-dur-long) var(--m3-ease-spring), opacity var(--m3-dur-short) ease;
+  opacity: 0; transform: translateY(10px) scale(.94); transform-origin: 50% 0;
+  transition:
+    left .62s cubic-bezier(.2,1.12,.3,1), top .62s cubic-bezier(.2,1.12,.3,1),
+    transform .5s cubic-bezier(.2,1.2,.3,1), opacity .3s ease;
 }
-#pip-tour-bubble.in { opacity: 1; }
+#pip-tour-bubble.in { opacity: 1; transform: none; }
+#pip-tour-bubble.above { transform-origin: 50% 100%; }
+#pip-tour-bubble.moving { transform: translateY(var(--lift, -6px)) rotate(var(--tilt, 0deg)) scale(.985); transition-duration: .62s, .62s, .28s, .3s; }
+#pip-tour-bubble.landing { animation: pt-land .46s cubic-bezier(.2,1.3,.3,1); }
+@keyframes pt-land { 0% { transform: scale(1.02, .965); } 55% { transform: scale(.99, 1.012); } 100% { transform: none; } }
 
-.pt-progress { position: absolute; left: 0; top: 0; right: 0; height: 4px; border-radius: var(--m3-shape-xl) var(--m3-shape-xl) 0 0; overflow: hidden; background: var(--m3-outline-variant); }
-.pt-progress span { display: block; height: 100%; width: 0; border-radius: 0 999px 999px 0;
+/* Pointer tail aimed at the spotlighted thing. */
+.pt-tail {
+  position: absolute; top: -7px; left: 50%; width: 14px; height: 14px; z-index: 0;
+  background: var(--m3-surface-container-high);
+  transform: translateX(-50%) rotate(45deg); border-radius: 3px 0 0 0;
+  transition: left .62s cubic-bezier(.2,1.12,.3,1);
+}
+#pip-tour-bubble.above .pt-tail { top: auto; bottom: -7px; border-radius: 0 0 3px 0; }
+
+/* The track is a full-card clip layer that inherits the card's radius, so the 4px band
+   at the top bends with the rounded corners instead of poking out as a flat strip. */
+.pt-progress { position: absolute; inset: 0; z-index: 1; border-radius: inherit; overflow: hidden; pointer-events: none; }
+.pt-progress::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--m3-outline-variant); }
+.pt-progress span { position: absolute; left: 0; top: 0; display: block; height: 4px; width: 0; border-radius: 0 999px 999px 0;
   background: linear-gradient(90deg, color-mix(in srgb, var(--m3-primary) 70%, #8fb6ff), var(--m3-primary));
-  transition: width var(--m3-dur-long) var(--m3-ease-emph); }
+  transition: width var(--m3-dur-long) var(--m3-ease-emph); overflow: hidden; }
+.pt-progress span::after {
+  content: ''; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
+  animation: pt-shimmer 2.2s ease-in-out infinite;
+}
+@keyframes pt-shimmer { 0% { transform: translateX(-120%); } 60%, 100% { transform: translateX(320%); } }
+
+.pt-content { position: relative; z-index: 1; }
+.pt-content.swap > * { animation: pt-rise .52s cubic-bezier(.2,1.1,.3,1) both; }
+.pt-content.swap > :nth-child(2) { animation-delay: .06s; }
+.pt-content.swap > :nth-child(3) { animation-delay: .12s; }
+.pt-content.swap > :nth-child(4) { animation-delay: .18s; }
+@keyframes pt-rise { from { opacity: 0; transform: translate(var(--from, 14px), 6px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
 
 #pip-tour-bubble .pt-step { font: 600 11px var(--m3-font); letter-spacing: .06em; text-transform: uppercase; color: var(--m3-primary); margin: 0 0 8px; }
 #pip-tour-bubble h3 { font: 600 24px/1.25 var(--m3-font-brand); letter-spacing: -.01em; margin: 0 0 8px; color: var(--m3-on-surface); }
 #pip-tour-bubble p { font: 400 14px/1.5 var(--m3-font); letter-spacing: .015em; color: var(--m3-on-surface-variant); margin: 0; min-height: 44px; }
+#pip-tour-bubble.typing p::after {
+  content: ''; display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -2px;
+  background: var(--m3-primary); border-radius: 1px; animation: pt-caret .8s steps(1) infinite;
+}
+@keyframes pt-caret { 50% { opacity: 0; } }
 
 .pt-keys { display: none; align-items: center; gap: 14px; margin: 14px 0 2px; }
 .pt-keys.show { display: flex; }
+.pt-keys .m3-key { transition: transform .16s cubic-bezier(.34,1.56,.64,1), box-shadow .16s; }
+.pt-keys .m3-key.down { transform: translateY(2px) scale(.96); }
 .pt-keys .pt-plus { font: 600 20px var(--m3-font); color: var(--m3-on-surface-variant); }
 .pt-keys .pt-hint { margin-left: auto; font: 600 12px var(--m3-font); color: var(--m3-on-surface-variant); transition: color .2s; }
 .pt-keys.live .pt-hint { color: var(--m3-primary); }
 
 .pt-foot { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.pt-foot .m3-btn { transition: transform .16s cubic-bezier(.34,1.56,.64,1), filter .16s; }
+.pt-foot .m3-btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
+.pt-foot .m3-btn:active { transform: scale(.94); }
 .pt-dots { display: flex; gap: 6px; margin-right: auto; }
-.pt-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--m3-outline-variant); transition: background var(--m3-dur-short), width var(--m3-dur-short); }
+.pt-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--m3-outline-variant); transition: background var(--m3-dur-short), width .38s cubic-bezier(.2,1.3,.3,1); }
 .pt-dot.seen { background: color-mix(in srgb, var(--m3-primary) 55%, transparent); }
 .pt-dot.on { background: var(--m3-primary); width: 20px; }
-.pt-skip { position: absolute; top: 18px; right: 18px; background: none; border: 0; color: var(--m3-on-surface-variant); font: 600 12px var(--m3-font); cursor: pointer; padding: 4px 8px; border-radius: var(--m3-shape-full); transition: background .15s, color .15s; }
+.pt-skip { position: absolute; top: 18px; right: 18px; z-index: 2; background: none; border: 0; color: var(--m3-on-surface-variant); font: 600 12px var(--m3-font); cursor: pointer; padding: 4px 8px; border-radius: var(--m3-shape-full); transition: background .15s, color .15s; }
 .pt-skip:hover { color: var(--m3-on-surface); background: color-mix(in srgb, var(--m3-on-surface) 8%, transparent); }
 
 @media (prefers-reduced-motion: reduce) {
-  #pip-tour-scrim, #pip-tour-pip, #pip-tour-bubble, .pip-tour-anim, .pip-tour-lit, .pt-progress span { transition: none !important; }
-  #pip-tour-pip.hop, #pip-tour-pip.listening, #pip-tour-pip.talking, #pip-tour-pip.wiggle, #pip-tour-pip.cheer, .pt-conf { animation: none; }
+  #pip-tour-scrim, .pt-spot, .pt-ring, #pip-tour-pip, #pip-tour-bubble, .pt-tail, .pip-tour-anim, .pt-progress span { transition: none !important; }
+  .pt-ring, .pt-ring::after, .pip-tour-lit, .pt-progress span::after, .pt-content.swap > *, #pip-tour-bubble.landing,
+  #pip-tour-pip .pt-pip-img, #pip-tour-pip.hop, #pip-tour-pip.listening, #pip-tour-pip.talking .pt-pip-img,
+  #pip-tour-pip.wiggle, #pip-tour-pip.cheer, .pt-conf { animation: none !important; }
+  #pip-tour-pip.moving, #pip-tour-bubble.moving { transform: none; }
   .pt-conf { display: none; }
 }
