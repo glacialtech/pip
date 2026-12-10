@@ -26,7 +26,7 @@
       try {
         const rows = isVoice ? await api.listSpeechVoices(slot(kind)) : await api.listSpeechModels(kind, slot(kind));
         choices(rows, el(isVoice ? 'tts_voice' : kind + '_model'), listId, chipsId);
-        status.textContent = rows.length ? `Found ${rows.length} ${isVoice ? 'voices' : 'models'}. Pick one, then Save${isVoice ? ' and play a sample.' : '. The selected model downloads on first use.'}` : 'This server returned no choices.';
+        status.textContent = rows.length ? `Found ${rows.length} ${isVoice ? 'voices' : 'models'}. Pick one, then Save${isVoice ? ' and play a sample.' : '. The selected model downloads on first use.'}` : `This endpoint returned no ${isVoice ? 'voices' : 'models'}. Check the endpoint URL and API key, or type a ${isVoice ? 'voice' : 'model'} name.`;
       } catch (error) { status.textContent = error.message || String(error); }
       finally { button.disabled = false; button.textContent = 'Fetch'; }
     };

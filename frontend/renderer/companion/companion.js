@@ -175,22 +175,10 @@ function observeCursorShake(x) {
   shake.anchorX = x;
 }
 
-let surgeTimer = null;
 function pulseControlGlow(xFrac, yFrac, colorHex) {
   const ctrlEl = $('control');
   if (!ctrlEl) return;
   if (colorHex) ctrlEl.style.setProperty('--ctrl-color', colorHex);
-  if (typeof xFrac === 'number' && isFinite(xFrac)) {
-    const pctX = xFrac <= 1 && xFrac >= 0 ? Math.round(xFrac * 100) : Math.round((xFrac / Math.max(1, innerWidth)) * 100);
-    ctrlEl.style.setProperty('--focus-x', `${Math.max(5, Math.min(95, pctX))}%`);
-  }
-  if (typeof yFrac === 'number' && isFinite(yFrac)) {
-    const pctY = yFrac <= 1 && yFrac >= 0 ? Math.round(yFrac * 100) : Math.round((yFrac / Math.max(1, innerHeight)) * 100);
-    ctrlEl.style.setProperty('--focus-y', `${Math.max(5, Math.min(95, pctY))}%`);
-  }
-  ctrlEl.classList.add('surge');
-  clearTimeout(surgeTimer);
-  surgeTimer = setTimeout(() => ctrlEl.classList.remove('surge'), 520);
 }
 
 if (g) {
@@ -198,11 +186,6 @@ if (g) {
   g.onSettingsChanged?.(applySettings);
   g.onCursorPos((p) => {
     mascot.cursor.x = p.x; mascot.cursor.y = p.y; observeCursorShake(p.x);
-    const ctrlEl = $('control');
-    if (ctrlEl && ctrlEl.classList.contains('on')) {
-      ctrlEl.style.setProperty('--focus-x', `${Math.round((p.x / Math.max(1, innerWidth)) * 100)}%`);
-      ctrlEl.style.setProperty('--focus-y', `${Math.round((p.y / Math.max(1, innerHeight)) * 100)}%`);
-    }
     if (mascot.mode === 'cursor') wake();
   });
   g.onState(applyState); g.getState().then(applyState).catch(() => {});
@@ -219,7 +202,6 @@ if (g) {
     if (color) ctrlEl.style.setProperty('--ctrl-color', color);
     else if (!on) {
       ctrlEl.style.removeProperty('--ctrl-color');
-      ctrlEl.classList.remove('surge');
       clearAllCrewActors();
       scheduleDock();
     }
@@ -443,6 +425,7 @@ function runDraw(rawCmds) {
   clearTimeout(dockTimer);
   Earcons?.play('sketch');
   const t0 = now();
+  const reducedMotion = motionPreference.matches;
   let delay = 0;
   let customHoldMs = 0;
   cmds.forEach((c, i) => {
@@ -450,8 +433,8 @@ function runDraw(rawCmds) {
     const s = buildShape(c, drawSeq + i);
     if (!s) return;
     s.start = t0 + delay;
-    s.drawDur = s.type === 'text' || s.type === 'ring' ? 320 : 500;
-    delay += s.drawDur * 0.72 + 80;
+    s.drawDur = reducedMotion ? 0 : s.type === 'text' || s.type === 'ring' ? 320 : 500;
+    if (!reducedMotion) delay += s.drawDur * 0.72 + 80;
     shapes.push(s);
   });
   drawSeq += cmds.length;
@@ -600,7 +583,9 @@ function buildPathGeo(pts) {
   return geo;
 }
 
-function strokePath(pts, upto, width, color, alpha) {
+const CASING = 'rgba(10, 11, 16, 0.88)';
+
+function strokePath(pts, upto, width, color, alpha, casing = false) {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
@@ -646,6 +631,14 @@ function strokePath(pts, upto, width, color, alpha) {
     const lastPt = active[active.length - 1];
     ctx.lineTo(lastPt[0], lastPt[1]);
   }
+  if (casing) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = CASING;
+    ctx.lineWidth = width + 3;
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.stroke();
   return [tipX, tipY];
 }
@@ -653,25 +646,38 @@ function strokePath(pts, upto, width, color, alpha) {
 let raf = 0, lastFrame = 0, canvasDirty = false;
 function wake() { if (!raf) { lastFrame = 0; raf = requestAnimationFrame(draw); } }
 
-function drawPillLabel(x, y, text, alpha, palette = PALETTES.blue, fontSize = 14) {
+function drawPillLabel(x, y, text, alpha, palette = PALETTES.blue, fontSize = 14, ring = null) {
   if (!text) return;
   ctx.save();
   ctx.font = `600 ${fontSize}px ${FONT_FAMILY}`;
-  const metrics = ctx.measureText(text);
   const padX = 11, padY = 5;
-  const w = metrics.width + padX * 2;
+  const maxText = Math.max(40, Math.min(360, innerWidth - 24) - padX * 2);
+  let label = String(text);
+  if (ctx.measureText(label).width > maxText) {
+    while (label.length > 1 && ctx.measureText(label + '…').width > maxText) label = label.slice(0, -1);
+    label = label.trimEnd() + '…';
+  }
+  const w = ctx.measureText(label).width + padX * 2;
   const h = fontSize + padY * 2;
-  const rx = Math.round(x - w / 2);
-  const ry = Math.round(y - h / 2);
+  let cx = x;
+  if (ring) {
+    // Sit beside the ring instead of on top of it; flip left near the right edge.
+    cx = ring.x + ring.r + 14 + w / 2;
+    if (cx + w / 2 > innerWidth - 12) cx = ring.x - ring.r - 14 - w / 2;
+  }
+  const rx = Math.max(12, Math.min(innerWidth - w - 12, Math.round(cx - w / 2)));
+  const ry = Math.max(12, Math.min(innerHeight - h - 12, Math.round(y - h / 2)));
 
   ctx.globalAlpha = alpha * 0.95;
   ctx.fillStyle = 'rgba(15, 18, 26, 0.94)';
-  ctx.shadowColor = palette.glow || 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 12;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
   roundRect(ctx, rx, ry, w, h, 8);
   ctx.fill();
 
   ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.strokeStyle = palette.stroke || 'rgba(255,255,255,0.2)';
   ctx.lineWidth = 1.3;
   ctx.stroke();
@@ -679,7 +685,7 @@ function drawPillLabel(x, y, text, alpha, palette = PALETTES.blue, fontSize = 14
   ctx.fillStyle = palette.text || '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x, y + 0.5);
+  ctx.fillText(label, rx + w / 2, ry + h / 2 + 0.5);
   ctx.restore();
 }
 
@@ -688,10 +694,7 @@ function drawStraightArrow(a, b, hasHead, drawP, alpha, palette, label = '', cac
   const ang = Math.atan2(dy, dx);
   const pts = cachedPts || handLinePts(a[0], a[1], b[0], b[1], 16);
 
-  ctx.shadowColor = palette.glow || 'rgba(59, 130, 246, 0.4)';
-  ctx.shadowBlur = 8;
-  const tip = strokePath(pts, drawP, 3.4, palette.stroke, alpha);
-  ctx.shadowBlur = 0;
+  const tip = strokePath(pts, drawP, 3.4, palette.stroke, alpha, true);
 
   if (hasHead && drawP >= 0.8) {
     const finP = Math.max(0, Math.min(1, (drawP - 0.8) / 0.2));
@@ -705,6 +708,11 @@ function drawStraightArrow(a, b, hasHead, drawP, alpha, palette, label = '', cac
     ctx.moveTo(b[0] - L * Math.cos(ang - spread), b[1] - L * Math.sin(ang - spread));
     ctx.lineTo(b[0], b[1]);
     ctx.lineTo(b[0] - L * Math.cos(ang + spread), b[1] - L * Math.sin(ang + spread));
+    ctx.strokeStyle = CASING;
+    ctx.lineWidth = 6.2;
+    ctx.stroke();
+    ctx.strokeStyle = palette.stroke;
+    ctx.lineWidth = 3.2;
     ctx.stroke();
   }
 
@@ -734,7 +742,7 @@ function draw() {
 
   for (let i = shapes.length - 1; i >= 0; i--) {
     const s = shapes[i];
-    if (t > s.holdUntil && 1 - (t - s.holdUntil) / s.fadeDur <= 0) {
+    if (t > s.holdUntil && (motionPreference.matches || 1 - (t - s.holdUntil) / s.fadeDur <= 0)) {
       shapes.splice(i, 1);
     }
   }
@@ -744,38 +752,43 @@ function draw() {
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i];
     try {
-      const drawP = ease((t - s.start) / s.drawDur);
+      const reducedMotion = motionPreference.matches;
+      const drawP = reducedMotion ? 1 : ease((t - s.start) / s.drawDur);
       let alpha = 1;
       if (t < s.start) continue;
-      if (t > s.holdUntil) alpha = 1 - (t - s.holdUntil) / s.fadeDur;
+      if (t > s.holdUntil) alpha = reducedMotion ? 0 : 1 - (t - s.holdUntil) / s.fadeDur;
       if (alpha <= 0) continue;
-      const appear = Math.min(1, (t - s.start) / 140);
+      const appear = reducedMotion ? 1 : Math.min(1, (t - s.start) / 140);
       const a = alpha * appear;
 
       if (s.type === 'highlight') {
         ctx.save();
         const tip = strokePath(s.pts, drawP, s.thickness, s.palette.fill || 'rgba(234, 179, 8, 0.35)', a * 0.95);
+        if (!s.underPts) s.underPts = s.pts.map((p) => [p[0], p[1] + s.thickness / 2]);
+        strokePath(s.underPts, drawP, 2.5, s.palette.stroke || '#eab308', a, true);
         if (drawP < 0.99) activeTip = tip;
         ctx.restore();
         continue;
       }
 
       if (s.type === 'ring') {
-        const cycle = ((t - s.start) % 1400) / 1400;
+        const cycle = reducedMotion ? 0 : ((t - s.start) % 1400) / 1400;
         const ringColor = s.palette.stroke || '#4c8dff';
         ctx.save();
-        ctx.globalAlpha = a * (1 - cycle) * 0.65;
-        ctx.strokeStyle = ringColor; ctx.lineWidth = 2.4;
-        ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (1 + 0.65 * cycle), 0, Math.PI * 2); ctx.stroke();
+        if (!reducedMotion) {
+          ctx.globalAlpha = a * (1 - cycle) * 0.65;
+          ctx.strokeStyle = ringColor; ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (1 + 0.65 * cycle), 0, Math.PI * 2); ctx.stroke();
+        }
 
-        ctx.globalAlpha = a; ctx.strokeStyle = ringColor; ctx.lineWidth = 3.2;
-        ctx.shadowColor = s.palette.glow || ringColor; ctx.shadowBlur = 10;
-        ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (0.7 + 0.3 * drawP), 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = a;
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r * (0.7 + 0.3 * drawP), 0, Math.PI * 2);
+        ctx.strokeStyle = CASING; ctx.lineWidth = 6.2; ctx.stroke();
+        ctx.strokeStyle = ringColor; ctx.lineWidth = 3.2; ctx.stroke();
         ctx.restore();
 
         if (s.label) {
-          const lx = Math.min(innerWidth - 180, Math.max(14, s.x + s.r + 14));
-          drawPillLabel(lx, Math.max(24, s.y + 5), s.label, a, s.palette);
+          drawPillLabel(s.x, s.y, s.label, a, s.palette, 14, { x: s.x, r: s.r });
         }
         if (drawP < 0.99) activeTip = [s.x + Math.cos(drawP * Math.PI * 2) * s.r, s.y + Math.sin(drawP * Math.PI * 2) * s.r];
         continue;
@@ -808,10 +821,7 @@ function draw() {
           ctx.restore();
         }
 
-        ctx.shadowColor = s.palette.glow || 'rgba(59, 130, 246, 0.4)';
-        ctx.shadowBlur = 8;
-        const tip = strokePath(s.pts, drawP, s.lineWidth || 3.2, s.palette.stroke, a);
-        ctx.shadowBlur = 0;
+        const tip = strokePath(s.pts, drawP, s.lineWidth || 3.2, s.palette.stroke, a, true);
         if (drawP < 0.99) activeTip = tip;
 
         if (s.label && drawP >= 0.6) {
@@ -839,10 +849,7 @@ function draw() {
           ctx.restore();
         }
 
-        ctx.shadowColor = s.palette.glow || 'rgba(168, 85, 247, 0.4)';
-        ctx.shadowBlur = 8;
-        const tip = strokePath(s.pts, drawP, s.lineWidth || 3.2, s.palette.stroke, a);
-        ctx.shadowBlur = 0;
+        const tip = strokePath(s.pts, drawP, s.lineWidth || 3.2, s.palette.stroke, a, true);
         if (drawP < 0.99) activeTip = tip;
 
         if (s.label && drawP >= 0.6) {
@@ -863,7 +870,23 @@ function draw() {
   ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   const moving = moveMascot(t, dt);
   const crewMoving = moveCrew(t, dt);
-  if (moving || crewMoving || shapes.length || canvasDirty) raf = requestAnimationFrame(draw);
+  // Under reduced motion the shapes are a static frame, so they need no per-frame redraw.
+  const shapesAnimating = shapes.length > 0 && !motionPreference.matches;
+  if (moving || crewMoving || shapesAnimating || (canvasDirty && !shapes.length)) {
+    raf = requestAnimationFrame(draw);
+    return;
+  }
+  // Nothing is moving: wake once when the next shape or crew card expires.
+  let next = Infinity;
+  for (const s of shapes) next = Math.min(next, s.start > t ? s.start : s.holdUntil);
+  for (const actor of crewActors.values()) next = Math.min(next, actor.activeUntil);
+  if (next < Infinity) wakeAt(next - t + 20);
+}
+
+let wakeTimer = 0;
+function wakeAt(ms) {
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(wake, Math.max(0, ms));
 }
 
 function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
@@ -885,7 +908,7 @@ function moveMascot(t, dt) {
     mascot.ty = mascot.cursor.y + 6;
   }
   const tau = mascot.mode === 'point' || mascot.mode === 'docked' ? 115 : 38;
-  const k = 1 - Math.exp(-dt / tau);
+  const k = motionPreference.matches ? 1 : 1 - Math.exp(-dt / tau);
   mascot.x += (mascot.tx - mascot.x) * k; mascot.y += (mascot.ty - mascot.y) * k;
   const settled = Math.abs(mascot.tx - mascot.x) < 0.4 && Math.abs(mascot.ty - mascot.y) < 0.4;
   if (settled) { mascot.x = mascot.tx; mascot.y = mascot.ty; }
@@ -946,7 +969,7 @@ function ensureCrewActor(key, meta = {}, idx = 0) {
     wrap.className = 'crew-mascot-wrap';
     const img = document.createElement('img');
     img.className = 'crew-mascot';
-    img.src = FALLBACK_MASCOT_SRC;
+    img.src = M?.forState?.('working')?.src || FALLBACK_MASCOT_SRC;
     img.alt = '';
     img.draggable = false;
     wrap.appendChild(img);
@@ -955,13 +978,11 @@ function ensureCrewActor(key, meta = {}, idx = 0) {
     pill.className = 'crew-pill';
     const top = document.createElement('div');
     top.className = 'crew-pill-top';
-    const dot = document.createElement('span');
-    dot.className = 'crew-dot';
     const nameEl = document.createElement('span');
     nameEl.className = 'crew-name';
     const provEl = document.createElement('span');
     provEl.className = 'crew-provider';
-    top.append(dot, nameEl, provEl);
+    top.append(nameEl, provEl);
 
     const sayEl = document.createElement('div');
     sayEl.className = 'crew-say';
@@ -1069,19 +1090,21 @@ function moveCrew(t, dt) {
       removeCrewActor(key);
       continue;
     }
-    const k = 1 - Math.exp(-dt / 85);
+    const k = reducedMotion ? 1 : 1 - Math.exp(-dt / 85);
     actor.x += (actor.tx - actor.x) * k;
     actor.y += (actor.ty - actor.y) * k;
     const settled = Math.abs(actor.tx - actor.x) < 0.6 && Math.abs(actor.ty - actor.y) < 0.6;
     if (settled) { actor.x = actor.tx; actor.y = actor.ty; }
-    const bob = !reducedMotion ? Math.sin(t / 460 + actor.waypointIdx) * 2.5 : 0;
+    const bobbing = !reducedMotion && actor.state === 'working';
+    const bob = bobbing ? Math.sin(t / 460 + actor.waypointIdx) * 2.5 : 0;
     const flip = actor.x > innerWidth * 0.62;
     actor.el.classList.toggle('flip', flip);
-    const x = Math.max(14, Math.min(innerWidth - 280, actor.x));
+    const actorW = actor.el.offsetWidth || 306;
+    const x = Math.max(14, Math.min(innerWidth - actorW - 14, actor.x));
     const y = Math.max(48, Math.min(innerHeight - 96, actor.y + bob));
     const tf = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
     if (tf !== actor.lastTf) { actor.lastTf = tf; actor.el.style.transform = tf; }
-    anyActive = true;
+    if (!settled || bobbing) anyActive = true;
   }
   return anyActive;
 }

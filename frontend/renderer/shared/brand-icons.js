@@ -1,5 +1,4 @@
-// Auto-generated official brand logo registry for Pip integrations (Notch + Settings).
-// Every logo is the real original brand logo fetched from logos.composio.dev and bundled offline.
+// Auto-generated brand logo map, fetched from logos.composio.dev and bundled offline (used by the notch and settings).
 (function () {
   'use strict';
 

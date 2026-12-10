@@ -6,20 +6,31 @@ const penTip = document.getElementById('penTip');
 const boardTitle = document.getElementById('boardTitle');
 const closeBtn = document.getElementById('closeBoard');
 const clearBtn = document.getElementById('clearBoard');
+const boardStatus = document.getElementById('boardStatus');
+const boardSummary = document.getElementById('boardSummary');
+const DEFAULT_TITLE = 'how pip explains';
+const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+const prefersReducedMotion = () => Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+
+function setStatus(message) {
+  if (!boardStatus) return;
+  boardStatus.textContent = message || '';
+  boardStatus.hidden = !message;
+}
 
 let W = 0, H = 0, dpr = 1;
 const FONT_FAMILY = '"Shantell Sans", "Comic Neue", "Patrick Hand", "Comic Sans MS", cursive, sans-serif';
 
 const PALETTES = {
-  blue:   { stroke: '#3b82f6', fill: 'rgba(191, 219, 254, 0.48)', text: '#1e3a8a' },
-  coral:  { stroke: '#ef4444', fill: 'rgba(254, 202, 202, 0.52)', text: '#991b1b' },
-  red:    { stroke: '#ef4444', fill: 'rgba(254, 202, 202, 0.52)', text: '#991b1b' },
-  peach:  { stroke: '#f97316', fill: 'rgba(254, 215, 170, 0.50)', text: '#9a3412' },
-  purple: { stroke: '#9333ea', fill: 'rgba(233, 213, 255, 0.65)', text: '#581c87' },
-  orange: { stroke: '#ea580c', fill: 'rgba(254, 215, 170, 0.52)', text: '#9a3412' },
-  green:  { stroke: '#16a34a', fill: 'rgba(187, 247, 208, 0.48)', text: '#14532d' },
-  yellow: { stroke: '#ca8a04', fill: 'rgba(254, 240, 138, 0.55)', text: '#713f12' },
-  grey:   { stroke: '#6b7280', fill: 'rgba(229, 231, 235, 0.55)', text: '#374151' },
+  blue:   { stroke: '#2563eb', fill: 'rgba(191, 219, 254, 0.48)', text: '#1e3a8a' },
+  coral:  { stroke: '#b91c1c', fill: 'rgba(254, 202, 202, 0.52)', text: '#7f1d1d' },
+  red:    { stroke: '#b91c1c', fill: 'rgba(254, 202, 202, 0.52)', text: '#7f1d1d' },
+  peach:  { stroke: '#c2410c', fill: 'rgba(254, 215, 170, 0.50)', text: '#7c2d12' },
+  purple: { stroke: '#7e22ce', fill: 'rgba(233, 213, 255, 0.65)', text: '#581c87' },
+  orange: { stroke: '#c2410c', fill: 'rgba(254, 215, 170, 0.52)', text: '#7c2d12' },
+  green:  { stroke: '#15803d', fill: 'rgba(187, 247, 208, 0.48)', text: '#14532d' },
+  yellow: { stroke: '#854d0e', fill: 'rgba(254, 240, 138, 0.55)', text: '#713f12' },
+  grey:   { stroke: '#4b5563', fill: 'rgba(229, 231, 235, 0.55)', text: '#374151' },
   dark:   { stroke: '#27272a', fill: 'rgba(228, 228, 231, 0.45)', text: '#18181b' }
 };
 
@@ -758,14 +769,35 @@ function extendHoldForHover() {
 document.addEventListener('pointerenter', () => { isBoardHovered = true; extendHoldForHover(); });
 document.addEventListener('pointermove', () => { isBoardHovered = true; extendHoldForHover(); });
 document.addEventListener('pointerleave', () => { isBoardHovered = false; });
+// Keyboard path for the same hold: focusing a header button or pressing a key keeps the diagram up.
+document.addEventListener('focusin', () => { extendHoldForHover(); });
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') extendHoldForHover(); });
+
+function describeShapes(list) {
+  const parts = [];
+  for (const s of list) {
+    if (s.label) parts.push(String(s.label));
+    else if (s.text) parts.push(String(s.text));
+    if (Array.isArray(s.texts)) for (const tx of s.texts) if (tx && tx.text) parts.push(String(tx.text));
+    if (s.say) parts.push(String(s.say));
+  }
+  return parts.join('. ').slice(0, 600);
+}
+
+function showDrawError() {
+  shapes.length = 0;
+  ctx.clearRect(0, 0, W, H);
+  updatePenTip(0, 0, false);
+  setStatus("Pip could not draw this one because the sketch had no shapes it could read. Ask Pip to sketch it again, or close the whiteboard.");
+}
 
 function runDraw(rawCmds) {
-  if (!Array.isArray(rawCmds) || !rawCmds.length) return;
+  if (!Array.isArray(rawCmds) || !rawCmds.length) { showDrawError(); return; }
   clearHoldTimer();
   resize();
 
   const cmds = normalizeDiagramCommands(rawCmds);
-  if (!cmds.length) return;
+  if (!cmds.length) { showDrawError(); return; }
 
   const titleCmd = cmds.find((c) => c.title || c.say);
   if (titleCmd && boardTitle) {
@@ -775,17 +807,32 @@ function runDraw(rawCmds) {
 
   const nextShapes = [];
   const t0 = now();
+  const reducedMotion = prefersReducedMotion();
   let delay = 0;
   for (let i = 0; i < cmds.length; i++) {
     const s = buildShape(cmds[i], i);
     if (!s) continue;
     if (cmds[i].say) s.say = String(cmds[i].say).slice(0, 140);
-    s.start = t0 + delay;
-    s.drawDur = s.type === 'text' ? 320 : s.type === 'table' ? 850 : 460;
-    delay += s.drawDur * 0.72 + 70;
+    s.start = delay;
+    s.drawDur = reducedMotion ? 0 : s.type === 'text' ? 320 : s.type === 'table' ? 850 : 460;
+    if (!reducedMotion) delay += s.drawDur * 0.72 + 70;
     nextShapes.push(s);
   }
-  if (!nextShapes.length) return;
+  if (!nextShapes.length) { showDrawError(); return; }
+
+  // Keep the whole sketch-in under ~4.5s so big diagrams do not animate for long stretches.
+  const last0 = nextShapes[nextShapes.length - 1];
+  const total = last0.start + last0.drawDur;
+  const squeeze = total > 4500 ? 4500 / total : 1;
+  for (const s of nextShapes) {
+    s.start = t0 + s.start * squeeze;
+    s.drawDur *= squeeze;
+  }
+
+  setStatus('');
+  const summary = describeShapes(nextShapes);
+  if (boardSummary) boardSummary.textContent = summary;
+  canvas.setAttribute('aria-label', `Pip's whiteboard: ${boardTitle ? boardTitle.textContent : DEFAULT_TITLE}`);
 
   shapes.length = 0;
   shapes.push(...nextShapes);
@@ -881,7 +928,7 @@ function drawArrowhead(a, b, color, alpha, drawP) {
   return b;
 }
 
-function drawText(text, cx, cy, maxW, color, alpha, fontSize = 18, isTitle = false, cacheTarget = null) {
+function drawText(text, cx, cy, maxW, color, alpha, fontSize = 18, isTitle = false, cacheTarget = null, clampEdge = false) {
   let str = String(text == null ? '' : text);
   const key = `${W}|${Math.round(maxW)}|${fontSize}|${isTitle ? 1 : 0}|${str}`;
   let fit = cacheTarget && cacheTarget._textFit && cacheTarget._textFit.key === key ? cacheTarget._textFit : null;
@@ -906,6 +953,11 @@ function drawText(text, cx, cy, maxW, color, alpha, fontSize = 18, isTitle = fal
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
+  if (clampEdge) {
+    // Keep edge-anchored text inside the canvas instead of clipping it off the side.
+    cx = Math.max(fit.width / 2 + 16, Math.min(W - fit.width / 2 - 16, cx));
+    if (cacheTarget) cacheTarget._drawX = cx;
+  }
   ctx.fillText(fit.str, cx, cy);
   return fit.width;
 }
@@ -967,6 +1019,13 @@ function drawBoxText(text, x0, y0, ww, hh, color, alpha, baseFontSize = 16, cach
     });
 
     const lineHeight = Math.round(chosenSize * 1.26);
+    const maxLines = Math.max(1, Math.floor(maxH / lineHeight));
+    if (bestLines.length > maxLines) {
+      bestLines = bestLines.slice(0, maxLines);
+      let lastLine = bestLines[maxLines - 1].replace(/…$/, '');
+      while (lastLine.length > 1 && ctx.measureText(lastLine + '…').width > maxW) lastLine = lastLine.slice(0, -1);
+      bestLines[maxLines - 1] = lastLine + '…';
+    }
     layout = { key, font, bestLines, lineHeight };
     if (cacheTarget) cacheTarget._boxLayout = layout;
   }
@@ -974,6 +1033,9 @@ function drawBoxText(text, x0, y0, ww, hh, color, alpha, baseFontSize = 16, cach
   const startY = y0 + hh / 2 - ((layout.bestLines.length - 1) * layout.lineHeight) / 2;
 
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, ww, hh);
+  ctx.clip();
   ctx.font = layout.font;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
@@ -991,8 +1053,8 @@ function drawArrowLabel(text, midX, midY, ang, palette, alpha, shape) {
   let nx = -Math.sin(ang);
   let ny = Math.cos(ang);
   if (ny > 0) { nx = -nx; ny = -ny; }
-  const lx = midX + nx * 14;
-  const ly = midY + ny * 14;
+  let lx = midX + nx * 14;
+  let ly = midY + ny * 14;
   const maxW = Math.max(80, W - 40);
   const key = `${W}|${Math.round(maxW)}|14|${text}`;
   let fit = shape && shape._arrowFit && shape._arrowFit.key === key ? shape._arrowFit : null;
@@ -1017,6 +1079,8 @@ function drawArrowLabel(text, midX, midY, ang, palette, alpha, shape) {
   const padX = 8, padY = 4;
   const pw = fit.tw + padX * 2;
   const ph = fit.size + padY * 2;
+  lx = Math.max(pw / 2 + 8, Math.min(W - pw / 2 - 8, lx));
+  ly = Math.max(ph / 2 + 8, Math.min(H - ph / 2 - 8, ly));
   ctx.save();
   ctx.globalAlpha = alpha * 0.94;
   ctx.fillStyle = 'rgba(252, 250, 245, 0.92)';
@@ -1044,6 +1108,10 @@ function drawCaption(text, alpha) {
   while (size > 10 && ctx.measureText(text).width > maxW) {
     size -= 1;
     ctx.font = `600 ${size}px ${FONT_FAMILY}`;
+  }
+  if (ctx.measureText(text).width > maxW) {
+    while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+    text += '…';
   }
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.textAlign = 'center';
@@ -1089,6 +1157,8 @@ function draw() {
   const t = now();
   const dt = lastFrameT ? Math.min(64, Math.max(4, t - lastFrameT)) : 16;
   lastFrameT = t;
+  const reduced = prefersReducedMotion();
+  let drawn = 0, failed = 0;
 
   if (shapes.length || canvasDirty) {
     ctx.clearRect(0, 0, W, H);
@@ -1098,7 +1168,7 @@ function draw() {
   for (let i = shapes.length - 1; i >= 0; i--) {
     const s = shapes[i];
     if (t > s.holdUntil) {
-      const alpha = 1 - (t - s.holdUntil) / s.fadeDur;
+      const alpha = reduced ? 0 : 1 - (t - s.holdUntil) / s.fadeDur;
       if (alpha <= 0) shapes.splice(i, 1);
     }
   }
@@ -1116,18 +1186,19 @@ function draw() {
 
     let alpha = 1;
     if (t > s.holdUntil) {
-      alpha = 1 - (t - s.holdUntil) / s.fadeDur;
+      alpha = reduced ? 0 : 1 - (t - s.holdUntil) / s.fadeDur;
       hasAnimating = true;
     } else {
       nextWakeAt = Math.min(nextWakeAt, s.holdUntil);
     }
 
-    const entryA = Math.min(1, (t - s.start) / 120);
+    const entryA = reduced ? 1 : Math.min(1, (t - s.start) / 120);
     const effA = alpha * entryA;
-    const drawP = ease((t - s.start) / s.drawDur);
-    const isDrawing = t >= s.start && t < s.start + s.drawDur;
+    const drawP = s.drawDur > 0 ? ease((t - s.start) / s.drawDur) : 1;
+    const isDrawing = !reduced && t >= s.start && t < s.start + s.drawDur;
     if (isDrawing || entryA < 1) hasAnimating = true;
 
+    drawn++;
     try {
       if (s.type === 'highlight') {
         const tip = strokePath(s.pts, drawP, s.lineWidth, s.color, effA * 0.7, s.geo);
@@ -1288,11 +1359,20 @@ function draw() {
 
       if (s.type === 'text') {
         const textA = effA * Math.min(1, drawP * 1.5);
-        const tw = drawText(s.text, s.x, s.y, W - 40, s.palette.text, textA, s.size, s.size >= 22, s);
-        if (isDrawing) activeTip = [s.x + Math.min(tw * 0.5, W * 0.4), s.y];
+        const tw = drawText(s.text, s.x, s.y, W - 40, s.palette.text, textA, s.size, s.size >= 22, s, true);
+        const tx = s._drawX != null ? s._drawX : s.x;
+        if (isDrawing) activeTip = [tx + Math.min(tw * 0.5, W * 0.4), s.y];
         continue;
       }
-    } catch (_e) {}
+    } catch (e) {
+      failed++;
+      console.warn('board: shape failed to render', s.type, e);
+    }
+  }
+  if (drawn > 0 && failed === drawn) {
+    showDrawError();
+    canvasDirty = false;
+    return;
   }
 
   if (activeTip) {
@@ -1305,7 +1385,7 @@ function draw() {
   for (const s of shapes) {
     if (s.say && t >= s.start) {
       cap = s.say;
-      capA = t > s.holdUntil ? Math.max(0, 1 - (t - s.holdUntil) / s.fadeDur) : Math.min(1, (t - s.start) / 200);
+      capA = t > s.holdUntil ? Math.max(0, 1 - (t - s.holdUntil) / s.fadeDur) : reduced ? 1 : Math.min(1, (t - s.start) / 200);
     }
   }
   if (cap) drawCaption(cap, capA);
@@ -1324,27 +1404,38 @@ function draw() {
     lastFrameT = 0;
     ctx.clearRect(0, 0, W, H);
     updatePenTip(0, 0, false, dt);
+    setStatus("Waiting for Pip's sketch.");
     g.boardIdle?.();
   }
 }
 
-closeBtn?.addEventListener('click', () => {
+function resetBoard(statusMessage) {
   shapes.length = 0;
+  clearHoldTimer();
+  if (raf) { cancelAnimationFrame(raf); raf = 0; }
+  idleSent = true;
+  canvasDirty = false;
+  lastFrameT = 0;
+  ctx.clearRect(0, 0, W, H);
   updatePenTip(0, 0, false);
+  if (boardTitle) boardTitle.textContent = DEFAULT_TITLE;
+  if (boardSummary) boardSummary.textContent = '';
+  canvas.setAttribute('aria-label', "Pip's whiteboard drawing");
+  setStatus(statusMessage);
+}
+
+closeBtn?.addEventListener('click', () => {
+  resetBoard("Waiting for Pip's sketch.");
   g.boardIdle?.();
 });
 
 clearBtn?.addEventListener('click', () => {
-  shapes.length = 0;
-  ctx.clearRect(0, 0, W, H);
-  updatePenTip(0, 0, false);
-  g.boardIdle?.();
+  resetBoard('Board cleared. Ask Pip to sketch something new, or close the whiteboard.');
 });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    shapes.length = 0;
-    updatePenTip(0, 0, false);
+    resetBoard("Waiting for Pip's sketch.");
     g.boardIdle?.();
   }
 });

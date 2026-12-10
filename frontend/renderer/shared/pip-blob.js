@@ -11,9 +11,16 @@
   const clamp = (v, lo = 0, hi = 1) => (v < lo ? lo : v > hi ? hi : v);
   const r2 = (v) => Math.round(v * 100) / 100;
   const hexToRgb = (h) => { h = String(h).replace('#', ''); if (h.length === 3) h = h.split('').map((c) => c + c).join(''); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-  const rgbToHex = (r, g, b) => '#' + [r, g, b].map((x) => Math.round(clamp(x, 0, 255)).toString(16).padStart(2, '0')).join('');
-  function rgbToHsl(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b); let h = 0, s = 0; const l = (mx + mn) / 2; const d = mx - mn; if (d) { s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); if (mx === r) h = (g - b) / d + (g < b ? 6 : 0); else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h /= 6; } return [h, s, l]; }
-  function hslToRgb(h, s, l) { if (!s) return [l * 255, l * 255, l * 255]; const q = l < 0.5 ? l * (1 + s) : l + s - l * s; const p = 2 * l - q; const hk = (t) => { if (t < 0) t += 1; if (t > 1) t -= 1; if (t < 1 / 6) return p + (q - p) * 6 * t; if (t < 1 / 2) return q; if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6; return p; }; return [hk(h + 1 / 3) * 255, hk(h) * 255, hk(h - 1 / 3) * 255]; }
+  const luminance = (hex) => {
+    const c = hexToRgb(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  // Light eyes on dark ink, dark eyes once the ink is too light to reach 3:1 against them.
+  const eyeFor = (ink) => {
+    const a = luminance(ink);
+    const b = luminance('#f9f9f9');
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 3 ? '#f9f9f9' : '#0a0b10';
+  };
   const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
   const ANGLES = Array.from({ length: SAMPLES }, (_, i) => (i / SAMPLES) * TAU);
@@ -336,9 +343,10 @@
   }
 
   function createBlob(container, opts = {}) {
-    const ink = opts.ink || '#4c8dff';
-    let baseHsl = rgbToHsl.apply(null, hexToRgb(ink));
-    const paper = opts.paper || '#f9f9f9';
+    const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false, addEventListener() {} };
+    let ink = opts.ink || '#4c8dff';
+    const fixedPaper = Boolean(opts.paper);
+    const paper = opts.paper || eyeFor(ink);
     const size = opts.size || 220;
     const shapeHold = opts.shapeHoldMs != null ? opts.shapeHoldMs / 1000 : 2.6;
     const morphTime = opts.morphMs != null ? opts.morphMs / 1000 : 1.1;
@@ -347,7 +355,9 @@
     const follow = Boolean(opts.follow);
 
     const uid = 'pb' + Math.random().toString(36).slice(2, 8);
-    const svg = el('svg', { width: size, height: size, viewBox: `${-VB} ${-VB} ${VB * 2} ${VB * 2}`, role: 'img', 'aria-label': 'pip' });
+    const svgAttrs = { width: size, height: size, viewBox: `${-VB} ${-VB} ${VB * 2} ${VB * 2}`, 'aria-hidden': 'true', focusable: 'false' };
+    if (opts.ariaLabel) { svgAttrs.role = 'img'; svgAttrs['aria-label'] = opts.ariaLabel; delete svgAttrs['aria-hidden']; }
+    const svg = el('svg', svgAttrs);
     svg.style.overflow = 'visible';
     const defs = el('defs', {});
     const clip = el('clipPath', { id: uid, clipPathUnits: 'userSpaceOnUse' });
@@ -378,6 +388,8 @@
     let clock = 0;
     let last = 0;
     let raf = 0;
+    let running = opts.running !== false;
+    const looping = () => running && !motionPreference.matches;
 
     function setExpression(name) {
       const next = EXPRESSIONS[name];
@@ -385,8 +397,10 @@
       exprFrom = sampleExpression();
       exprTo = next;
       exprStart = clock;
+      if (motionPreference.matches) frame();
     }
     function sampleExpression() {
+      if (motionPreference.matches) return exprTo;
       const t = clamp((clock - exprStart) / exprTime);
       return blendExpression(exprFrom, exprTo, easeInOut(t));
     }
@@ -398,24 +412,27 @@
       shapeIndex = SHAPES.indexOf(s);
       morphStart = clock;
       holdUntil = Infinity;
+      if (motionPreference.matches) { curRadii.splice(0, curRadii.length, ...s.radii); frame(); }
     }
 
     function frame() {
-      const mt = clamp((clock - morphStart) / morphTime);
+      const mt = motionPreference.matches ? 1 : clamp((clock - morphStart) / morphTime);
       const me = easeInOut(mt);
       for (let i = 0; i < SAMPLES; i++) curRadii[i] = lerp(fromShape.radii[i], toShape.radii[i], me);
 
-      if (autoShapes && mt >= 1 && clock >= holdUntil) {
+      if (autoShapes && !motionPreference.matches && mt >= 1 && clock >= holdUntil) {
         fromShape = { radii: curRadii.slice() };
         shapeIndex = (shapeIndex + 1) % SHAPES.length;
         toShape = SHAPES[shapeIndex];
         morphStart = clock;
         holdUntil = Infinity;
-      } else if (autoShapes && mt >= 1 && holdUntil === Infinity) {
+      } else if (autoShapes && !motionPreference.matches && mt >= 1 && holdUntil === Infinity) {
         holdUntil = clock + shapeHold;
       }
 
-      const life = liveliness(clock);
+      const life = motionPreference.matches
+        ? { dYaw: 0, dPitch: 0, dRoll: 0, lid: 1, driftX: 0, driftY: 0, breath: 1 }
+        : liveliness(clock);
       const exprNow = sampleExpression();
       const gaze = {
         yaw: exprNow.gaze.yaw + life.dYaw,
@@ -437,9 +454,7 @@
       const bodyPath = closedPath(pts);
       body.setAttribute('d', bodyPath);
       clipPathEl.setAttribute('d', bodyPath);
-      const driftL = clamp(baseHsl[2] + Math.sin(clock / 2.4) * 0.11, 0.12, 0.9);
-      const rgb = hslToRgb(baseHsl[0], baseHsl[1], driftL);
-      body.setAttribute('fill', rgbToHex(rgb[0], rgb[1], rgb[2]));
+      body.setAttribute('fill', ink);
 
       const poses = eyePoses(gaze, R, exprNow.split);
       for (let i = 0; i < 2; i++) {
@@ -466,7 +481,7 @@
     }
 
     function tick(ms) {
-      raf = requestAnimationFrame(tick);
+      if (looping()) raf = requestAnimationFrame(tick);
       const dt = last ? Math.min((ms - last) / 1000, 0.064) : 0;
       last = ms;
       clock += dt;
@@ -483,8 +498,17 @@
     }
     if (follow) window.addEventListener('pointermove', onMove);
 
+    function restart() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      last = 0;
+      if (looping()) raf = requestAnimationFrame(tick);
+      else frame();
+    }
+
     frame();
-    raf = requestAnimationFrame(tick);
+    if (looping()) raf = requestAnimationFrame(tick);
+    motionPreference.addEventListener?.('change', restart);
 
     return {
       svg,
@@ -493,10 +517,21 @@
       shapes: SHAPES.map((s) => s.id),
       expressions: EXPRESSION_NAMES,
       setColors(nextInk, nextPaper) {
-        if (nextInk) baseHsl = rgbToHsl.apply(null, hexToRgb(nextInk));
+        if (nextInk) {
+          ink = nextInk;
+          body.setAttribute('fill', ink);
+          if (!nextPaper && !fixedPaper) eyeGroup.setAttribute('fill', eyeFor(ink));
+        }
         if (nextPaper) eyeGroup.setAttribute('fill', nextPaper);
       },
+      setRunning(on) {
+        if (running === Boolean(on)) return;
+        running = Boolean(on);
+        restart();
+      },
       destroy() {
+        running = false;
+        motionPreference.removeEventListener?.('change', restart);
         cancelAnimationFrame(raf);
         if (follow) window.removeEventListener('pointermove', onMove);
         if (svg.parentNode) svg.parentNode.removeChild(svg);
@@ -516,7 +551,8 @@
       expression: opts.expression,
       shapeHoldMs: opts.shapeHoldMs,
       morphMs: opts.morphMs,
-      follow: opts.follow
+      follow: opts.follow,
+      running: false
     });
     const svg = blob.svg;
     svg.style.width = size + 'px';
@@ -532,9 +568,11 @@
         if (imgEl.getAttribute('src') !== art.src) imgEl.src = art.src;
         imgEl.style.display = '';
         svg.style.display = 'none';
+        blob.setRunning(false);
       } else {
         imgEl.style.display = 'none';
         svg.style.display = '';
+        blob.setRunning(true);
         if (art.expression) blob.setExpression(art.expression);
       }
     }

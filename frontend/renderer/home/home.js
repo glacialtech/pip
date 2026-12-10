@@ -16,7 +16,7 @@ const transcript = $('transcript');
 function announce(text, error = false) { const el = $('toast'); el.textContent = text; el.classList.toggle('error', error); el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, error ? 7000 : 2500); }
 function composerStatus(text) { $('composerStatus').textContent = text || ''; $('composerStatus').hidden = !text; }
 function iconButton(icon, title, fn) { const b = document.createElement('button'); b.className = 'icon-button'; b.innerHTML = ICON[icon]; b.title = title; b.setAttribute('aria-label', title); b.onclick = fn; return b; }
-function setStateUI(state) { const body = M.forState(state); $('island').dataset.state = state; $('stateText').textContent = ({ idle: 'Here with you', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', working: 'Working' })[state] || body.label || state; }
+function setStateUI(state) { const body = M.forState(state); $('island').dataset.state = state; $('stateText').textContent = ({ idle: 'Ready', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', working: 'Working' })[state] || body.label || state; }
 const brandView = window.PixelMascot ? window.PixelMascot.mount($('brandMascot'), { px: 22 }) : (window.PipBlob ? window.PipBlob.mountMascot($('brandMascot'), { size: 22, shadow: false }) : null);
 if (brandView && brandView.apply) brandView.apply(M.STATE.idle); else $('brandMascot').src = M.STATE.idle.src;
 setStateUI('idle');
@@ -60,7 +60,7 @@ function scrollBottom(force = false) { if (force || nearBottom()) transcript.scr
 function updateHeading() { $('conversationTitle').textContent = threads.find((t) => t.id === currentThreadId)?.title || 'New conversation'; }
 function showEmpty() {
   transcript.replaceChildren(); transcript.classList.add('is-empty'); const empty = document.createElement('div'); empty.className = 'empty'; empty.id = 'emptyHint';
-  empty.innerHTML = '<span class="empty-eyebrow">Your companion, right here.</span><h2>What’s on your mind?</h2><p>Talk it through, ask about your screen, or let’s make something happen.</p><div class="suggestions"></div>';
+  empty.innerHTML = '<h2>Ask pip</h2><p>Ask about what’s on your screen, or give pip a task to run.</p><div class="suggestions"></div>';
   for (const [label, prompt] of [['Look at my screen', 'Look at my screen and tell me what you see.'], ['Help me think', 'Help me think through an idea.'], ['What can you do?', 'What can you do on my computer, and how does your mascot body work?']]) { const b = document.createElement('button'); b.className = 'suggestion'; b.textContent = label; b.onclick = () => { composerVersion++; discardCapture(); $('input').value = prompt; autoGrow($('input')); updateComposer(); $('input').focus(); }; empty.querySelector('.suggestions').appendChild(b); }
   transcript.appendChild(empty); $('scrollLatest').hidden = true; updateHeading();
 }
@@ -99,7 +99,7 @@ function addMessageActions(el, routed = null) {
   if (!bar) {
     bar = document.createElement('div');
     bar.className = 'message-actions';
-    bar.appendChild(iconButton('copy', 'Copy response', async () => { try { await navigator.clipboard.writeText(el.dataset.raw); announce('Response copied'); } catch { announce('Could not copy this response.', true); } }));
+    bar.appendChild(iconButton('copy', 'Copy response', async () => { try { await navigator.clipboard.writeText(el.dataset.raw); announce('Response copied'); } catch { announce('Could not copy. Select the text and press Ctrl+C instead.', true); } }));
     bar.appendChild(iconButton('voice', 'Read response aloud', () => speak(el.dataset.raw, true)));
     el.appendChild(bar);
   }
@@ -118,7 +118,7 @@ function dateGroup(timestamp) { const today = new Date(); today.setHours(0, 0, 0
 async function renderThreads() { threads = await g.listThreads(); drawThreads(); updateHeading(); }
 function drawThreads() {
   const list = $('threadList'); list.replaceChildren(); const query = $('threadSearch').value.trim().toLocaleLowerCase(); let group = ''; const filtered = threads.filter((t) => String(t.title).toLocaleLowerCase().includes(query));
-  if (!filtered.length) { const empty = document.createElement('p'); empty.className = 'history-empty'; empty.textContent = query ? 'No matching conversations.' : 'Your conversations will appear here.'; list.appendChild(empty); return; }
+  if (!filtered.length) { const empty = document.createElement('p'); empty.className = 'history-empty'; empty.textContent = query ? 'No matching conversations. Try a different search.' : 'No conversations yet. Send a message to start one.'; list.appendChild(empty); return; }
   for (const t of filtered) {
     const nextGroup = query ? 'Search results' : dateGroup(t.updated_at || t.created_at); if (group !== nextGroup) { group = nextGroup; const label = document.createElement('h2'); label.className = 'history-group'; label.textContent = group; list.appendChild(label); }
     const row = document.createElement('div'); row.className = 'thread-row' + (t.id === currentThreadId ? ' active' : ''); const b = document.createElement('button'); b.className = 'thread'; b.textContent = t.title; b.title = t.title; if (t.id === currentThreadId) b.setAttribute('aria-current', 'page'); b.onclick = () => selectThread(t.id); b.ondblclick = () => startRename(row, b, t);
@@ -137,7 +137,7 @@ async function selectThread(id) {
   if (id !== currentThreadId) { navigationVersion++; composerVersion++; discardCapture(); stopSpeak(); }
   const version = ++selectVersion; currentThreadId = id; updateHeading(); drawThreads(); window.Features?.threadChanged(id); transcript.setAttribute('aria-busy', 'true');
   try { const messages = await g.listMessages(id); if (version !== selectVersion) return; transcript.replaceChildren(); if (!messages.length) showEmpty(); for (const m of messages) if (m.role !== 'system') addMsg(m.role, m.content); if (pending?.threadId === id) { pending.element = addMsg('assistant', pending.text, { streaming: true }); if (!pending.text) startThinking(pending); } scrollBottom(true); $('input').focus(); }
-  catch (error) { if (version === selectVersion) addMsg('error', error.message); } finally { if (version === selectVersion) { renderQueue(); updateComposer(); } }
+  catch (error) { if (version === selectVersion) addMsg('error', 'Could not open this conversation: ' + (error.message || 'unknown error') + '. Select it again to retry.'); } finally { if (version === selectVersion) { renderQueue(); updateComposer(); } }
 }
 function newConversation() { navigationVersion++; composerVersion++; discardCapture(); stopSpeak(); ++selectVersion; currentThreadId = null; window.Features?.threadChanged(null); showEmpty(); drawThreads(); $('input').value = ''; autoGrow($('input')); renderQueue(); updateComposer(); $('input').focus(); }
 let cachedJobs = [];
@@ -338,7 +338,7 @@ async function send(text, extra = {}) {
   const typedText = String(text ?? $('input').value).trim();
   const hasAtt = !extra._fromQueue && Boolean(window.Features?.hasAttachments());
   if (submitting || pending) {
-    // Allow queueing follow-up messages while Pip is busy!
+    // While busy, typed text is queued; an empty send (the Stop button) cancels the reply.
     if (typedText || hasAtt) {
       const queuedText = typedText || 'Help me with these attached files.';
       const queuedExtra = { ...(window.Features?.sendOptions() || {}), ...extra };
@@ -486,8 +486,8 @@ function updateAudioStatus(status) {
   const services = [ears, voice].filter(Boolean), enabled = services.filter((s) => !['off', 'disabled'].includes(s.state));
   const failed = enabled.find((s) => s.state === 'error'), preparing = enabled.find((s) => !['idle', 'ready', 'external'].includes(s.state)), custom = enabled.some((s) => s.state === 'external');
   $('serviceStatus').dataset.state = failed ? 'error' : preparing ? 'preparing' : 'ready';
-  $('serviceStatusText').textContent = failed ? 'Audio needs attention' : preparing ? 'Preparing local audio…' : !enabled.length ? 'Audio turned off' : custom ? 'Custom audio configured' : enabled.some((s) => s.state === 'idle') ? 'Local audio starts when needed' : 'Local audio ready';
-  $('serviceStatus').title = failed?.message || preparing?.message || (custom ? 'Using your configured audio endpoints. Their availability is checked when used.' : !enabled.length ? 'Voice and transcription are turned off.' : 'Whisper transcription and pip’s voice run locally.');
+  $('serviceStatusText').textContent = failed ? 'Audio error, see Settings → Voice' : preparing ? 'Preparing local audio…' : !enabled.length ? 'Audio turned off' : custom ? 'Custom audio configured' : enabled.some((s) => s.state === 'idle') ? 'Local audio starts when needed' : 'Local audio ready';
+  $('serviceStatus').title = failed ? (failed.message || 'Local audio failed. Check Settings → Voice and Microphone.') : preparing?.message || (custom ? 'Using your configured audio endpoints. Their availability is checked when used.' : !enabled.length ? 'Voice and transcription are turned off.' : 'Whisper transcription and pip’s voice run locally.');
 }
 const isOllamaInstalled = () => settings?.ollamaInstalled !== false && settings?.ollamaIncluded !== false;
 const isProviderDisabled = (p) => (typeof p === 'string' ? p : p?.id) === 'local' && !isOllamaInstalled();
@@ -716,10 +716,10 @@ function showUsageInChat() {
     .filter(({ p, u }) => u.requests > 0 || provReady(p))
     .sort((a, b) => b.u.totalTokens - a.u.totalTokens || b.u.requests - a.u.requests);
   const lines = [
-    `**AI Usage Overview**, ${tot.requests} requests · ${fmtTokens(tot.totalTokens)} tokens (${fmtTokens(tot.inputTokens)} in / ${fmtTokens(tot.outputTokens)} out)`,
+    `**AI usage**, ${tot.requests} requests · ${fmtTokens(tot.totalTokens)} tokens (${fmtTokens(tot.inputTokens)} in / ${fmtTokens(tot.outputTokens)} out)`,
     ''
   ];
-  if (!rows.length) lines.push('- No AI usage recorded yet.');
+  if (!rows.length) lines.push('- No AI usage recorded yet. Send a message to start tracking.');
   else for (const { p, u } of rows) lines.push(`- **${p.name}**${u.lastModel ? ` (\`${u.lastModel}\`)` : ''}: ${u.requests} req · ${fmtTokens(u.totalTokens)} tokens`);
   addMsg('assistant', lines.join('\n'));
 }
@@ -1225,4 +1225,4 @@ async function init() {
 window.PipHome = { g, getSettings: () => settings, getThreadId: () => currentThreadId, getThreads: () => threads, selectThread, send, announce, updateComposer, renderThreads, openSettings: openSettingsView, selectCategory: svSelectCat, registerCategory: (id, meta) => { SV_META[id] = meta; } };
 g.onChatReset?.(({threadId}) => { if (pending?.threadId === threadId) { pending.text = ''; voice.beginTurn(); } });
 window.addEventListener('beforeunload', () => { stopSpeak(); discardCapture(); });
-const homeInitialized = init().catch((error) => { addMsg('error', 'Could not open conversations: ' + error.message); });
+const homeInitialized = init().catch((error) => { addMsg('error', 'Could not open conversations: ' + (error.message || 'unknown error') + '. Restart pip to try again.'); });

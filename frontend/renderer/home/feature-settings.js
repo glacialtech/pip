@@ -117,7 +117,7 @@
       await g.spotifyConnect?.(mode);
       H.announce(mode === 'headless' ? 'Spotify connected, pip plays in the background' : mode === 'account' ? 'Spotify account connected' : 'Spotify connected');
     } catch (e) {
-      const msg = String((e && e.message) || e || 'Could not connect Spotify');
+      const msg = String((e && e.message) || e || 'Could not connect to Spotify. Make sure Spotify is running and try again.');
       if (mode === 'headless') {
         try { await g.spotifyConnect?.('desktop'); } catch {}
         H.announce(/premium/i.test(msg) ? 'Background player needs Spotify Premium, connected to the Spotify app instead' : msg.replace(/^[A-Z_]+:\s*/, ''), true);
@@ -201,7 +201,7 @@
         renderSvCatalog($('svAppSearch')?.value || '');
       } catch (e) {
         go.disabled = false; go.textContent = 'Connect';
-        errBox.textContent = String((e && e.message) || e || 'Connection failed'); errBox.hidden = false;
+        errBox.textContent = String((e && e.message) || e || 'Could not connect with that credential. Check the token and try again.'); errBox.hidden = false;
       }
     };
     go.onclick = submit;
@@ -263,7 +263,7 @@
           renderSvCatalog($('svAppSearch')?.value || '');
         } catch (err) {
           btn.disabled = false; btn.textContent = 'Connect';
-          openSvAppDrawer(card, slug, name, String((err && err.message) || err || 'Sign-in cancelled').replace(/^[A-Z_]+:\s*/, ''));
+          openSvAppDrawer(card, slug, name, String((err && err.message) || err || 'Sign-in was cancelled before it finished. Click Connect to try again.').replace(/^[A-Z_]+:\s*/, ''));
         }
       };
       top.append(logo, meta, btn);
@@ -277,7 +277,7 @@
     await refreshSvIntegrations();
     const list = $('connectionList');
     try {
-      const items = await g.listConnections(); list.replaceChildren(); if (!items.length) return empty(list, 'No custom MCP servers added yet.');
+      const items = await g.listConnections(); list.replaceChildren(); if (!items.length) return empty(list, 'No custom MCP servers yet. Open Add or edit custom MCP server above to connect one.');
       for (const item of items) {
         const { row, head } = entry(item.name || item.id, item.url || item.endpoint || 'MCP connection');
         const state = el('span', 'cap-muted', item.status || item.state || (item.connected ? 'Connected' : 'Not connected')); head.append(state);
@@ -293,7 +293,7 @@
   async function routines() {
     const list = $('routineList');
     try {
-      const items = await g.listRoutines(); list.replaceChildren(); if (!items.length) return empty(list, 'Routines run while pip is open. A missed run is caught up once when you return.');
+      const items = await g.listRoutines(); list.replaceChildren(); if (!items.length) return empty(list, 'No routines scheduled yet. Add one with the form above. Routines run while pip is open, and a missed run is caught up once when you return.');
       for (const item of items) {
         const { row, head } = entry(item.name || item.prompt, item.prompt); head.append(el('span', 'cap-muted', item.enabled ? 'Active' : 'Paused'));
         row.append(el('p', '', scheduleLabel(item) + (item.next_run ? '\nNext: ' + new Date(item.next_run).toLocaleString() : '')));
@@ -306,7 +306,7 @@
     try {
       const scope = $('memoryScope')?.value || 'all', query = $('memorySearch')?.value || '';
       const result = g.searchMemories ? await g.searchMemories(query, scope === 'all' ? undefined : scope || null) : await g.listMemories(); const items = Array.isArray(result) ? result : result.results || [];
-      list.replaceChildren(); if (!items.length) return empty(list, query ? 'No matching memories.' : 'Nothing saved in this scope. Add a fact or tell pip to remember it.');
+      list.replaceChildren(); if (!items.length) return empty(list, query ? 'No memories match that search. Clear the search or switch scope.' : 'Nothing saved in this scope. Add a fact or tell pip to remember it.');
       for (const memory of items) {
         const row = el('article', 'mem-item'), content = el('div', 'memory-content'); const text = el('div', 'mtext', memory.content), scopeName = (F && F.projects ? F.projects() : []).find((p) => p.id === (memory.project_id || memory.projectId))?.name || 'Across projects'; content.append(text, el('div', 'mkind', `${memory.kind || 'note'} · ${scopeName}`));
         const controls = el('div', 'cap-actions'); controls.append(button('Edit', () => { const textarea = el('textarea'); textarea.value = memory.content; textarea.setAttribute('aria-label', 'Memory content'); content.replaceChildren(textarea, button('Save', async () => { await g.updateMemory(memory.id, { content: textarea.value.trim() }); await memories(); }), button('Cancel', memories)); textarea.focus(); }), button('Forget', async () => { await g.deleteMemory(memory.id); await memories(); })); row.append(content, controls); list.append(row);
@@ -365,7 +365,7 @@
     $('svSpSignIn')?.addEventListener('click', () => runSvSpotifyConnect('account', $('svSpSignIn')));
     $('svSpCidSave')?.addEventListener('click', async () => {
       const inp = $('svSpClientId'), id = (inp?.value || '').trim(); if (!id) return;
-      try { await g.setSettings?.({ integrations: { spotify: { clientId: id } } }); inp.value = ''; H.announce('Spotify Client ID saved'); } catch (e) { H.announce(e.message || 'Save failed', true); }
+      try { await g.setSettings?.({ integrations: { spotify: { clientId: id } } }); inp.value = ''; H.announce('Spotify Client ID saved'); } catch (e) { H.announce(e.message || 'Could not save the Spotify Client ID. Check the value and try again.', true); }
       await refreshSvSpotify();
     });
     $('svSpClientId')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('svSpCidSave')?.click(); } });

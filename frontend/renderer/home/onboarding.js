@@ -7,27 +7,27 @@
       body: "I live right here on your PC, in this little island. Give me ten seconds and I'll show you around." },
     { sel: '#input', expr: 'curious',
       title: 'Ask me anything',
-      body: "Type it right here. I don't just chat, I can actually do things on your computer." },
-    { sel: '#micBtn', reveal: '#micBtn', kind: 'talk', expr: 'happy',
+      body: 'Type a question here. Turn on computer access in Settings when you want pip to inspect the screen or control an app.' },
+    { sel: '#micBtn', reveal: '#micBtn', expr: 'happy',
       title: 'Or just talk',
-      body: "Hold these two keys together and say something. Go on, try it now, I light up the moment I hear you." },
+      body: 'Click the microphone button to dictate a message. You can change its shortcut in Settings.' },
     { sel: '#modeBadge', reveal: '#modeBadge', expr: 'curious',
-      title: 'Your brain, your rules',
-      body: "Run a model free on your own PC with Ollama, or plug in an API key for Claude, OpenAI, Gemini, Groq, and more. Flip between them whenever." },
+      title: 'Choose a model',
+      body: 'Run a model on your PC with Ollama, or connect a provider such as Claude, OpenAI, Gemini, or Groq. Change providers in Settings.' },
     { sel: '#openSettings', reveal: '#openSettings', expr: 'proud',
-      title: 'Let me really help',
-      body: "Flip one switch in Settings and I can see your screen and use your computer, files, apps, clicks and all. You stay in charge." },
+      title: 'Set computer access',
+      body: 'Enable screen and computer access in Settings when you want pip to inspect the screen or control apps. You can turn it off there.' },
     { sel: '#island', expr: 'love', kind: 'finish',
-      title: "That's the tour!",
-      body: "I'll tuck back into the notch up top. Tap your hotkey or click me anytime. Let's go." }
+      title: 'Ready when you are',
+      body: 'You can reopen pip with your hotkey or click the notch.' }
   ];
   const REVEAL_AT = { '#micBtn': 2, '#modeBadge': 3, '#openSettings': 4 };
   const CONF = ['#4c8dff', '#8fb6ff', '#ff7bac', '#ffe08a', '#eef4ff'];
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let g, i = 0, island, scrim, spot, ring, pip, pipImg, mascot, bubble, tail, keys, lit = null, started = false;
+  let g, i = 0, island, scrim, spot, ring, pip, pipImg, mascot, bubble, tail, lit = null, started = false;
   let typeTimer = 0, typing = false, fullText = '', tapAt = 0, moveTimer = 0, layoutTimer = 0;
-  let lastBubble = null, lastPip = null;
+  let lastBubble = null, lastPip = null, previousFocus = null;
 
   const q = (s) => document.querySelector(s);
   const vis = (el) => { const r = el && el.getBoundingClientRect(); return r && r.width > 1 && r.height > 1; };
@@ -44,6 +44,7 @@
   function start(settings) {
     if (started) return;
     started = true; window.__pipTourRan = true; window.__pipTourActive = true;
+    previousFocus = document.activeElement;
     g = g || window.pip || null;
 
     // Cover the whole monitor so the dim reaches every corner of the screen.
@@ -63,25 +64,20 @@
     scrim.append(spot, ring);
 
     bubble = document.createElement('div'); bubble.id = 'pip-tour-bubble'; bubble.setAttribute('data-m3', 'dark');
+    bubble.setAttribute('role', 'dialog'); bubble.setAttribute('aria-modal', 'true'); bubble.setAttribute('aria-label', 'Pip welcome tour');
     bubble.innerHTML =
       '<span class="pt-tail" aria-hidden="true"></span>' +
       '<div class="pt-progress"><span></span></div>' +
       '<button class="pt-skip" type="button">Skip</button>' +
-      '<div class="pt-content"><div class="pt-step"></div><h3></h3><p></p>' +
-      '<div class="pt-keys">' +
-        '<span class="m3-key" data-k="ctrl">Ctrl</span>' +
-        '<span class="pt-plus">+</span>' +
-        '<span class="m3-key" data-k="alt">Alt</span>' +
-        '<span class="pt-hint">Hold both to talk</span>' +
-      '</div></div>' +
+      '<div class="pt-content"><div class="pt-step"></div><h3></h3><p></p></div>' +
       '<div class="pt-foot"><div class="pt-dots"></div>' +
       '<button class="m3-btn text" data-act="back" type="button">Back</button>' +
       '<button class="m3-btn" data-act="next" type="button">Next</button></div>';
     pip = document.createElement('div'); pip.id = 'pip-tour-pip'; pip.setAttribute('data-m3', 'dark');
+    pip.setAttribute('role', 'button'); pip.setAttribute('tabindex', '0'); pip.setAttribute('aria-label', 'Make Pip react');
     pipImg = document.createElement('img'); pipImg.className = 'pt-pip-img'; pipImg.alt = '';
     pip.appendChild(pipImg);
     document.body.append(scrim, pip, bubble);
-    keys = bubble.querySelector('.pt-keys');
     tail = bubble.querySelector('.pt-tail');
 
     const dots = bubble.querySelector('.pt-dots');
@@ -97,18 +93,20 @@
     bubble.querySelector('[data-act="back"]').onclick = () => go(i - 1);
     bubble.querySelector('[data-act="next"]').onclick = advance;
     pip.addEventListener('click', tapPip);
+    pip.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapPip(); }
+    });
+    document.addEventListener('keydown', trapFocus, true);
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('keydown', onMod, true);
-    document.addEventListener('keyup', onMod, true);
-    window.addEventListener('blur', releaseKeys);
     window.addEventListener('resize', relayout);
 
     // Spotlight opens wide over the whole screen, then irises in on the island.
     const vw = window.innerWidth, vh = window.innerHeight;
     placeSpot({ left: -40, top: -40, width: vw + 80, height: vh + 80 }, 0, true);
     requestAnimationFrame(() => { scrim.classList.add('in'); pip.classList.add('in'); bubble.classList.add('in'); });
+    bubble.querySelector('.pt-skip').focus();
     i = 0;
-    setTimeout(() => go(0), 420);
+    setTimeout(() => go(0), reduced() ? 0 : 420);
   }
 
   function advance() {
@@ -119,27 +117,26 @@
   function onKey(e) {
     if (!scrim) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(); }
+    else if (e.key === 'Enter' && (e.target === pip || e.target instanceof HTMLButtonElement)) return;
     else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); advance(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); go(i - 1); }
   }
 
-  function onMod(e) {
-    if (!scrim || !STEPS[i] || STEPS[i].kind !== 'talk') return;
-    setListening(e.ctrlKey && e.altKey);
-  }
-  function releaseKeys() { setListening(false); }
-  function setListening(on) {
-    if (!keys) return;
-    keys.classList.toggle('live', on);
-    keys.querySelectorAll('.m3-key').forEach((k) => k.classList.toggle('down', on));
-    keys.querySelector('.pt-hint').textContent = on ? "I'm listening…" : 'Hold both to talk';
-    if (pip) pip.classList.toggle('listening', on);
-    if (spot) spot.classList.toggle('listening', on);
-    if (mascot) mascot.setExpression(on ? 'surprised' : STEPS[i].expr);
+  function trapFocus(e) {
+    if (e.key !== 'Tab' || !bubble) return;
+    const controls = [...bubble.querySelectorAll('button:not([disabled])')]
+      .filter((el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+    if (!controls.length) { e.preventDefault(); return; }
+    const first = controls[0], last = controls[controls.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !bubble.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !bubble.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
   }
 
   function tapPip() {
-    if (!pip || (STEPS[i] && STEPS[i].kind === 'talk' && pip.classList.contains('listening'))) return;
+    if (!pip) return;
     tapAt = Date.now();
     pip.classList.remove('wiggle'); void pip.offsetWidth; pip.classList.add('wiggle');
     if (mascot) {
@@ -151,7 +148,11 @@
 
   function typeBody(text) {
     clearTimeout(typeTimer); typing = true; fullText = text;
-    const p = bubble.querySelector('p'); p.textContent = '';
+    if (reduced()) { finishTyping(); return; }
+    // Reserve the final height first so layout() measures the full card, not an empty one.
+    const p = bubble.querySelector('p');
+    p.style.minHeight = ''; p.textContent = text; p.style.minHeight = p.offsetHeight + 'px';
+    p.textContent = '';
     bubble.classList.add('typing');
     if (pip) pip.classList.add('talking');
     let n = 0;
@@ -165,7 +166,7 @@
   }
   function finishTyping() {
     clearTimeout(typeTimer); typing = false;
-    if (bubble) { bubble.querySelector('p').textContent = fullText; bubble.classList.remove('typing'); }
+    if (bubble) { const p = bubble.querySelector('p'); p.textContent = fullText; p.style.minHeight = ''; bubble.classList.remove('typing'); }
     if (pip) pip.classList.remove('talking');
     if (mascot && STEPS[i]) mascot.setExpression(STEPS[i].expr);
   }
@@ -174,7 +175,6 @@
     const prev = i;
     i = clamp(n, 0, STEPS.length - 1);
     const step = STEPS[i];
-    setListening(false);
 
     Object.entries(REVEAL_AT).forEach(([sel, at]) => {
       const el = q(sel); if (el) el.classList.toggle('pip-tour-hide', i < at);
@@ -183,9 +183,10 @@
     bubble.querySelector('.pt-step').textContent = `Step ${i + 1} of ${STEPS.length}`;
     bubble.querySelector('h3').textContent = step.title;
     bubble.querySelector('.pt-progress span').style.width = `${((i + 1) / STEPS.length) * 100}%`;
-    keys.classList.toggle('show', step.kind === 'talk');
-    bubble.querySelector('[data-act="back"]').style.visibility = i === 0 ? 'hidden' : 'visible';
-    bubble.querySelector('[data-act="next"]').textContent = i >= STEPS.length - 1 ? "Let's go" : 'Next';
+    const backBtn = bubble.querySelector('[data-act="back"]');
+    if (i === 0 && document.activeElement === backBtn) bubble.querySelector('[data-act="next"]').focus();
+    backBtn.style.visibility = i === 0 ? 'hidden' : 'visible';
+    bubble.querySelector('[data-act="next"]').textContent = i >= STEPS.length - 1 ? 'Finish' : 'Next';
     bubble.querySelectorAll('.pt-dot').forEach((d, k) => { d.classList.toggle('on', k === i); d.classList.toggle('seen', k < i); });
 
     // Re-run the staggered content entrance, sliding in from the direction of travel.
@@ -199,7 +200,7 @@
 
     if (mascot) mascot.setExpression(step.expr);
     typeBody(step.body);
-    if (step.kind === 'finish') setTimeout(() => { burst(26); pip.classList.add('cheer'); }, 520);
+    if (step.kind === 'finish' && !reduced()) setTimeout(() => { burst(26); pip.classList.add('cheer'); }, 520);
 
     // Revealed controls animate in, so measure again once they've settled.
     clearTimeout(layoutTimer);
@@ -208,7 +209,7 @@
   }
 
   function burst(count) {
-    if (!pip) return;
+    if (!pip || reduced()) return;
     const r = pip.getBoundingClientRect();
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     for (let k = 0; k < count; k++) {
@@ -272,7 +273,6 @@
     const whole = !target || target === island;
     const pad = whole ? 10 : 9;
     placeSpot({ left: t.left - pad, top: t.top - pad, width: t.width + pad * 2, height: t.height + pad * 2 }, padRadius(usable, pad), false);
-    if (stepChanged) { ring.classList.remove('pulse'); void ring.offsetWidth; ring.classList.add('pulse'); }
 
     // Card: right under what's spotlighted (above it if there's no room), pointing at it.
     const bw = bubble.offsetWidth || 384, bh = bubble.offsetHeight || 190;
@@ -282,16 +282,17 @@
     let below = true;
     if (by + bh > vh - 14) { by = t.top - pad - gap - bh; below = false; }
     let bx = cx - bw / 2;
-    bx = clamp(bx, 14, vw - bw - 14); by = clamp(by, 14, vh - bh - 14);
+    // Leave room above the card for pip to perch without covering its content.
+    bx = clamp(bx, 14, vw - bw - 14); by = clamp(by, 60, vh - bh - 14);
     lastBubble = glide(bubble, bx, by, lastBubble);
     bubble.classList.toggle('above', !below);
     tail.style.left = clamp(cx - bx, 26, bw - 26) + 'px';
 
-    // Pip perches on the card's top edge on the side facing the target and leans toward it.
+    // Pip perches on the card's top edge, clear of Skip and the footer buttons, leaning toward the target.
     const pw = 76, ph = 76;
     const towardRight = cx > bx + bw / 2;
-    let px = towardRight ? bx + bw - pw - 14 : bx + 14;
-    let py = below ? by - ph * 0.7 : by + bh - ph * 0.3;
+    let px = towardRight ? bx + bw - pw - 80 : bx + 14;
+    let py = by - ph * 0.7;
     if (whole) { px = bx + 10; py = by - ph * 0.68; }
     px = clamp(px, 6, vw - pw - 6); py = clamp(py, 6, vh - ph - 6);
     pip.style.setProperty('--lean', whole ? '0deg' : `${towardRight ? 8 : -8}deg`);
@@ -309,11 +310,11 @@
     if (lit) { lit.classList.remove('pip-tour-lit'); lit = null; }
     if (island) { island.classList.remove('pip-tour-focus'); island.removeAttribute('data-m3'); }
     document.removeEventListener('keydown', onKey, true);
-    document.removeEventListener('keydown', onMod, true);
-    document.removeEventListener('keyup', onMod, true);
-    window.removeEventListener('blur', releaseKeys);
+    document.removeEventListener('keydown', trapFocus, true);
     window.removeEventListener('resize', relayout);
     window.__pipTourActive = false;
+    if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+    previousFocus = null;
   }
 
   function finish() {
@@ -332,7 +333,7 @@
       try { mascot && mascot.destroy(); } catch {}
       nodes.forEach((n) => n && n.remove());
       try { g && g.tourFullscreen && g.tourFullscreen(false); } catch {  }
-    }, 420);
+    }, reduced() ? 0 : 420);
   }
 
   if (window.pip && window.pip.onOnboarding) {

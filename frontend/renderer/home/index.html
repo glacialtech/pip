@@ -49,14 +49,13 @@
           <div id="slashMenu" class="slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
           <div id="queueTray" class="queue-tray" aria-label="Queued messages" hidden></div>
           <div id="composerStatus" class="composer-status" role="status" hidden></div>
-          <div class="field"><label for="input" class="sr-only">Message pip</label><textarea id="input" rows="1" placeholder="ask pip anything…"></textarea><div class="composer-tools"><div class="mode-picker" id="modePicker"><button id="modeBadge" class="model-label model-picker-btn" type="button" title="Switch AI routing mode (Dynamic Smart Auto or Single AI)" aria-haspopup="listbox" aria-expanded="false">Local model</button><div id="modeMenu" class="mode-menu" role="listbox" aria-label="AI routing mode" hidden></div></div><div class="composer-actions"><button id="micBtn" class="mic" title="Start recording" aria-label="Start recording" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></button><button id="sendBtn" class="send" title="Send message" aria-label="Send message" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div></div>
+          <div class="field"><label for="input" class="sr-only">Message pip</label><textarea id="input" rows="1" placeholder="ask pip anything…"></textarea><div class="composer-tools"><div class="mode-picker" id="modePicker"><button id="modeBadge" class="model-label model-picker-btn" type="button" title="Switch AI routing mode (dynamic or a single provider)" aria-haspopup="listbox" aria-expanded="false">Local model</button><div id="modeMenu" class="mode-menu" role="listbox" aria-label="AI routing mode" hidden></div></div><div class="composer-actions"><button id="micBtn" class="mic" title="Start recording" aria-label="Start recording" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></button><button id="sendBtn" class="send" title="Send message" aria-label="Send message" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div></div>
         </footer>
       </main>
 
-      <!-- Settings -->
       <div id="settingsView" class="settings-view hidden">
         <nav class="sv-nav" aria-label="Settings categories">
-          <button class="sv-nav-btn active" data-cat="model"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.5 3.2c.3-.8 1.4-.8 1.7 0l1.6 4.4c.2.5.6.9 1.1 1.1l4.4 1.6c.8.3.8 1.4 0 1.7l-4.4 1.6c-.5.2-.9.6-1.1 1.1l-1.6 4.4c-.3.8-1.4.8-1.7 0l-1.6-4.4c-.2-.5-.6-.9-1.1-1.1l-4.4-1.6c-.8-.3-.8-1.4 0-1.7l4.4-1.6c.5-.2.9-.6 1.1-1.1l1.6-4.4z"/><circle cx="18.6" cy="5.4" r="1.4"/></svg></span><span>Model</span><span id="navModel" class="sv-nav-meta"></span></button>
+          <button class="sv-nav-btn active" data-cat="model"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 0 1 1 1v1.5h4V3a1 1 0 1 1 2 0v1.5h.5A2.5 2.5 0 0 1 19 7v.5h2a1 1 0 1 1 0 2h-2v4.5h2a1 1 0 1 1 0 2h-2v.5a2.5 2.5 0 0 1-2.5 2.5H16V21a1 1 0 1 1-2 0v-1.5h-4V21a1 1 0 1 1-2 0v-1.5h-.5A2.5 2.5 0 0 1 5 17v-.5H3a1 1 0 1 1 0-2h2V9.5H3a1 1 0 0 1 0-2h2V7a2.5 2.5 0 0 1 2.5-2.5H8V3a1 1 0 0 1 1-1zm1 7.5a.5.5 0 0 0-.5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 0-.5-.5h-4z"/></svg></span><span>Model</span><span id="navModel" class="sv-nav-meta"></span></button>
           <button class="sv-nav-btn" data-cat="computer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 4.5h15A2.5 2.5 0 0 1 22 7v8.5a2.5 2.5 0 0 1-2.5 2.5h-5.8l.8 2h2a1 1 0 1 1 0 2h-9a1 1 0 1 1 0-2h2l.8-2H4.5A2.5 2.5 0 0 1 2 15.5V7a2.5 2.5 0 0 1 2.5-2.5zm0 2.5a.5.5 0 0 0-.5.5v7.5a.5.5 0 0 0 .5.5h15a.5.5 0 0 0 .5-.5V7.5a.5.5 0 0 0-.5-.5h-15z"/></svg></span><span>Computer</span></button>
           <button class="sv-nav-btn" data-cat="memory"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.5 3.5h11A2.5 2.5 0 0 1 20 6v14.2c0 .9-1 1.4-1.7.9L12 16.6l-6.3 4.5c-.7.5-1.7 0-1.7-.9V6a2.5 2.5 0 0 1 2.5-2.5z"/></svg></span><span>Memory</span></button>
 
@@ -83,7 +82,6 @@
             <div class="sv-top-right"><span id="settingsStatus" class="sv-status" role="status"></span><button id="settingsSave" class="gel">Save</button></div>
           </header>
           <div class="sv-scroll">
-            <!-- MODEL -->
             <section class="sv-panel" data-cat="model">
               <div class="sv-label">Routing</div>
               <div class="card">
@@ -139,7 +137,6 @@
               </div>
             </section>
 
-            <!-- COMPUTER -->
             <section class="sv-panel hidden" data-cat="computer">
               <div class="sv-label">Access</div>
               <div class="card">
@@ -168,15 +165,13 @@
               </div>
             </section>
 
-            <!-- MEMORY -->
             <section class="sv-panel hidden" data-cat="memory">
               <div class="sv-label">Add</div>
-              <div class="card"><div class="mem-add"><input id="memoryInput" placeholder="Remember that…" /><button id="memoryAdd" class="btn">Add</button></div></div>
+              <div class="card"><div class="mem-add"><input id="memoryInput" aria-label="New memory" placeholder="Remember that…" /><button id="memoryAdd" class="btn">Add</button></div></div>
               <div class="sv-label">Saved</div>
               <div class="card"><div id="memoryList" class="mem-list"></div></div>
             </section>
 
-            <!-- VOICE -->
             <section class="sv-panel hidden" data-cat="voice">
               <div class="sv-label">Replies</div>
               <div class="card">
@@ -205,7 +200,6 @@
               </div>
             </section>
 
-            <!-- MICROPHONE -->
             <section class="sv-panel hidden" data-cat="transcription">
               <div class="sv-label">Status</div>
               <div class="card"><div class="info-row first"><b>Transcription</b><small id="sttStatus" class="audio-detail" role="status">Checking transcription…</small></div></div>
@@ -229,7 +223,6 @@
               </div>
             </section>
 
-            <!-- NOTCH & CURSOR -->
             <section class="sv-panel hidden" data-cat="presence">
               <div class="sv-label">On screen</div>
               <div class="card">
@@ -247,7 +240,6 @@
               </div>
             </section>
 
-            <!-- SHORTCUTS & PERSONALITY -->
             <section class="sv-panel hidden" data-cat="behavior">
               <div class="sv-label">Shortcuts</div>
               <div class="card">
@@ -262,12 +254,10 @@
               <div class="card"><label class="fld first">System prompt<textarea id="persona" rows="7"></textarea></label></div>
             </section>
 
-            <!-- DEVELOPER -->
             <section class="sv-panel hidden" data-cat="developer">
               <div class="sv-label">Onboarding</div>
               <div class="card">
                 <div class="set-row first"><span class="set-text"><b>First-run tour</b><small>Watch the welcome walkthrough again, right now.</small></span><button id="devReplayTour" class="btn small primary" type="button">Replay</button></div>
-                <div class="set-row"><span class="set-text"><b>Show on next launch</b><small>Clears the “seen” flag so the tour opens the next time pip starts.</small></span><button id="devResetTour" class="btn small" type="button">Reset</button></div>
               </div>
 
               <div class="sv-label">Mascot lab</div>

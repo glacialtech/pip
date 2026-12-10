@@ -284,6 +284,8 @@
     let floatT = Math.random() * 6.28, squish = 0, face = 1;
     let phase = 'walk', pauseUntil = 0, busy = false, active = false;
     let food = null, raf = 0, last = 0, fcount = 0, petCd = 0, feedCd = 0;
+    let staticTimer = 0;
+    const reducedMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     let mood = 'ok', moodUntil = 0, blinkAt = now() + rnd(1500, 4000), blink = false, idleAt = now() + rnd(4000, 9000);
     let grabbed = false, dragMoved = false, gsx = 0, gsy = 0, dizzyUntil = 0;
 
@@ -345,7 +347,7 @@
     }
 
     function spawnPixelSprite(rows, pal, scale, ox, oy, delayMs = 0) {
-      if (!fx) return;
+      if (!fx || reducedMotion()) return;
       const h = rows.length, w = rows[0].length;
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
@@ -362,7 +364,7 @@
       setTimeout(() => c.remove(), 980 + delayMs);
     }
     function spawnPixelText(str, color, ox = 0, oy = -4) {
-      if (!fx) return;
+      if (!fx || reducedMotion()) return;
       const up = String(str || '').toUpperCase();
       const w = Math.max(4, up.length * 4 - 1), h = 5;
       const c = document.createElement('canvas');
@@ -379,7 +381,7 @@
       setTimeout(() => c.remove(), 980);
     }
     function spawnPixelDots(colors, count = 6, ox = 0, oy = 4) {
-      if (!fx || !colors.length) return;
+      if (!fx || !colors.length || reducedMotion()) return;
       for (let i = 0; i < count; i++) {
         const col = colors[i % colors.length];
         const sz = Math.random() < 0.5 ? 2 : 3;
@@ -427,6 +429,7 @@
       food = { x: fxp, item: activeFood };
       if (foodEl) { foodEl.hidden = false; foodEl.classList.remove('eaten'); foodEl.style.left = fxp + 'px'; foodEl.style.top = (ground + ph - 16) + 'px'; }
       phase = 'toFood';
+      if (staticTimer) { eat(); staticFrame(); }
     }
     function eat() {
       const eatenItem = food?.item || activeFood;
@@ -494,11 +497,29 @@
       raf = requestAnimationFrame(frame);
     }
 
+    // Reduced motion: no roaming, bobbing or frame swaps. Redraw one still frame on
+    // interaction and once a second so mood and cooldown overlays stay current.
+    function staticFrame() {
+      const t = now();
+      floatT = 0; squish = 0; tilt = 0; blink = false;
+      if (mood !== 'ok' && !grabbed && t > moodUntil) mood = 'ok';
+      if (!grabbed) y = ground;
+      if (feedCdEl) feedCdEl.style.height = Math.max(0, Math.min(100, (feedCd - t) / FEED_CD * 100)) + '%';
+      if (petCdEl) petCdEl.style.height = Math.max(0, Math.min(100, (petCd - t) / PET_CD * 100)) + '%';
+      apply(); draw(CLOUD_A);
+    }
+    function startStatic() {
+      staticFrame(); hud();
+      staticTimer = setInterval(() => { staticFrame(); hud(); persist(); }, 1000);
+    }
+    function stopStatic() { clearInterval(staticTimer); staticTimer = 0; }
+
     function down(e) {
       if (busy) return;
       measure();
       e.preventDefault(); grabbed = true; dragMoved = false; gsx = e.clientX; gsy = e.clientY;
       setMood('shock', 99999); try { host.setPointerCapture(e.pointerId); } catch {  }
+      if (staticTimer) staticFrame();
     }
     function move(e) {
       if (!grabbed) return;
@@ -507,12 +528,14 @@
       W = r.width; H = r.height; ground = Math.max(0, H - ph - 6);
       x = Math.max(0, Math.min(r.width - pw, e.clientX - r.left - pw / 2));
       y = Math.max(0, Math.min(Math.max(0, r.height - ph), e.clientY - r.top - ph / 2));
+      if (staticTimer) staticFrame();
     }
     function up(e) {
       if (!grabbed) return; grabbed = false;
       try { host.releasePointerCapture(e.pointerId); } catch {  }
       if (dragMoved) { mood = 'dizzy'; dizzyUntil = now() + 1600; phase = 'walk'; tx = x; ty = Math.min(ground, y); pauseUntil = now() + 3200; spawnPixelSprite(SWIRL_PX, { C: '#ffd34e' }, 2, 0, -6, 0); spawnPixelDots(['#ffd34e', '#8fb6ff'], 5, 0, 0); }
       else doPet();
+      if (staticTimer) { if (mood === 'dizzy') { mood = 'ok'; dizzyUntil = 0; } staticFrame(); }
     }
 
     measure(); x = tx = 28; y = ty = ground; hud(); drawLevel(); pick(); draw(CLOUD_A); apply();
@@ -531,11 +554,12 @@
 
     return {
       setBusy(b) { busy = !!b; host.classList.toggle('busy', busy); if (busy && foodEl) { foodEl.hidden = true; food = null; phase = 'walk'; } },
-      setActive(a) { a = !!a; if (a === active) return; active = a; if (a) { applyTheme(getDayNight()); measure(); apply(); setTimeout(() => { if (active) { measure(); apply(); } }, 500); last = 0; raf = (window.requestAnimationFrame || requestAnimationFrame)(frame); } else { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); raf = 0; persist(); } },
+      setActive(a) { a = !!a; if (a === active) return; active = a; if (a) { applyTheme(getDayNight()); measure(); apply(); setTimeout(() => { if (active) { measure(); apply(); } }, 500); last = 0; if (reducedMotion()) startStatic(); else raf = (window.requestAnimationFrame || requestAnimationFrame)(frame); } else { stopStatic(); if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); raf = 0; persist(); } },
       applyTheme(mode, instant) { applyTheme(mode, instant); },
       getStats() { return { ...st }; },
       destroy() {
         clearInterval(themeTimer);
+        stopStatic();
         window.removeEventListener('focus', onFocus);
         document.removeEventListener('visibilitychange', onVisibility);
         if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf);

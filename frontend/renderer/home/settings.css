@@ -76,8 +76,8 @@
 .card:hover { border-color: rgba(255,255,255,.13); }
 .card.flush { padding: 6px; }
 .set-row, .info-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--m3-outline-variant); }
-.set-row { cursor: pointer; border-radius: 8px; transition: opacity .15s ease; }
-.set-row:hover .set-text b { color: #fff; }
+label.set-row { cursor: pointer; border-radius: 8px; transition: opacity .15s ease; }
+label.set-row:hover .set-text b { color: #fff; }
 .set-row.first, .info-row.first { border-top: 0; }
 .card > .set-row:last-child, .card > .info-row:last-child { padding-bottom: 0; }
 .set-text { flex: 1; min-width: 0; }
@@ -117,7 +117,6 @@
 .dev-diag-row b { flex: 0 0 auto; }
 .dev-diag-row span.bad { color: #ff8b83; }
 
-/* Debug terminal */
 .dev-term-card { padding-top: 10px; }
 .dev-term-bar { display: flex; align-items: center; gap: 10px; padding: 2px 0 8px; flex-wrap: wrap; }
 .dev-term-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--m3-outline-variant); flex: 0 0 auto; }

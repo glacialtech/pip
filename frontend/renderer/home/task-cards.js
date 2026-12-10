@@ -299,7 +299,7 @@
               ? ((d.artifacts?.length ? `Saved ${d.artifacts[0].name}` : 'Finished'))
               : (phase === 'paused' || phase === 'interrupted')
                 ? 'Paused · click to resume'
-                : (d.message || PHASE_LABELS[phase] || phase);
+                : (d.message || (phase === 'failed' ? 'Failed · click to see why' : PHASE_LABELS[phase] || phase));
       const sub = dom(doc, 'div', 'blob-slot-sub', subText);
       meta.append(title, sub);
       tile.append(art, meta);
@@ -358,7 +358,7 @@
       ? (isMultiAiPrompt
           ? `${detail.pendingApproval.label}${detail.pendingApproval.why ? ' · ' + detail.pendingApproval.why : ''}`
           : (detail.pendingApproval?.why || 'Waiting for your approval'))
-      : (detail.currentAction || detail.message || (phase === 'done' ? 'Result ready' : (phase === 'paused' || phase === 'interrupted') ? 'Paused, type in chat to continue or stop' : 'Waiting for the next step'))));
+      : (detail.currentAction || detail.message || (phase === 'done' ? 'Result ready' : (phase === 'paused' || phase === 'interrupted') ? 'Paused, type in chat to continue or stop' : phase === 'failed' ? 'Task failed. Send a follow-up in chat to retry.' : phase === 'stopped' ? 'Task stopped. Send a follow-up in chat to run it again.' : 'Waiting for the next step'))));
 
     if (plan.length) {
       const details = dom(doc, 'details', 'task-plan'); details.open = !compact && !terminal.has(phase);

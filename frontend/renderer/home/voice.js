@@ -101,7 +101,7 @@
       stopSpeech(); const mode = cfg?.tts?.mode || 'api', spoken = cleanSpeech(text); if (!spoken) return false;
       if (mode === 'off') { if (force) ctx.announce('Choose a voice engine in Settings → Voice.'); return false; }
       if (mode === 'webspeech') {
-        if (!root.speechSynthesis) { ctx.announce('System speech is unavailable.', true); return false; }
+        if (!root.speechSynthesis) { ctx.announce('System speech is unavailable. Choose Local neural voice in Settings → Voice.', true); return false; }
         const utterance = new SpeechSynthesisUtterance(spoken); utterance.rate = Number(cfg.voice.rate) || 1; utterance.pitch = Number(cfg.voice.pitch) || 1;
         utterance.voice = root.speechSynthesis.getVoices().find((v) => v.name === cfg.voice.voiceName) || null;
         utterance.onstart = () => state('speaking'); utterance.onend = () => { if (!ctx.pending() && !capture) state('idle'); }; root.speechSynthesis.speak(utterance); return true;
@@ -124,8 +124,8 @@
     async function accept(session, text) {
       if (!current(session)) return; release(session); const value = String(text || '').trim();
       if (!value) { ctx.announce('No speech detected. Try speaking a little closer to the microphone.'); return; }
-      if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? (r.style ? r.message : 'Copied to clipboard') : (r?.message || 'Could not copy to clipboard.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
-      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed, dictation copied to clipboard.' : (r.message || 'Could not insert dictation.'), true); else ctx.announce(r?.style ? 'Rewritten and inserted' : 'Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
+      if (session.mode === 'clipboard') { try { const r = await g.copyDictation(value); ctx.announce(r?.copied ? (r.style ? r.message : 'Copied to clipboard') : (r?.message || 'Could not copy to clipboard. Try again.'), !r?.copied); } catch (error) { ctx.announce(error.message, true); } }
+      else if (session.mode === 'dictation') { try { const r = await g.finishDictation(value); if (r?.ok === false) ctx.announce(r.copied ? 'Focus changed, dictation copied to clipboard.' : (r.message || 'Could not insert dictation. Click into the text field and try again.'), true); else ctx.announce(r?.style ? 'Rewritten and inserted' : 'Dictation inserted'); } catch (error) { ctx.announce(error.message, true); } }
       else await ctx.send(value);
     }
     async function start({ mode = 'chat', interrupt = false } = {}) {
@@ -166,14 +166,14 @@
         };
         stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => { if (current(session) && session.recording) { discard(); ctx.announce('Microphone disconnected. Choose another input and try again.', true); } }));
         recorder.start(1200);
-      } catch (error) { stream?.getTracks().forEach((track) => track.stop()); if (current(session)) { discard(); ctx.announce(`Microphone unavailable: ${error.message}`, true); } }
+      } catch (error) { stream?.getTracks().forEach((track) => track.stop()); if (current(session)) { discard(); ctx.announce(`Microphone unavailable: ${error.message}. Check mic permissions or pick another input in Settings → Microphone.`, true); } }
     }
     function webSpeech(session) {
       const Recognition = root.SpeechRecognition || root.webkitSpeechRecognition;
       if (!Recognition) { discard(); ctx.announce('Browser recognition is unavailable. Choose Whisper.', true); return; }
       const recognition = session.recognition = new Recognition(); recognition.lang = ctx.settings()?.stt?.language || 'en-US'; recognition.interimResults = true; recognition.continuous = false; let text = '';
       recognition.onresult = (event) => { if (!current(session)) return; text = [...event.results].map((result) => result[0].transcript).join(' '); ctx.status(text || 'Listening…'); };
-      recognition.onerror = (event) => { if (current(session) && event.error !== 'aborted') { release(session); ctx.announce('Speech recognition: ' + event.error, true); } };
+      recognition.onerror = (event) => { if (current(session) && event.error !== 'aborted') { release(session); ctx.announce(`Speech recognition failed (${event.error}). Try again, or choose Local Whisper in Settings → Microphone.`, true); } };
       recognition.onend = () => accept(session, text); try { recognition.start(); } catch (error) { discard(); ctx.announce(error.message, true); }
     }
     function stop(discarded = false) { if (discarded) return discard(); const session = capture; if (!session) return; session.recording = false; setMic(false, true); if (session.recognition) session.recognition.stop(); else if (session.recorder && session.recorder.state !== 'inactive') session.recorder.stop(); else discard(); }

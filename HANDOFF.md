@@ -131,6 +131,12 @@ Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub releas
 
 ---
 
+### N. antislop UI pass (2026-12-10, unreleased)
+- Ran the antislop skills (core, ui, copywriting, human, code) in AFTER mode over every UI surface. Report with all 135 findings, outcomes and the Delivery Gate: `anti-slop/audit-001-2026-12-10.md`. 131 fixed, 1 refuted, 3 held for the owner (R-30: HeyClicky-style integrations list, Dynamic-Island Now Playing, macOS-notch pill shape).
+- Highlights: shared `--text-3` raised to #878d9b (was 3.6 to 4.1:1); accent buttons with white text use #2f6fe0; every JS animation loop checks prefers-reduced-motion; the whiteboard has its own reduced-motion rule; endless idle loops, decorative glows and orbs removed; the status dot only morphs while pip is busy; error/empty states name cause and next step; whiteboard Clear clears instead of closing; installer uninstall dialog manages focus; disabled buttons use cursor: not-allowed; Model settings icon is a chip, not a sparkle.
+- Browser click-through harness (not in the repo): serve the repo and inject a fake `window.__TAURI__` (invoke returns defaults, listen records callbacks) plus the real `src-tauri/shim/pip-shim.js` before each renderer `index.html`. Feed it `store.rs` DEFAULTS for `settings_get` or Settings throws on missing sections.
+- UI changes ship only in the next build (v0.1.11).
+
 ## 2. Next AI Playbook (What's Pending)
 
 1. **Not yet verified on real accounts (do these first if the user reports problems):**

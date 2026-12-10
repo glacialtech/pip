@@ -30,6 +30,7 @@ function placeHold() {
   const rn = notch.getBoundingClientRect();
   holdRing.style.transform = `translate(${Math.round(rn.left + holdRelX + 13)}px, ${Math.round(rn.top + holdRelY + 9)}px)`;
 }
+const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 function startHold(x, y) {
   const rn = notch.getBoundingClientRect();
   holdRelX = Math.max(0, Math.min(rn.width || 88, x - rn.left));
@@ -42,6 +43,7 @@ function startHold(x, y) {
   holdRing.style.display = 'block'; hrFill.style.strokeDashoffset = HR_C.toFixed(2); placeHold();
   requestAnimationFrame(() => holdRing.classList.add('on'));
   cancelAnimationFrame(holdRaf);
+  if (prefersReducedMotion()) { hrFill.style.strokeDashoffset = '0'; holdRaf = 0; return; }
   const step = () => {
     const p = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
     hrFill.style.strokeDashoffset = (HR_C * (1 - p)).toFixed(2);
@@ -69,7 +71,7 @@ function stopHold() {
 
 const LABELS = {
   idle: 'Here with you', listening: 'Listening…', thinking: 'Thinking it through',
-  working: 'On it', approval: 'Needs your approval', speaking: 'Talking with you', error: 'Needs a moment'
+  working: 'On it', approval: 'Needs your approval', speaking: 'Talking with you', error: 'Something went wrong · open settings'
 };
 const ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
 const SVG_ICONS = {
@@ -303,7 +305,7 @@ function buildViz() {
 }
 function stopViz() { cancelAnimationFrame(vizRaf); vizRaf = 0; for (const b of vizBars) b.style.height = '3px'; }
 function startViz() {
-  if (vizRaf) return;
+  if (vizRaf || prefersReducedMotion()) return;
   const mid = (VIZ_BARS - 1) / 2;
   const tick = () => {
     voiceLevel += (voiceTarget - voiceLevel) * 0.35;
@@ -359,23 +361,30 @@ function showToast(payload) {
   const pt = $('panelToast');
   pt.textContent = text;
   pt.className = 'panel-toast' + (payload?.kind === 'warn' ? ' warn' : '');
+  const onClick = typeof payload?.onClick === 'function' ? payload.onClick : null;
+  pt.onclick = onClick ? (e) => { e.stopPropagation(); onClick(); } : null;
+  pt.onkeydown = onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : null;
+  if (onClick) { pt.setAttribute('role', 'button'); pt.tabIndex = 0; pt.style.cursor = 'pointer'; }
+  else { pt.removeAttribute('role'); pt.removeAttribute('tabindex'); pt.style.cursor = ''; }
   pt.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { pt.hidden = true; updateLabel(); }, 4200);
+  toastTimer = setTimeout(() => { pt.hidden = true; pt.onclick = pt.onkeydown = null; updateLabel(); }, payload?.durationMs || 4200);
 }
 
 function handleLiveEvent(evt) {
   if (!evt) return;
   if (evt.type === 'meeting') {
     const text = evt.pillText || `Meeting: ${evt.title}`;
+    $('sub').style.cursor = '';
+    $('sub').onclick = null;
     greetUntil = Date.now() + 8000;
     $('sub').textContent = text;
     bump();
-    showToast({ text: `${text}, click to join`, kind: 'info' });
-    if (evt.joinUrl) {
-      $('sub').style.cursor = 'pointer';
-      $('sub').onclick = (e) => { e.stopPropagation(); g.openExternalUrl?.(evt.joinUrl).catch(() => {}); };
-    }
+    const join = evt.joinUrl ? async () => {
+      try { await g.openExternalUrl?.(evt.joinUrl); }
+      catch { showToast({ text: 'Could not open the meeting link. Check the meeting details and try again.', kind: 'warn' }); }
+    } : null;
+    showToast({ text: join ? `${text}, click to join` : text, kind: 'info', onClick: join, durationMs: join ? 8000 : 0 });
   } else if (evt.type === 'morning') {
     greetUntil = Date.now() + 6500;
     $('sub').textContent = `${evt.weather || 'Morning!'} · ${evt.activeTasks} tasks`;
@@ -413,7 +422,7 @@ function updateStatusCircle() {
     speaking: 'pip · speaking…',
     working: 'pip · on it…',
     approval: 'pip · needs approval',
-    error: 'pip · needs a moment'
+    error: 'pip · something went wrong, check settings'
   };
   const desc = titles[currentState] || 'pip';
   circle.title = desc;
@@ -849,9 +858,8 @@ function pointInRect(x, y, r, pad = 6) {
   return r && r.width > 0 && x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
 }
 
-// The notch window is a rectangle (bigger than the pill while it animates, holds, or shows
-// voice), but only the pill/panel and the mascot dock are real UI. Make the window
-// click-through everywhere else so whatever sits right next to the pill stays clickable.
+// The window rect is bigger than the pill/panel and mascot dock (animation, hold ring, voice).
+// Make everything else click-through so apps right next to the pill stay clickable.
 let notchHit = null, lastCurX = -1, lastCurY = -1;
 function updateNotchHit(x = lastCurX, y = lastCurY) {
   if (!g.setNotchHit) return;
@@ -944,7 +952,7 @@ function reportHitRegion(force = false) {
     let maxExt = (targetNotchW + padW) / 2;
     let maxBottom = targetNotchH + padH;
 
-    // Also never shrink below the live rendered notch box mid-transition (prevents slicing off sides while 480px → 356px animates).
+    // Never shrink below the live notch box mid-transition, or its sides get clipped.
     const nr = notch.getBoundingClientRect();
     if (expanded && nr.width > 0 && nr.height > 0) {
       maxExt = Math.max(maxExt, (nr.width + padW) / 2);
@@ -1032,19 +1040,19 @@ $('quickForm').addEventListener('submit', async (e) => {
   quickBusy = true;
   quickBuffer = '';
   $('quickInput').value = '';
-  $('quickSend').textContent = '…';
+  $('quickSend').textContent = 'Asking…';
   renderQuickReply('Thinking…', true);
   try {
     const res = await g.askNotch(text, quickThreadId);
     if (reqId !== quickReqSeq) return;
     quickThreadId = res?.threadId || quickThreadId;
     $('quickOpenChat').hidden = !quickThreadId;
-    renderQuickReply(res?.text || quickBuffer || '(no reply)', false);
+    renderQuickReply(res?.text || quickBuffer || 'No reply came back. Press Enter to ask again, or check your model in Settings.', false);
     focusQuickInput();
   } catch (err) {
     if (reqId !== quickReqSeq) return;
     $('quickInput').value = text;
-    renderQuickReply(err?.message || 'Stopped.', true);
+    renderQuickReply(err?.message || 'The request stopped before finishing. Press Enter to retry, or check your model in Settings.', true);
     focusQuickInput(true);
   } finally {
     if (reqId === quickReqSeq) {
@@ -1069,7 +1077,7 @@ g.onNotchQuickDone?.(({ threadId, text }) => {
   if (threadId) { quickThreadId = threadId; $('quickOpenChat').hidden = false; }
   renderQuickReply(text || quickBuffer, false);
 });
-g.onNotchQuickError?.(({ error }) => renderQuickReply(error || 'Stopped.', true));
+g.onNotchQuickError?.(({ error }) => renderQuickReply(error || 'The request stopped before finishing. Press Enter to retry, or check your model in Settings.', true));
 
 $('presence').addEventListener('click', () => expand(true));
 if (g.onNotchReset) g.onNotchReset(() => {
@@ -1096,7 +1104,7 @@ $('headBackBtn')?.addEventListener('click', () => selectTab('home'));
 $('openChatHead')?.addEventListener('click', () => { expand(false); g.focusHome(); });
 $('openIntegrations')?.addEventListener('click', () => expand(true, 'integrations'));
 
-// ── Integrations: Spotify ──────────────────────────────────────────
+// Spotify integration
 let spotifyConnected = false;
 let spotifyState = { connected: false, mode: '', canSignIn: false, hasClientId: false };
 async function refreshSpotify() {
@@ -1134,7 +1142,10 @@ async function refreshSpotify() {
     }
     const goConn = $('npGoConnect');
     if (goConn && spotifyConnected) goConn.hidden = true;
-  } catch {}
+  } catch (err) {
+    const txt = $('spotifyStatusText');
+    if (txt) { txt.textContent = `Could not read Spotify status${err?.message ? ': ' + err.message : ''}. Reopen Integrations to try again.`; txt.classList.remove('ok'); }
+  }
 }
 async function runSpotifyConnect(mode, triggerBtn) {
   if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = mode === 'desktop' ? 'Connecting…' : 'Signing in…'; }
@@ -1142,7 +1153,7 @@ async function runSpotifyConnect(mode, triggerBtn) {
     await g.spotifyConnect?.(mode);
     refreshNowPlaying();
   } catch (e) {
-    const msg = String((e && e.message) || e || 'Connect failed');
+    const msg = String((e && e.message) || e || 'Could not connect to Spotify. Check that Spotify is open, then click Connect to try again.');
     const t = $('spotifyStatusText');
     if (mode === 'headless') {
       // Free accounts (or a cancelled sign-in): fall back to driving the Spotify app.
@@ -1186,9 +1197,10 @@ $('spotifyCidSave')?.addEventListener('click', async () => {
   await refreshSpotify();
 });
 $('spotifyClientId')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('spotifyCidSave')?.click(); } });
-// ── Now Playing (Spotify album art + controls) ─────────────────────
+// Now Playing: Spotify album art and controls
 let npState = { playing: false, art: '', repeat: 'off', progress: 0, duration: 0, fetchedAt: 0 };
 let npPollTimer = 0;
+let npFetched = false;
 let npTickTimer = 0;
 function fmtMs(ms) {
   const sec = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -1224,7 +1236,7 @@ async function npSeekTo(ms) {
   ms = Math.max(0, Math.min(dur - 500, ms));
   npState.progress = ms; npState.fetchedAt = Date.now(); npSeekAt = Date.now();
   renderNpProgress();
-  try { await g.spotifySeek?.(ms); } catch (err) { console.warn('seek failed', err); }
+  try { await g.spotifySeek?.(ms); } catch (err) { console.warn('seek failed', err); showToast({ text: 'Could not jump to that spot. Check Spotify and try again.', kind: 'warn' }); }
   setTimeout(refreshNowPlaying, 900);
 }
 (function wireNpSeek() {
@@ -1300,8 +1312,18 @@ function applyNowPlaying(s) {
   renderNpProgress();
 }
 async function refreshNowPlaying() {
-  try { const s = await g.spotifyNow?.(); applyNowPlaying(s); }
-  catch { applyNowPlaying({ playing: false, connected: spotifyConnected }); }
+  if (!npFetched && $('npArtist')) $('npArtist').textContent = 'Checking Spotify playback…';
+  try {
+    const s = await g.spotifyNow?.();
+    applyNowPlaying(s);
+    $('npArtist')?.removeAttribute('data-error');
+  } catch {
+    applyNowPlaying({ playing: false, connected: spotifyConnected });
+    const artist = $('npArtist');
+    if (artist) { artist.textContent = 'Could not sync playback. Check the Spotify connection and try again.'; artist.dataset.error = 'true'; }
+  } finally {
+    npFetched = true;
+  }
 }
 function startNpPoll() {
   if (!npPollTimer) npPollTimer = setInterval(() => { if (expanded) refreshNowPlaying(); }, 4500);
@@ -1310,13 +1332,13 @@ function startNpPoll() {
 $('nowPlayingBtn')?.addEventListener('click', () => expand(true, 'nowplaying'));
 $('npGoConnect')?.addEventListener('click', () => selectTab('integrations'));
 $('npSpotifyShortcut')?.addEventListener('click', () => selectTab('integrations'));
-$('npPlay')?.addEventListener('click', async () => { try { if (npState.playing) await g.spotifyPause?.(); else await g.spotifyPlay?.(''); } catch {} setTimeout(refreshNowPlaying, 350); });
-$('npNext')?.addEventListener('click', async () => { try { await g.spotifyNext?.(); } catch {} setTimeout(refreshNowPlaying, 550); });
-$('npPrev')?.addEventListener('click', async () => { try { await g.spotifyPrev?.(); } catch {} setTimeout(refreshNowPlaying, 550); });
-$('npLoop')?.addEventListener('click', async () => { const order = { off: 'context', context: 'track', track: 'off' }; const next = order[npState.repeat || 'off'] || 'context'; try { await g.spotifyRepeat?.(next); } catch {} setTimeout(refreshNowPlaying, 300); });
+$('npPlay')?.addEventListener('click', async () => { try { if (npState.playing) await g.spotifyPause?.(); else await g.spotifyPlay?.(''); } catch { showToast({ text: 'Playback could not be changed. Check Spotify and try again.', kind: 'warn' }); } setTimeout(refreshNowPlaying, 350); });
+$('npNext')?.addEventListener('click', async () => { try { await g.spotifyNext?.(); } catch { showToast({ text: 'Could not skip to the next track. Check Spotify and try again.', kind: 'warn' }); } setTimeout(refreshNowPlaying, 550); });
+$('npPrev')?.addEventListener('click', async () => { try { await g.spotifyPrev?.(); } catch { showToast({ text: 'Could not return to the previous track. Check Spotify and try again.', kind: 'warn' }); } setTimeout(refreshNowPlaying, 550); });
+$('npLoop')?.addEventListener('click', async () => { const order = { off: 'context', context: 'track', track: 'off' }; const next = order[npState.repeat || 'off'] || 'context'; try { await g.spotifyRepeat?.(next); } catch { showToast({ text: 'Repeat mode could not be changed. Check Spotify and try again.', kind: 'warn' }); } setTimeout(refreshNowPlaying, 300); });
 startNpPoll();
 
-// ── Integrations catalog (connect-only list, mirrors the HeyClicky set) ──
+// Integrations catalog: connect-only list, mirrors the HeyClicky set
 const INTEGRATIONS = [
   ['Aircall', 'Read conversations, manage channels, draft or send messages'],
   ['Airtable', 'Read, create, update, comment on or delete records & tables'],
@@ -1479,8 +1501,7 @@ const DIRECT_HINTS = {
   openai: { placeholder: 'OpenAI API key (sk-…)', url: 'https://platform.openai.com/api-keys' },
 };
 function intgSlug(name) { return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
-// Starter prompts per app (the "try asking" chips ChatGPT/Claude connectors show). Clicking one
-// asks pip right away in the notch, so connecting an app immediately proves it works with the AI.
+// Starter "try asking" prompts per app; clicking a chip asks pip right away in the notch.
 const INTG_TRY = {
   gmail: ['Summarize my unread emails', 'Find the last email from my boss'],
   'google-calendar': ["What's on my calendar today?", 'Find a free hour this week'],
@@ -1523,6 +1544,7 @@ const BRIEF_PROMPT = 'Give me my daily brief. Use my connected apps (email, cale
 let builtinApps = [];
 let briefRoutine = null;
 const intgChecking = new Set();
+let intgLoading = false, intgLoadError = '';
 
 function askPipFromNotch(text) {
   selectTab('quick');
@@ -1533,11 +1555,16 @@ function askPipFromNotch(text) {
 }
 
 async function refreshIntegrations() {
+  intgLoading = true;
+  intgLoadError = '';
+  renderIntgCatalog($('intgSearch')?.value || '');
   const [st, apps, routines] = await Promise.all([
     g.integrationsStatus?.().catch(() => null),
     g.builtinApps?.().catch(() => []),
     g.listRoutines?.().catch(() => []),
   ]);
+  intgLoading = false;
+  intgLoadError = st ? '' : 'Could not load integration status. Check your connection and retry.';
   intgState = st || { apps: {} };
   builtinApps = Array.isArray(apps) ? apps : [];
   briefRoutine = (Array.isArray(routines) ? routines : []).find((r) => r && r.name === BRIEF_NAME) || null;
@@ -1555,10 +1582,10 @@ async function checkIntegration(slug) {
   try {
     const r = await g.integrationsCheck?.(slug);
     const cur = intgState.apps?.[slug];
-    if (cur && r) { cur.actions = r.ok ? r.actions : null; cur.checkError = r.ok ? null : (r.error || 'Check failed'); }
+    if (cur && r) { cur.actions = r.ok ? r.actions : null; cur.checkError = r.ok ? null : (r.error || 'Could not check what this app can do. Click recheck or reconnect it.'); }
   } catch (err) {
     const cur = intgState.apps?.[slug];
-    if (cur) cur.checkError = String(err?.message || err || 'Check failed');
+    if (cur) cur.checkError = String(err?.message || err || 'Could not check what this app can do. Click recheck or reconnect it.');
   } finally {
     intgChecking.delete(slug);
     renderIntgCatalog($('intgSearch')?.value || '');
@@ -1700,6 +1727,28 @@ function renderIntgCatalog(filter = '') {
     frag.append(intgSection(connected.length || builtins.length ? 'Add more' : 'Apps'));
     for (const c of rest) frag.append(intgCard(i++, c));
   }
+  if (intgLoading || intgLoadError) {
+    const status = document.createElement('div');
+    status.className = intgLoadError ? 'intg-load-error' : 'intg-load-status';
+    status.setAttribute('role', intgLoadError ? 'alert' : 'status');
+    status.textContent = intgLoading ? 'Loading integrations…' : intgLoadError;
+    frag.prepend(status);
+    if (intgLoadError) {
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'intg-retry'; retry.textContent = 'Retry';
+      retry.addEventListener('click', refreshIntegrations);
+      status.append(' ', retry);
+    }
+  }
+  if (q && !intgLoading && !intgLoadError && !connected.length && !builtins.length && !rest.length && (!spCard || spCard.hidden)) {
+    const empty = document.createElement('div');
+    empty.className = 'intg-empty'; empty.setAttribute('role', 'status');
+    empty.textContent = `No integrations match “${filter.trim()}”.`;
+    const clear = document.createElement('button');
+    clear.type = 'button'; clear.className = 'intg-retry'; clear.textContent = 'Clear search';
+    clear.addEventListener('click', () => { const input = $('intgSearch'); if (input) { input.value = ''; renderIntgCatalog(''); input.focus(); } });
+    empty.append(' ', clear); frag.append(empty);
+  }
   host.append(frag);
 }
 
@@ -1714,7 +1763,7 @@ async function toggleDailyBrief(on) {
       showToast({ text: 'Daily brief turned off' });
     }
   } catch (err) {
-    showToast({ text: 'Could not change the daily brief' });
+    showToast({ text: `Could not change the daily brief${err?.message ? ': ' + err.message : ''}. Try the toggle again.`, kind: 'warn' });
   }
   refreshIntegrations();
 }
@@ -1757,7 +1806,7 @@ function openConnectDrawer(card, slug, name, initialErr = '') {
       renderIntgCatalog($('intgSearch')?.value || '');
     } catch (e) {
       go.disabled = false; go.textContent = 'Connect';
-      errBox.textContent = String((e && e.message) || e || 'Connection failed'); errBox.hidden = false;
+      errBox.textContent = String((e && e.message) || e || 'Could not connect. Check the token or URL, then click Connect to try again.'); errBox.hidden = false;
     }
   };
   go.onclick = submit;
@@ -1781,12 +1830,12 @@ document.getElementById('intgCatalog')?.addEventListener('click', async (e) => {
   const slug = card.dataset.slug || '', name = card.dataset.name || slug;
   const isConn = Boolean(intgState.apps?.[slug]?.connected);
   if (isConn) {
-    btn.disabled = true; btn.textContent = '…';
-    try { intgState = await g.integrationsDisconnect(slug); } catch {}
+    btn.disabled = true; btn.textContent = 'Disconnecting…';
+    try { intgState = await g.integrationsDisconnect(slug); }
+    catch (err) { showToast({ text: `Could not disconnect ${name}${err?.message ? ': ' + err.message : ''}. Try again.`, kind: 'warn' }); }
     renderIntgCatalog($('intgSearch')?.value || '');
     return;
   }
-  // Obsidian: instant native folder picker.
   if (slug === 'obsidian') {
     try {
       const r = await g.integrationsPickFolder?.();
@@ -1800,14 +1849,14 @@ document.getElementById('intgCatalog')?.addEventListener('click', async (e) => {
     openConnectDrawer(card, slug, name);
     return;
   }
-  // Automatic 1-click browser integration (direct official MCP OAuth 2.1 DCR or zero-key Connect bridge).
+  // Browser sign-in: direct official MCP OAuth 2.1 DCR or the zero-key Connect bridge.
   btn.disabled = true; btn.textContent = 'Connecting…';
   try {
     intgState = await g.integrationsConnectOAuth(slug, name);
     renderIntgCatalog($('intgSearch')?.value || '');
   } catch (err) {
     btn.disabled = false; btn.textContent = 'Connect';
-    openConnectDrawer(card, slug, name, String((err && err.message) || err || 'Sign-in cancelled').replace(/^[A-Z_]+:\s*/, ''));
+    openConnectDrawer(card, slug, name, String((err && err.message) || err || 'Browser sign-in did not finish. Paste a token or URL below, or click Connect to try again.').replace(/^[A-Z_]+:\s*/, ''));
   }
 });
 $('askClipHead')?.addEventListener('click', () => { expand(false); g.askClipboard(); });

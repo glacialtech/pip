@@ -4,7 +4,6 @@
   const PAL = { B: '#4c8dff', S: '#8fb6ff', D: '#2b5fd1', W: '#eef4ff', K: '#17213b', P: '#ff7bac', Y: '#ffe08a' };
   const CLOUD_A = ['....SSS...SS....', '..SSBBSS.SBBBS..', '.SBBBBBBBBBBBBB.', 'SBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBD', 'DBBBBBBBBBBBBBDD', '.DBBBBBBBBBBBBD.', '..DDDDDDDDDDDD..', '....DDDDDDDD....'];
   const CLOUD_B = ['.....SS..SSS....', '..SBBSS.SSBBBS..', '.SBBBBBBBBBBBBB.', 'SBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'BBBBBBBBBBBBBBBB', 'DBBBBBBBBBBBBBBB', 'DDBBBBBBBBBBBBBD', '.DBBBBBBBBBBBBD.', '..DDDDDDDDDDDD..', '.....DDDDDDD....'];
-  const rnd = (a, b) => a + Math.random() * (b - a);
 
   const DISS = Array.from({ length: 256 }, () => Math.random());
   const MORPH = 300;
@@ -43,11 +42,12 @@
 
     let grid = new Array(256).fill(null);
     let mode = 'expr', expr = 'neutral', animName = null;
-    let look = 0, blink = false, bob = 0, frameB = false;
+    let look = 0;
     let morphStart = -9999, prevGrid = null;
-    let raf = 0, drawAt = 0, blinkAt = performance.now() + rnd(1500, 4000);
-    let idleAt = performance.now() + rnd(4000, 9000), idleExpr = null, idleUntil = 0;
+    let raf = 0, drawAt = 0;
     let destroyed = false;
+    const rmq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const reduced = () => !!(rmq && rmq.matches);
 
     const P = (x, y, c) => { x |= 0; y |= 0; if (c && x >= 0 && x < 16 && y >= 0 && y < 16) grid[y * 16 + x] = c; };
     const clearG = () => grid.fill(null);
@@ -65,11 +65,10 @@
     }
     function closed(ey) { P(4, ey + 1, PAL.K); P(5, ey + 1, PAL.K); P(10, ey + 1, PAL.K); P(11, ey + 1, PAL.K); }
     function drawExpr() {
-      const yOff = 3 + (bob ? -1 : 0);
-      cloud(yOff, frameB);
+      const yOff = 3;
+      cloud(yOff, false);
       const ey = yOff + 4, my = yOff + 7;
-      const e = idleUntil > performance.now() && idleExpr ? idleExpr : expr;
-      if (blink && (e === 'neutral' || e === 'focused' || e === 'curious')) { closed(ey); return; }
+      const e = expr;
       switch (e) {
         case 'happy': case 'proud':
           eyesOpen(ey, true); P(2, my - 1, PAL.P); P(13, my - 1, PAL.P); P(6, my, PAL.K); P(7, my, PAL.K); P(8, my, PAL.K); P(9, my, PAL.K);
@@ -185,19 +184,31 @@
       blit();
     }
 
-    function loop(t) {
-      if (destroyed) return;
+    function draw(t) { render(t); try { img.src = cv.toDataURL(); } catch {  } }
 
+    // Frames only run while an animation or a state morph is in progress; a settled
+    // expression is drawn once. Reduced motion always gets a single static frame.
+    function loop(t) {
+      raf = 0;
+      if (destroyed) return;
       if (img.isConnected) wasConnected = true; else if (wasConnected) { destroyed = true; return; }
-      if (t > blinkAt) { blink = !blink; blinkAt = t + (blink ? 110 : rnd(1800, 4800)); }
-      if (Math.floor(t / 430) % 2 !== (frameB ? 1 : 0)) frameB = !frameB;
-      bob = Math.floor(t / 900) % 2;
-      if (mode === 'expr' && t > idleAt && expr === 'neutral') { idleExpr = Math.random() < 0.5 ? 'wink' : 'curious'; idleUntil = t + 900; idleAt = t + rnd(5000, 11000); }
-      if (t - drawAt > 80 || t - morphStart < MORPH) { drawAt = t; render(t); try { img.src = cv.toDataURL(); } catch {  } }
-      raf = requestAnimationFrame(loop);
+      if (reduced()) { prevGrid = null; draw(t); return; }
+      const morphing = t - morphStart < MORPH;
+      if (t - drawAt > 80 || morphing) { drawAt = t; draw(t); }
+      if (mode === 'anim' || morphing) raf = requestAnimationFrame(loop);
+      else draw(t);
     }
-    render(performance.now()); try { img.src = cv.toDataURL(); } catch {  }
-    raf = requestAnimationFrame(loop);
+    function kick() {
+      if (destroyed) return;
+      if (reduced()) { if (raf) { cancelAnimationFrame(raf); raf = 0; } prevGrid = null; draw(performance.now()); return; }
+      if (!raf) raf = requestAnimationFrame(loop);
+    }
+    draw(performance.now());
+    kick();
+    if (rmq) {
+      const onMotionPref = () => kick();
+      if (rmq.addEventListener) rmq.addEventListener('change', onMotionPref); else if (rmq.addListener) rmq.addListener(onMotionPref);
+    }
 
     function route(art) {
       if (art && (art.anim || art.animation)) {
@@ -208,10 +219,10 @@
     }
 
     return {
-      apply(art) { route(art); },
-      setState(s) { route({ state: s, label: s }); },
-      setExpression(n) { if (n) setExpr(MAP[n] || n); },
-      setFace(f) { look = f; },
+      apply(art) { route(art); kick(); },
+      setState(s) { route({ state: s, label: s }); kick(); },
+      setExpression(n) { if (n) { setExpr(MAP[n] || n); kick(); } },
+      setFace(f) { look = f; kick(); },
       destroy() { destroyed = true; cancelAnimationFrame(raf); }
     };
   }

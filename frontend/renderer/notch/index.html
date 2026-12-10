@@ -10,9 +10,8 @@
 </head>
 <body>
   <section id="notch" class="notch" data-state="idle" aria-label="pip companion">
-    <!-- Collapsed pill: mascot · status · live indicator -->
     <button id="presence" class="pill" aria-label="expand pip" aria-expanded="false" aria-controls="panel">
-      <span class="pill-mascot"><img id="mascot" class="mascot" alt="" /></span>
+      <span class="pill-mascot"><img id="mascot" class="mascot" alt="" width="26" height="26" /></span>
       <span id="sub" class="sub">Here with you</span>
       <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       <span id="pillBadge" class="pill-badge" hidden>0</span>
@@ -22,12 +21,10 @@
     <!-- Voice visualizer: pill opens into a compact notch while talking -->
     <div id="voiceViz" class="voice-viz" aria-hidden="true"></div>
 
-    <!-- Expanded panel -->
     <div id="panel" class="panel" inert>
       <header class="panel-head">
         <div class="head-left">
           <span id="headStatusCircle" class="status-circle" data-state="idle" role="img" aria-label="pip status">
-            <span class="status-circle-aura" aria-hidden="true"></span>
             <span class="status-circle-ring" aria-hidden="true"></span>
             <span class="status-circle-dot" aria-hidden="true"></span>
           </span>
@@ -79,10 +76,10 @@
       </header>
 
       <div class="views">
-        <!-- Home: who/what Pip is doing right now -->
+        <!-- Home: pip as a pixel pet in a day/night meadow -->
         <div class="view" data-view="home">
           <div id="roam" class="roam is-night">
-            <!-- Moonlit Meadow crossfading landscape backdrop -->
+            <!-- Day/night meadow backdrop; the two layers crossfade -->
             <div class="meadow-backdrop" aria-hidden="true">
               <div class="meadow-layer day"></div>
               <div class="meadow-layer night"></div>
@@ -92,24 +89,20 @@
             <div id="petFood" class="pet-food" hidden aria-hidden="true"></div>
             <div id="petFx" class="pet-fx" aria-hidden="true"></div>
 
-            <!-- Right side HUD: heading + 3 horizontal gauges + 2 care buttons -->
             <div class="pet-hud">
               <div class="pet-gauge-group">
                 <div class="pet-level-wrap">
                   <canvas id="petLevelCv" class="pet-canvas lvl" aria-hidden="true"></canvas>
                 </div>
                 <div class="pet-gauges" role="group" aria-label="Pet status">
-                  <!-- Row 1: Energy / XP -->
                   <div class="pet-gauge-row" id="rowXp" role="meter" aria-label="Energy" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0" title="Energy / XP">
                     <span class="gauge-icon xp-icon" aria-hidden="true"><canvas class="pet-canvas" width="5" height="7"></canvas></span>
                     <div class="gauge-segments" id="petXpSegs" aria-hidden="true"></div>
                   </div>
-                  <!-- Row 2: Hunger -->
                   <div class="pet-gauge-row" id="rowHunger" role="meter" aria-label="Hunger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Hunger">
                     <span class="gauge-icon hunger-icon" aria-hidden="true"><canvas class="pet-canvas" width="7" height="6"></canvas></span>
                     <div class="gauge-segments" id="petHungerSegs" aria-hidden="true"></div>
                   </div>
-                  <!-- Row 3: Happiness -->
                   <div class="pet-gauge-row" id="rowHappy" role="meter" aria-label="Happiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Happiness">
                     <span class="gauge-icon happy-icon" aria-hidden="true"><canvas class="pet-canvas" width="7" height="6"></canvas></span>
                     <div class="gauge-segments" id="petHappySegs" aria-hidden="true"></div>
@@ -134,7 +127,6 @@
           <div id="quickReply" class="quick-reply" aria-live="polite"></div>
         </div>
 
-        <!-- Integrations: compact HeyClicky-style connect list -->
         <div class="view intg-view" data-view="integrations" hidden>
           <div class="intg-top">
             <span class="intg-title">Integrations</span>
@@ -142,11 +134,10 @@
           </div>
 
           <div class="intg-list">
-            <!-- Spotify, one-click connect -->
             <div class="intg-card" data-intg="spotify">
               <div class="intg-row">
                 <span class="intg-logo spotify" aria-hidden="true">
-                  <img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" />
+                  <img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" width="20" height="20" />
                 </span>
                 <div class="intg-meta">
                   <b>Spotify</b>
@@ -173,7 +164,6 @@
           </div>
         </div>
 
-        <!-- Now Playing: full-bleed Dynamic-Island media player -->
         <div class="view np-view" data-view="nowplaying" hidden>
           <div class="np-backdrop" id="npBackdrop" aria-hidden="true"></div>
           <div class="np-hero">
@@ -192,7 +182,7 @@
                 <b id="npTrack" class="np-track">Nothing playing</b>
                 <span class="np-eq" id="npEq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               </div>
-              <small id="npArtist" class="np-artist">Open Spotify to sync playback</small>
+              <small id="npArtist" class="np-artist" role="status" aria-live="polite">Open Spotify to sync playback</small>
               <button id="npGoConnect" class="np-connect-pill" type="button" hidden>Connect Spotify</button>
             </div>
           </div>

@@ -39,13 +39,9 @@
     if (inited || !$('devExpr')) return; inited = true;
 
     $('devReplayTour')?.addEventListener('click', () => {
-      if (!window.PipTour) return toast('Tour unavailable', true);
+      if (!window.PipTour) return toast('The tour could not open because onboarding did not load. Reload this window and try again.', true);
       $('settingsBack')?.click();
       setTimeout(() => window.PipTour.start({}), 180);
-    });
-    $('devResetTour')?.addEventListener('click', async () => {
-      try { await g?.setSettings?.({ onboardingDone: false }); toast('Tour will show on next launch.'); }
-      catch { toast('Could not update settings.', true); }
     });
 
     const img = $('devMascot');
@@ -65,17 +61,17 @@
 
     const sWrap = $('devSounds');
     if (sWrap) SOUNDS.forEach((k) => sWrap.appendChild(chip(k, () => {
-      if (!window.PipEarcons || !window.PipEarcons.play(k)) toast('Sounds are off or unavailable.', true);
+      if (!window.PipEarcons || !window.PipEarcons.play(k)) toast('Sounds are off or audio is unavailable. Turn on Subtle companion sounds in Notch & cursor and try again.', true);
     })));
 
     $('devSpeak')?.addEventListener('click', async () => {
       try { await g?.speak?.("Hi, I'm Pip. This is a voice test."); toast('Speaking…'); }
-      catch { toast('Voice test failed.', true); }
+      catch (e) { toast(`Voice test failed (${e?.message || 'the speech engine did not respond'}). Check your Voice settings and try again.`, true); }
     });
 
     renderDiag();
     $('devCopyDiag')?.addEventListener('click', async () => {
-      toast((await copyText(await diagText())) ? 'Diagnostics copied.' : 'Copy failed.', false);
+      toast((await copyText(await diagText())) ? 'Diagnostics copied.' : 'Could not copy diagnostics. Click this window and try again, or use Export logs.', false);
     });
     // A bare location.reload() left the island closed while the backend still thought it was
     // open, so nothing came back. The backend reloads every window and reopens this page.
@@ -97,7 +93,6 @@
     initTerminal();
   }
 
-  // ── Debug terminal ────────────────────────────────────────────────
   const term = { last: 0, timer: 0, history: [], hIdx: -1, max: 1500 };
 
   function termVisible() {
@@ -175,7 +170,7 @@
     $('devTermClear')?.addEventListener('click', () => $('devTermOut').replaceChildren());
     $('devTermCopy')?.addEventListener('click', async () => {
       const text = [...$('devTermOut').children].map((n) => n.textContent).join('\n');
-      toast((await copyText(text)) ? 'Terminal copied.' : 'Copy failed.');
+      toast((await copyText(text)) ? 'Terminal copied.' : 'Could not copy the terminal. Select the text and press Ctrl+C.');
     });
     $('devTermErrors')?.addEventListener('change', () => { $('devTermOut').replaceChildren(); term.last = 0; pollLogs(true); });
     const quick = $('devTermQuick');
@@ -184,7 +179,6 @@
     document.addEventListener('visibilitychange', () => pollLogs(false));
   }
 
-  // ── Diagnostics ───────────────────────────────────────────────────
   function versions() {
     const ua = navigator.userAgent;
     const pick = (re) => (ua.match(re) || [])[1] || '?';

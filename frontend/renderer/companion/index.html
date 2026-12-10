@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self';" />
+  <title>pip companion</title>
   <link rel="stylesheet" href="../shared/theme.css" />
   <link rel="stylesheet" href="companion.css" />
 </head>
 <body>
+<main>
   <canvas id="draw"></canvas>
   <div id="screenPenTip" class="pen-tip" hidden aria-hidden="true">
     <svg class="pen-svg" viewBox="0 0 24 24" fill="none">
@@ -15,12 +17,13 @@
       <circle cx="2" cy="22" r="1.6" fill="#1e293b"/>
     </svg>
   </div>
-  <div id="control" class="control" aria-hidden="true"><div class="control-aura"></div><div class="control-bloom"></div><div class="control-chip"><span class="control-dot"></span><b>pip is using your computer</b><span id="controlLabel" class="control-label"></span><kbd>Esc</kbd><span class="control-stop">to stop</span></div></div>
-  <div id="agentCrew" class="agent-crew" aria-hidden="true"></div>
+  <div id="control" class="control" role="status" aria-live="polite"><div class="control-chip"><span class="control-dot" aria-hidden="true"></span><b>pip is using your computer</b><span id="controlLabel" class="control-label"></span><kbd>Esc</kbd><span class="control-stop">to stop</span></div></div>
+  <div id="agentCrew" class="agent-crew" role="status" aria-live="polite"></div>
   <div id="buddy" class="buddy hidden">
     <div id="bubble" class="bubble"></div>
     <img id="mascot" class="mascot" alt="" />
   </div>
+</main>
   <script src="../shared/mascot.js"></script>
   <script src="../shared/pip-blob.js"></script>
   <script src="../shared/pixel-pet.js"></script>

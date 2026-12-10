@@ -17,6 +17,13 @@
   const ANIMATIONS = Object.freeze(['alert', 'exclamation', 'notification', 'sleep', 'thinking', 'thinking-extra', 'wide-eyes']);
   const expr = (n) => BASE + 'expr/' + (EXPRESSIONS.includes(n) ? n : 'neutral') + '.svg';
   const anim = (n) => BASE + 'anim/' + (ANIMATIONS.includes(n) ? n : 'thinking') + '.gif';
+  // Animated GIFs ignore the CSS reduced-motion rule, so swap in a matching still face.
+  const STILL_FOR_ANIM = Object.freeze({ alert: 'surprised', exclamation: 'surprised', notification: 'proud', sleep: 'sleepy', thinking: 'curious', 'thinking-extra': 'curious', 'wide-eyes': 'attentive' });
+  const reducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  function still(art) {
+    if (!art || !art.anim || !reducedMotion()) return art;
+    return { ...art, src: expr(STILL_FOR_ANIM[art.animation] || 'curious') };
+  }
 
   const STATE = {
     idle:      { src: expr('neutral'),  anim: false, label: 'Here', expression: 'neutral' },
@@ -36,9 +43,9 @@
 
   function forBody(body) {
     const fallback = STATE[body?.state] || STATE.idle;
-    if (ANIMATIONS.includes(body?.animation)) return { src: anim(body.animation), anim: true, label: fallback.label, animation: body.animation };
+    if (ANIMATIONS.includes(body?.animation)) return still({ src: anim(body.animation), anim: true, label: fallback.label, animation: body.animation });
     if (EXPRESSIONS.includes(body?.expression)) return { src: expr(body.expression), anim: false, label: fallback.label, expression: body.expression };
-    return fallback;
+    return still(fallback);
   }
   function validateAction(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -150,10 +157,10 @@
   function styleJobMascot(imgEl, colorKey, stateStr = 'working') {
     const palette = resolveJobColor(colorKey);
     const moodMap = {
-      working: { src: anim('thinking-extra'), anim: true },
-      thinking: { src: anim('thinking'), anim: true },
-      waiting: { src: anim('exclamation'), anim: true },
-      approval: { src: anim('exclamation'), anim: true },
+      working: { src: anim('thinking-extra'), anim: true, animation: 'thinking-extra' },
+      thinking: { src: anim('thinking'), anim: true, animation: 'thinking' },
+      waiting: { src: anim('exclamation'), anim: true, animation: 'exclamation' },
+      approval: { src: anim('exclamation'), anim: true, animation: 'exclamation' },
       done: { src: expr('proud'), anim: false, expression: 'proud' },
       failed: { src: expr('sad'), anim: false, expression: 'sad' },
       error: { src: expr('sad'), anim: false, expression: 'sad' },
@@ -161,13 +168,13 @@
       stopped: { src: expr('sleepy'), anim: false, expression: 'sleepy' },
       idle: { src: expr('neutral'), anim: false, expression: 'neutral' }
     };
-    const art = moodMap[String(stateStr || 'working').toLowerCase()] || moodMap.working;
+    const art = still(moodMap[String(stateStr || 'working').toLowerCase()] || moodMap.working);
     if (imgEl) {
       if (imgEl.getAttribute?.('src') !== art.src) {
         imgEl.src = art.src;
         imgEl.setAttribute?.('src', art.src);
       }
-      imgEl.style.filter = `${palette.filter} drop-shadow(0 4px 10px ${palette.hex}66)`;
+      imgEl.style.filter = `${palette.filter} drop-shadow(0 4px 10px rgba(0, 0, 0, .45))`;
     }
     return { ...palette, ...art };
   }
@@ -176,7 +183,7 @@
     base: BASE, EXPRESSIONS, ANIMATIONS, squads: SQUADS, getSquad,
     JOB_PALETTE, resolveJobColor, styleJobMascot,
     expr, anim, STATE, TALK_CYCLE, forBody, validateAction, parseBody, visibleText, promptBlock, inferExpression,
-    forState(state) { return STATE[state] || STATE.idle; },
+    forState(state) { return still(STATE[state] || STATE.idle); },
     talkFrame(i) { return TALK_CYCLE[i % TALK_CYCLE.length]; }
   };
 });

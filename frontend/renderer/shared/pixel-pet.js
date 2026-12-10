@@ -34,6 +34,7 @@
 
   function mount(img, opts = {}) {
     if (!img) return null;
+    const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false, addEventListener() {} };
     const px = opts.px || 32;
     const cv = document.createElement('canvas'); cv.width = 16; cv.height = 16;
     const ctx = cv.getContext('2d');
@@ -172,8 +173,8 @@
     const ANIM = { 'wide-eyes': aWideEyes, 'thinking': aThinking, 'thinking-extra': aOrbit, 'alert': aAlert, 'exclamation': aExclaim, 'notification': aNotify, 'sleep': aSleep };
 
     function startMorph() { morphStart = performance.now(); prevGrid = grid.slice(); }
-    function setExpr(e) { if (!e) return; if (mode === 'anim') startMorph(); mode = 'expr'; expr = e; animName = null; }
-    function setAnim(name) { if (mode === 'anim' && animName === name) return; startMorph(); mode = 'anim'; animName = name; }
+    function setExpr(e) { if (!e) return; if (mode === 'anim' && !motionPreference.matches) startMorph(); mode = 'expr'; expr = e; animName = null; refreshStatic(); }
+    function setAnim(name) { if (mode === 'anim' && animName === name) return; if (!motionPreference.matches) startMorph(); mode = 'anim'; animName = name; refreshStatic(); }
 
     function render(t) {
       clearG();
@@ -189,15 +190,26 @@
       if (destroyed) return;
 
       if (img.isConnected) wasConnected = true; else if (wasConnected) { destroyed = true; return; }
-      if (t > blinkAt) { blink = !blink; blinkAt = t + (blink ? 110 : rnd(1800, 4800)); }
-      if (Math.floor(t / 430) % 2 !== (frameB ? 1 : 0)) frameB = !frameB;
-      bob = Math.floor(t / 900) % 2;
-      if (mode === 'expr' && t > idleAt && expr === 'neutral') { idleExpr = Math.random() < 0.5 ? 'wink' : 'curious'; idleUntil = t + 900; idleAt = t + rnd(5000, 11000); }
+      if (!motionPreference.matches) {
+        if (t > blinkAt) { blink = !blink; blinkAt = t + (blink ? 110 : rnd(1800, 4800)); }
+        if (Math.floor(t / 430) % 2 !== (frameB ? 1 : 0)) frameB = !frameB;
+        bob = Math.floor(t / 900) % 2;
+        if (mode === 'expr' && t > idleAt && expr === 'neutral') { idleExpr = Math.random() < 0.5 ? 'wink' : 'curious'; idleUntil = t + 900; idleAt = t + rnd(5000, 11000); }
+      } else {
+        blink = false; frameB = false; bob = 0; idleExpr = null; idleUntil = 0;
+      }
       if (t - drawAt > 80 || t - morphStart < MORPH) { drawAt = t; render(t); try { img.src = cv.toDataURL(); } catch {  } }
-      raf = requestAnimationFrame(loop);
+      if (!motionPreference.matches) raf = requestAnimationFrame(loop);
     }
     render(performance.now()); try { img.src = cv.toDataURL(); } catch {  }
-    raf = requestAnimationFrame(loop);
+    if (!motionPreference.matches) raf = requestAnimationFrame(loop);
+
+    function refreshStatic() {
+      if (!motionPreference.matches || destroyed) return;
+      blink = false; frameB = false; bob = 0; idleExpr = null; idleUntil = 0;
+      render(performance.now());
+      try { img.src = cv.toDataURL(); } catch {  }
+    }
 
     function route(art) {
       if (art && (art.anim || art.animation)) {
@@ -206,6 +218,12 @@
       }
       setExpr(typeof art === 'string' ? (MAP[art] || art) : exprFromArt(art));
     }
+
+    motionPreference.addEventListener?.('change', () => {
+      cancelAnimationFrame(raf);
+      if (motionPreference.matches) refreshStatic();
+      else { blinkAt = performance.now() + rnd(1500, 4000); raf = requestAnimationFrame(loop); }
+    });
 
     return {
       apply(art) { route(art); },

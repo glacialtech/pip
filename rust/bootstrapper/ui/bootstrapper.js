@@ -101,7 +101,7 @@ function renderStatus(st) {
       setState('ready', `pip is up to date (v${st.current})`, 'happy');
     } else {
       $('primaryBtn').textContent = 'Update pip';
-      $('buildDetail').textContent = `${st.installPath}${st.current ? ' · v' + st.current : ''} · tap Update to reinstall the latest`;
+      $('buildDetail').textContent = `${st.installPath}${st.current ? ' · v' + st.current : ''} · click Update pip to reinstall the latest`;
       setBadge($('buildBadge'), 'Installed', 'ok');
       setState('ready', 'pip is installed', 'ready');
     }
@@ -115,15 +115,33 @@ function renderStatus(st) {
   }
 }
 
+// Error text from the backend may lack end punctuation; add it before appending a next step.
+const sentence = (s) => { const t = String(s).trim(); return /[.!?]$/.test(t) ? t : t + '.'; };
+
+const ENV_BADGES = ['nodeBadge', 'pythonBadge', 'ollamaBadge', 'rustBadge', 'buildBadge'];
+
 async function checkEnvironment() {
   if (busy) return;
+  setButtonsDisabled(true);
+  for (const id of ENV_BADGES) setBadge($(id), 'Checking');
+  $('topStatus').textContent = '';
+  $('topStatus').removeAttribute('data-tone');
   setState('working', 'Checking PC…', 'checking');
   try {
     const st = await api.checkStatus();
     renderStatus(st);
   } catch (err) {
+    const msg = err?.message || String(err);
+    for (const id of ENV_BADGES) setBadge($(id), 'Unavailable', 'err');
     setState('error', 'Status check failed', 'error');
-    appendLog('Error checking environment: ' + (err.message || err));
+    $('buildDetail').textContent = 'Could not check the installation. Click Check status to retry.';
+    $('stepTitle').textContent = 'Status check failed';
+    $('stepSub').textContent = `Could not read this PC's setup (${msg}). Click Check status to retry.`;
+    $('topStatus').textContent = 'Check failed';
+    $('topStatus').dataset.tone = 'error';
+    appendLog('Error checking environment: ' + sentence(msg) + ' Click Check status to retry.');
+  } finally {
+    setButtonsDisabled(false);
   }
 }
 
@@ -131,6 +149,7 @@ async function runBootstrapAction(action, opts = {}) {
   if (busy) return;
   setButtonsDisabled(true);
   $('topStatus').textContent = '';
+  $('topStatus').removeAttribute('data-tone');
   $('progressBar').style.width = '6%';
   setBadge($('pctBadge'), 'Running…', 'warn');
   const labelMap = {
@@ -138,6 +157,7 @@ async function runBootstrapAction(action, opts = {}) {
     repair: 'Repairing pip installation…',
     uninstall: 'Uninstalling pip…'
   };
+  const failTitle = { install: 'Install failed', repair: 'Repair failed', uninstall: 'Uninstall failed' }[action] || 'Setup failed';
   $('stepTitle').textContent = labelMap[action] || 'Working…';
   setState('working', labelMap[action] || 'Working…', 'working');
 
@@ -149,24 +169,31 @@ async function runBootstrapAction(action, opts = {}) {
       $('stepTitle').textContent = res.title || 'Completed';
       $('stepSub').textContent = res.subtitle || 'All steps finished cleanly.';
       $('topStatus').textContent = action === 'uninstall' ? 'Uninstalled' : 'Ready';
-      $('topStatus').style.color = '#7ccf93';
+      $('topStatus').dataset.tone = 'success';
       setState('ready', action === 'uninstall' ? 'Uninstalled' : 'All set', 'happy');
       if (res.status) renderStatus(res.status);
     } else {
+      $('progressBar').style.width = '0%';
       setBadge($('pctBadge'), 'Failed', 'err');
-      $('stepTitle').textContent = 'Action did not complete';
-      $('stepSub').textContent = res?.error || 'Check the log below for details.';
-      $('topStatus').textContent = 'Failed';
-      $('topStatus').style.color = '#f1a39b';
-      appendLog('ERROR: ' + (res?.error || 'unknown error'));
-      setState('error', 'Needs attention', 'error');
+      $('stepTitle').textContent = failTitle;
+      $('stepSub').textContent = res?.error
+        ? `${sentence(res.error)} Review the log below, then retry or click Repair.`
+        : 'The installer stopped without a reason. Check your internet connection, then retry.';
+      $('topStatus').textContent = failTitle;
+      $('topStatus').dataset.tone = 'error';
+      appendLog('ERROR: ' + (res?.error || 'the installer returned no error detail'));
+      setState('error', failTitle, 'error');
     }
   } catch (err) {
-    setBadge($('pctBadge'), 'Error', 'err');
-    $('stepTitle').textContent = 'Error';
-    $('stepSub').textContent = err.message || String(err);
-    appendLog('ERROR: ' + (err.message || err));
-    setState('error', 'Failed', 'error');
+    const msg = err?.message || String(err);
+    $('progressBar').style.width = '0%';
+    setBadge($('pctBadge'), 'Failed', 'err');
+    $('stepTitle').textContent = failTitle;
+    $('stepSub').textContent = `${sentence(msg)} Review the log below, then retry or click Repair.`;
+    $('topStatus').textContent = failTitle;
+    $('topStatus').dataset.tone = 'error';
+    appendLog('ERROR: ' + msg);
+    setState('error', failTitle, 'error');
   } finally {
     setButtonsDisabled(false);
   }
@@ -191,37 +218,63 @@ $('launchTopBtn').onclick = async () => {
   $('launchTopBtn').disabled = true;
   $('launchTopBtn').textContent = 'Opening…';
   try {
-    await api.launchApp();
+    const res = await api.launchApp();
+    if (res && res.ok === false) throw new Error(res.error || 'pip.exe was not found.');
   } catch (err) {
-    appendLog('Could not launch pip: ' + (err.message || err));
+    const msg = err?.message || String(err);
+    appendLog('Could not launch pip: ' + sentence(msg) + ' Click Repair to reinstall pip, then try Open pip again.');
+    $('stepTitle').textContent = 'Could not open pip';
+    $('stepSub').textContent = `${sentence(msg)} Click Repair to reinstall pip, then try Open pip again.`;
+    $('topStatus').textContent = 'Launch failed';
+    $('topStatus').dataset.tone = 'error';
+    setState('error', 'Launch failed', 'error');
     $('launchTopBtn').disabled = false;
     $('launchTopBtn').textContent = 'Open pip';
   }
 };
 
+function openUninstall() {
+  $('uninstallModal').hidden = false;
+  $('uninstallCancel').focus();
+}
+// Return focus to the Uninstall button so keyboard users land where they started.
+function closeUninstall() {
+  $('uninstallModal').hidden = true;
+  $('uninstallBtn').focus();
+}
+
 $('uninstallBtn').onclick = () => {
   if (busy) return;
-  $('uninstallModal').hidden = false;
+  openUninstall();
 };
-$('uninstallCancel').onclick = () => {
-  $('uninstallModal').hidden = true;
-};
+$('uninstallCancel').onclick = closeUninstall;
 $('uninstallKeep').onclick = () => {
-  $('uninstallModal').hidden = true;
+  closeUninstall();
   runBootstrapAction('uninstall', { removeData: false });
 };
 $('uninstallAll').onclick = () => {
-  $('uninstallModal').hidden = true;
+  closeUninstall();
   runBootstrapAction('uninstall', { removeData: true });
 };
 
 document.addEventListener('keydown', (e) => {
+  const modal = $('uninstallModal');
   if (e.key === 'Escape') {
-    if (!$('uninstallModal').hidden) {
-      $('uninstallModal').hidden = true;
+    if (!modal.hidden) {
+      closeUninstall();
     } else if (!busy) {
       api.close();
     }
+    return;
+  }
+  // Keep Tab inside the dialog while it is open.
+  if (e.key === 'Tab' && !modal.hidden) {
+    const items = [...modal.querySelectorAll('button:not([disabled])')];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!modal.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
   }
 });
 
