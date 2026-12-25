@@ -7,6 +7,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
 use std::ptr::null;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -27,9 +28,14 @@ type LRESULT = isize;
 
 const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
 const GWL_STYLE: i32 = -16;
+const GWL_EXSTYLE: i32 = -20;
+const WS_EX_LAYERED: LONG = 0x00080000;
+const WS_EX_TRANSPARENT: LONG = 0x00000020;
 const ES_PASSWORD: LONG = 0x0020;
 const EM_GETPASSWORDCHAR: UINT = 0x00D2;
+const INPUT_MOUSE: DWORD = 0;
 const INPUT_KEYBOARD: DWORD = 1;
+const KEYEVENTF_EXTENDEDKEY: DWORD = 0x0001;
 const KEYEVENTF_KEYUP: DWORD = 0x0002;
 const KEYEVENTF_UNICODE: DWORD = 0x0004;
 const SW_SHOW: i32 = 5;
@@ -41,13 +47,45 @@ const SM_CXVIRTUALSCREEN: i32 = 78;
 const SM_CYVIRTUALSCREEN: i32 = 79;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
+const MOUSEEVENTF_MOVE: DWORD = 0x0001;
 const MOUSEEVENTF_LEFTDOWN: DWORD = 0x0002;
 const MOUSEEVENTF_LEFTUP: DWORD = 0x0004;
 const MOUSEEVENTF_RIGHTDOWN: DWORD = 0x0008;
 const MOUSEEVENTF_RIGHTUP: DWORD = 0x0010;
+const MOUSEEVENTF_MIDDLEDOWN: DWORD = 0x0020;
+const MOUSEEVENTF_MIDDLEUP: DWORD = 0x0040;
 const MOUSEEVENTF_WHEEL: DWORD = 0x0800;
+const MOUSEEVENTF_VIRTUALDESK: DWORD = 0x4000;
+const MOUSEEVENTF_ABSOLUTE: DWORD = 0x8000;
+const WM_KEYDOWN: UINT = 0x0100;
+const WM_KEYUP: UINT = 0x0101;
+const WM_CHAR: UINT = 0x0102;
+const WM_LBUTTONDOWN: UINT = 0x0201;
+const WM_MOUSEMOVE: UINT = 0x0200;
+const WM_LBUTTONUP: UINT = 0x0202;
+const WM_LBUTTONDBLCLK: UINT = 0x0203;
+const WM_RBUTTONDOWN: UINT = 0x0204;
+const WM_RBUTTONUP: UINT = 0x0205;
+const WM_MBUTTONDOWN: UINT = 0x0207;
+const WM_MBUTTONUP: UINT = 0x0208;
+const WM_MOUSEWHEEL: UINT = 0x020A;
+const MK_LBUTTON: WPARAM = 0x0001;
+const MK_RBUTTON: WPARAM = 0x0002;
+const MK_MBUTTON: WPARAM = 0x0010;
+const GCL_STYLE: i32 = -26;
+const CS_DBLCLKS: DWORD = 0x0008;
+const DWMWA_EXTENDED_FRAME_BOUNDS: DWORD = 9;
+const DWMWA_CLOAKED: DWORD = 14;
 const HKEY_LOCAL_MACHINE: HKEY = 0x80000002u32 as isize;
 const KEY_READ: DWORD = 0x20019;
+
+pub(crate) const FREEFALL_EVENT_TAG: ULONG_PTR = 0x05C7_D1FE;
+pub(crate) const TYPE_GAP_MS: u64 = 15;
+const MODIFIER_VKS: [u16; 8] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
+const EXTENDED_VKS: [u16; 17] = [
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD,
+    0xAE, 0xAF,
+];
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -154,13 +192,28 @@ extern "system" {
     fn GetWindowRect(hWnd: HWND, lpRect: *mut RECT) -> BOOL;
     fn GetGUIThreadInfo(idThread: DWORD, pgui: *mut GUITHREADINFO) -> BOOL;
     fn GetWindowLongW(hWnd: HWND, nIndex: i32) -> LONG;
+    fn GetWindowDisplayAffinity(hWnd: HWND, pdwAffinity: *mut DWORD) -> BOOL;
     fn SendMessageW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    fn PostMessageW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) -> BOOL;
+    fn WindowFromPoint(Point: POINT) -> HWND;
+    fn ScreenToClient(hWnd: HWND, lpPoint: *mut POINT) -> BOOL;
     fn SendInput(cInputs: UINT, pInputs: *const INPUT, cbSize: i32) -> UINT;
     fn GetAsyncKeyState(vKey: i32) -> i16;
     fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     fn SetCursorPos(X: i32, Y: i32) -> BOOL;
-    fn mouse_event(dwFlags: DWORD, dx: DWORD, dy: DWORD, dwData: DWORD, dwExtraInfo: ULONG_PTR);
-    fn keybd_event(bVk: u8, bScan: u8, dwFlags: DWORD, dwExtraInfo: ULONG_PTR);
+    fn GetClassLongW(hWnd: HWND, nIndex: i32) -> DWORD;
+    fn GetKeyboardLayout(idThread: DWORD) -> isize;
+    fn VkKeyScanExW(ch: u16, dwhkl: isize) -> i16;
+    fn MapVirtualKeyExW(uCode: UINT, uMapType: UINT, dwhkl: isize) -> UINT;
+    fn ToUnicodeEx(
+        wVirtKey: UINT,
+        wScanCode: UINT,
+        lpKeyState: *const u8,
+        pwszBuff: *mut u16,
+        cchBuff: i32,
+        wFlags: UINT,
+        dwhkl: isize,
+    ) -> i32;
     fn MapVirtualKeyW(uCode: UINT, uMapType: UINT) -> UINT;
     fn MonitorFromWindow(hwnd: HWND, dwFlags: DWORD) -> HMONITOR;
     fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *mut MONITORINFO) -> BOOL;
@@ -186,6 +239,26 @@ extern "system" {
         lpDirectory: *const u16,
         nShowCmd: i32,
     ) -> isize;
+}
+
+#[link(name = "shlwapi")]
+extern "system" {
+    fn SHLoadIndirectString(
+        pszSource: *const u16,
+        pszOutBuf: *mut u16,
+        cchOutBuf: UINT,
+        ppvReserved: *const core::ffi::c_void,
+    ) -> i32;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        dwAttribute: DWORD,
+        pvAttribute: *mut core::ffi::c_void,
+        cbAttribute: DWORD,
+    ) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -288,8 +361,7 @@ fn foreground_info_json() -> String {
     let hwnd = unsafe { GetForegroundWindow() };
     let title = window_title(hwnd);
     let process = window_process_name(hwnd);
-    let is_pip = process.eq_ignore_ascii_case("pip")
-        || title.to_ascii_lowercase().contains("pip");
+    let is_pip = process.eq_ignore_ascii_case("pip");
     format!(
         "{{\"hwnd\":{},\"title\":\"{}\",\"process\":\"{}\",\"isPip\":{}}}",
         hwnd,
@@ -299,7 +371,10 @@ fn foreground_info_json() -> String {
     )
 }
 
-fn is_password_focus(hwnd: HWND) -> bool {
+pub(crate) fn is_password_focus(hwnd: HWND) -> bool {
+    if crate::winrt::is_uia_password_focus() {
+        return true;
+    }
     if hwnd == 0 {
         return false;
     }
@@ -322,100 +397,271 @@ fn is_password_focus(hwnd: HWND) -> bool {
     pw_char != 0
 }
 
-pub(crate) fn send_unicode_text(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TypedPiece {
+    Key(u16),
+    Units([u16; 2], usize),
+}
+
+pub(crate) fn is_extended_vk(vk: u16) -> bool {
+    EXTENDED_VKS.contains(&vk)
+}
+
+pub(crate) fn pace_typed_pieces(text: &str) -> Vec<TypedPiece> {
+    let mut out = Vec::new();
+    let mut buf = [0u16; 2];
+    for ch in text.replace("\r\n", "\n").chars() {
+        match ch {
+            '\n' | '\r' => out.push(TypedPiece::Key(0x0D)),
+            '\t' => out.push(TypedPiece::Key(0x09)),
+            _ => {
+                let encoded = ch.encode_utf16(&mut buf);
+                let len = encoded.len();
+                let mut pair = [0u16; 2];
+                pair[..len].copy_from_slice(encoded);
+                out.push(TypedPiece::Units(pair, len));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn absolute_virtual_coord(point: f64, origin: i32, size: i32) -> Option<i32> {
+    let pixel = point.floor() as i64 - origin as i64;
+    if !(0 < size && size <= 65536 && 0 <= pixel && pixel < size as i64) {
+        return None;
+    }
+    Some((((pixel as f64 + 0.5) * 65536.0 / size as f64) - 0.5).ceil() as i32)
+}
+
+pub(crate) fn point_lparam(x: i32, y: i32) -> LPARAM {
+    (((y as u16 as u32) << 16) | (x as u16 as u32)) as i32 as isize
+}
+
+pub(crate) fn key_lparam(msg: UINT, scan: u32, extended: bool) -> LPARAM {
+    let mut l = 1u32 | ((scan & 0xFF) << 16);
+    if extended {
+        l |= 1 << 24;
+    }
+    if msg == WM_KEYUP {
+        l |= (1 << 30) | (1 << 31);
+    }
+    l as i32 as isize
+}
+
+/// Why an input was not carried out. The app decides by the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputError {
+    pub(crate) code: &'static str,
+    message: String,
+}
+
+impl InputError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        InputError { code, message: message.into() }
     }
 
-    let mut total_units = 0usize;
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (idx, raw_line) in lines.iter().enumerate() {
-        let line = raw_line.trim_end_matches('\r');
-        let units: Vec<u16> = line.encode_utf16().collect();
-        for chunk in units.chunks(32) {
-            let mut inputs: Vec<INPUT> = Vec::with_capacity(chunk.len() * 2);
-            for &unit in chunk {
-                inputs.push(INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    u: INPUT_UNION {
-                        ki: KEYBDINPUT {
-                            wVk: 0,
-                            wScan: unit,
-                            dwFlags: KEYEVENTF_UNICODE,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                });
-                inputs.push(INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    u: INPUT_UNION {
-                        ki: KEYBDINPUT {
-                            wVk: 0,
-                            wScan: unit,
-                            dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                });
-            }
-            unsafe {
-                SendInput(
-                    inputs.len() as UINT,
-                    inputs.as_ptr(),
-                    size_of::<INPUT>() as i32,
-                );
-            }
-            total_units += chunk.len();
-            if units.len() > 32 {
-                thread::sleep(Duration::from_millis(8));
+    fn blocked() -> Self {
+        InputError::new(
+            "INPUT_BLOCKED",
+            "Windows did not accept the input. The screen may be locked, or a prompt that asks for permission is open.",
+        )
+    }
+
+    fn off_target(message: &str) -> Self {
+        InputError::new("OFF_TARGET_WINDOW", message)
+    }
+}
+
+impl std::fmt::Display for InputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+fn key_input(vk: u16, scan: u16, flags: DWORD) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        u: INPUT_UNION {
+            ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: FREEFALL_EVENT_TAG },
+        },
+    }
+}
+
+/// Down and up of one key.
+fn key_pair(vk: u16, scan: u16) -> [INPUT; 2] {
+    let ext = if is_extended_vk(vk) { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    [key_input(vk, scan, ext), key_input(vk, scan, ext | KEYEVENTF_KEYUP)]
+}
+
+fn mouse_input(flags: DWORD, dx: i32, dy: i32, data: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        u: INPUT_UNION {
+            mi: MOUSEINPUT { dx, dy, mouseData: data as DWORD, dwFlags: flags, time: 0, dwExtraInfo: FREEFALL_EVENT_TAG },
+        },
+    }
+}
+
+/// How many of the events Windows took.
+fn send_input(events: &[INPUT]) -> usize {
+    unsafe { SendInput(events.len() as UINT, events.as_ptr(), size_of::<INPUT>() as i32) as usize }
+}
+
+type Sender<'a> = &'a dyn Fn(&[INPUT]) -> usize;
+
+/// The keys and buttons pip holds down. They are let go when this ends, on every
+/// way out: a key left down would change what the user types next.
+struct Held<'a> {
+    send: Sender<'a>,
+    gap: Duration,
+    ups: Vec<INPUT>,
+}
+
+impl<'a> Held<'a> {
+    fn new(send: Sender<'a>, gap_ms: u64) -> Self {
+        Held { send, gap: Duration::from_millis(gap_ms), ups: Vec::new() }
+    }
+
+    fn press(&mut self, [down, up]: [INPUT; 2]) -> Result<(), InputError> {
+        if (self.send)(&[down]) != 1 {
+            return Err(InputError::blocked());
+        }
+        self.ups.push(up);
+        Ok(())
+    }
+
+    /// Sends pairs of down and up in one go.
+    fn tap(&mut self, pairs: &[INPUT]) -> Result<(), InputError> {
+        let taken = (self.send)(pairs);
+        if taken >= pairs.len() {
+            return Ok(());
+        }
+        if taken % 2 == 1 {
+            self.ups.push(pairs[taken]);
+        }
+        Err(InputError::blocked())
+    }
+
+    fn let_go(&mut self) -> Result<(), InputError> {
+        let mut all = true;
+        while let Some(up) = self.ups.pop() {
+            all &= (0..3).any(|again| {
+                if again > 0 {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                (self.send)(&[up]) == 1
+            });
+            if !self.ups.is_empty() {
+                thread::sleep(self.gap);
             }
         }
-        if idx + 1 < lines.len() {
-            let scan_ret = unsafe { MapVirtualKeyW(0x0D, 0) as u16 };
-            let enter = [
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    u: INPUT_UNION {
-                        ki: KEYBDINPUT {
-                            wVk: 0x0D,
-                            wScan: scan_ret,
-                            dwFlags: 0,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    u: INPUT_UNION {
-                        ki: KEYBDINPUT {
-                            wVk: 0x0D,
-                            wScan: scan_ret,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-            ];
-            unsafe {
-                SendInput(2, enter.as_ptr(), size_of::<INPUT>() as i32);
+        if all { Ok(()) } else { Err(InputError::blocked()) }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let _ = self.let_go();
+    }
+}
+
+/// Waits a moment for the user to let go of a modifier (a push-to-talk chord is
+/// often still down when a reply starts), then refuses.
+pub(crate) fn modifier_guard(agent_holds: &[u16]) -> Result<(), InputError> {
+    let held = || {
+        MODIFIER_VKS
+            .iter()
+            .any(|vk| !agent_holds.contains(vk) && unsafe { (GetAsyncKeyState(*vk as i32) as u16 & 0x8000) != 0 })
+    };
+    for _ in 0..16 {
+        if !held() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(InputError::new(
+        "MODIFIER_HELD",
+        "The user is holding Shift, Ctrl, Alt or Win, so nothing was pressed.",
+    ))
+}
+
+/// Types into the window in front. `expected` is the window an earlier part of
+/// the same text went to: if another one is in front now, nothing is typed.
+pub(crate) fn send_unicode_text_to(
+    text: &str,
+    expected: HWND,
+    gap_ms: Option<u64>,
+) -> Result<(usize, HWND), InputError> {
+    let start_hwnd = unsafe { GetForegroundWindow() };
+    if expected != 0 && start_hwnd != expected {
+        return Err(InputError::off_target("Another window is in front now, so nothing was typed."));
+    }
+    if text.is_empty() {
+        return Ok((0, start_hwnd));
+    }
+    if is_password_focus(start_hwnd) {
+        return Err(InputError::new(
+            "PASSWORD_FIELD",
+            "Refused: focused control is a password field. Ask the user to enter credentials themselves.",
+        ));
+    }
+
+    let pieces = pace_typed_pieces(text);
+    let gap_ms = gap_ms.unwrap_or(if pieces.len() > 350 { 7 } else { TYPE_GAP_MS });
+    let mut total_units = 0usize;
+
+    for (idx, piece) in pieces.iter().enumerate() {
+        if idx > 0 {
+            thread::sleep(Duration::from_millis(gap_ms));
+            let now_hwnd = unsafe { GetForegroundWindow() };
+            if start_hwnd != 0 && now_hwnd != 0 && now_hwnd != start_hwnd {
+                return Err(InputError::off_target("Interrupted: foreground window changed while typing."));
             }
-            total_units += 1;
-            thread::sleep(Duration::from_millis(16));
+        }
+        total_units += type_piece(&send_input, piece)?;
+    }
+    Ok((total_units, start_hwnd))
+}
+
+fn type_piece(send: Sender, piece: &TypedPiece) -> Result<usize, InputError> {
+    let mut held = Held::new(send, 0);
+    match *piece {
+        TypedPiece::Key(vk) => {
+            let scan = unsafe { (MapVirtualKeyW(vk as UINT, 0) & 0xFF) as u16 };
+            held.tap(&key_pair(vk, scan))?;
+            Ok(1)
+        }
+        // Both halves of an emoji go in one call, so nothing lands between them.
+        TypedPiece::Units(units, len) => {
+            let events: Vec<INPUT> = units[..len]
+                .iter()
+                .flat_map(|&u| [key_input(0, u, KEYEVENTF_UNICODE), key_input(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])
+                .collect();
+            held.tap(&events)?;
+            Ok(len)
         }
     }
-    total_units
+}
+
+pub(crate) fn send_unicode_text_checked(text: &str) -> Result<usize, InputError> {
+    send_unicode_text_to(text, 0, None).map(|(units, _)| units)
+}
+
+/// The text right after `"key":`. Looks at keys only, so a value that happens
+/// to read "text" is not mistaken for the key.
+fn json_after_key<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{}\"", key);
+    raw.match_indices(&needle).find_map(|(at, _)| {
+        raw[at + needle.len()..]
+            .trim_start()
+            .strip_prefix(':')
+            .map(str::trim_start)
+    })
 }
 
 fn extract_json_string(raw: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{}\"", key);
-    let idx = raw.find(&needle)?;
-    let rest = &raw[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let after = json_after_key(raw, key)?;
     if !after.starts_with('"') {
         return None;
     }
@@ -456,11 +702,7 @@ fn extract_json_string(raw: &str, key: &str) -> Option<String> {
 }
 
 fn extract_json_i64(raw: &str, key: &str) -> Option<i64> {
-    let needle = format!("\"{}\"", key);
-    let idx = raw.find(&needle)?;
-    let rest = &raw[idx + needle.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let after = json_after_key(raw, key)?;
     if after.starts_with("null") {
         return None;
     }
@@ -504,8 +746,14 @@ fn dictate_from_json(raw: &str) -> String {
     if is_password_focus(active_hwnd) {
         return "{\"ok\":false,\"code\":\"PASSWORD_FIELD\",\"message\":\"Enter passwords, verification codes and payment details yourself.\",\"error\":\"Target is a password field\"}".to_string();
     }
-    let chars = send_unicode_text(&text);
-    format!("{{\"ok\":true,\"characters\":{}}}", chars)
+    match send_unicode_text_checked(&text) {
+        Ok(chars) => format!("{{\"ok\":true,\"characters\":{}}}", chars),
+        Err(e) => format!(
+            "{{\"ok\":false,\"code\":\"{}\",\"message\":\"Your transcript was kept in Pip; select the field and try again.\",\"error\":\"{}\"}}",
+            e.code,
+            json_escape(&e.message)
+        ),
+    }
 }
 
 #[derive(Clone)]
@@ -555,45 +803,39 @@ pub(crate) fn focus_hwnd(hwnd: HWND) {
         return;
     }
     unsafe {
-        if GetForegroundWindow() == hwnd {
+        let minimized = IsIconic(hwnd) != 0;
+        // The Alt tap below would open the menu of a window that is in front.
+        if !minimized && GetForegroundWindow() == hwnd {
             return;
         }
-        if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            ShowWindow(hwnd, SW_SHOW);
-        }
-        keybd_event(0x12, 0, 0, 0);
-        keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
+        ShowWindow(hwnd, if minimized { SW_RESTORE } else { SW_SHOW });
+        // Windows lets a process change the window in front only after input from it.
+        let _ = Held::new(&send_input, 0).tap(&key_pair(0x12, 0));
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
     }
 }
 
 pub(crate) fn focus_window_by_query(query: &str) -> String {
-    let q = query.trim().to_ascii_lowercase();
+    let q = crate::winrt::fold_diacritics(query.trim());
     if q.is_empty() {
         return "error: no window query provided".to_string();
     }
-    let windows = enumerate_visible_windows();
-    let found = windows.into_iter().find(|w| {
-        w.process.to_ascii_lowercase().contains(&q) || w.title.to_ascii_lowercase().contains(&q)
-    });
-    if let Some(win) = found {
-        unsafe {
-            if IsIconic(win.hwnd) != 0 {
-                ShowWindow(win.hwnd, SW_RESTORE);
-            } else {
-                ShowWindow(win.hwnd, SW_SHOW);
-            }
-            keybd_event(0x12, 0, 0, 0);
-            keybd_event(0x12, 0, KEYEVENTF_KEYUP, 0);
-            BringWindowToTop(win.hwnd);
-            SetForegroundWindow(win.hwnd);
+    let front = unsafe { GetForegroundWindow() };
+    let mut matching: Vec<WindowEntry> = enumerate_visible_windows()
+        .into_iter()
+        .filter(|w| {
+            crate::winrt::fold_diacritics(&w.process).contains(&q) || crate::winrt::fold_diacritics(&w.title).contains(&q)
+        })
+        .collect();
+    // An always-on-top window is listed before the one in front.
+    matching.sort_by_key(|w| w.hwnd != front);
+    match matching.first() {
+        Some(win) => {
+            focus_hwnd(win.hwnd);
+            format!("Focused {}: {}", win.process, win.title)
         }
-        format!("Focused {}: {}", win.process, win.title)
-    } else {
-        format!("error: no open window matched \"{}\"", query)
+        None => format!("error: no open window matched \"{}\"", query),
     }
 }
 
@@ -644,19 +886,18 @@ fn shell_open(target: &str, params: Option<&str>) -> bool {
 fn open_target(raw_target: &str) -> String {
     let t = raw_target.trim();
     if t.is_empty() {
-        return "No target specified".to_string();
+        return "error: say what to open".to_string();
     }
-    let clean = t
-        .to_ascii_lowercase()
-        .replace(" app", "")
-        .replace("application", "")
-        .trim()
-        .to_string();
+    let failed = || format!("error: could not open {}", t);
+    let folded = crate::winrt::fold_diacritics(t);
+    let clean = crate::shortcuts::without_app_word(&folded);
 
     if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("ms-") || Path::new(t).exists() {
-        shell_open(t, None);
+        if !shell_open(t, None) {
+            return failed();
+        }
     } else {
-        let canonical = match clean.as_str() {
+        let canonical = match clean {
             "settings" | "windows settings" | "system settings" => Some(("ms-settings:", "systemsettings")),
             "display settings" | "screen settings" => Some(("ms-settings:display", "systemsettings")),
             "sound settings" | "audio settings" => Some(("ms-settings:sound", "systemsettings")),
@@ -673,40 +914,34 @@ fn open_target(raw_target: &str) -> String {
             _ => None,
         };
         if let Some((launch, expected)) = canonical {
-            shell_open(launch, None);
+            if !shell_open(launch, None) {
+                return failed();
+            }
             for _ in 0..16 {
                 thread::sleep(Duration::from_millis(90));
                 let fg = unsafe { GetForegroundWindow() };
                 let proc_name = window_process_name(fg).to_ascii_lowercase();
                 let title = window_title(fg);
-                if proc_name.contains(expected) || title.to_ascii_lowercase().contains(&clean) {
-                    return format!("Opened {} (foreground: {} â€” \"{}\")", t, proc_name, title);
+                if proc_name.contains(expected) || crate::winrt::fold_diacritics(&title).contains(clean) {
+                    return format!("Opened {} (foreground: {}, \"{}\")", t, proc_name, title);
                 }
             }
         } else {
-            let shortcuts = start_menu_shortcuts();
-            let matched = shortcuts.iter().find(|p| {
-                p.file_stem()
-                    .and_then(|s| s.to_str())
-                    .map(|s| s.to_ascii_lowercase().contains(&clean))
-                    .unwrap_or(false)
-            });
-            if let Some(lnk) = matched {
-                if let Some(s) = lnk.to_str() {
-                    shell_open(s, None);
-                }
-            } else {
-                shell_open(t, None);
+            let shortcut = crate::shortcuts::find(t, start_menu_shortcuts());
+            let launch = shortcut.as_deref().and_then(Path::to_str).unwrap_or(t);
+            // An error sends the app to its own search, which knows Store apps too.
+            if !shell_open(launch, None) {
+                return failed();
             }
         }
     }
 
     thread::sleep(Duration::from_millis(350));
-    let _ = focus_window_by_query(&clean);
+    let _ = focus_window_by_query(clean);
     let fg = unsafe { GetForegroundWindow() };
     let proc_name = window_process_name(fg);
     let title = window_title(fg);
-    format!("Opened {} (foreground: {} â€” \"{}\")", t, proc_name, title)
+    format!("Opened {} (foreground: {}, \"{}\")", t, proc_name, title)
 }
 
 fn vk_from_token(token: &str) -> Option<u8> {
@@ -720,7 +955,7 @@ fn vk_from_token(token: &str) -> Option<u8> {
         "tab" => Some(0x09),
         "esc" | "escape" => Some(0x1B),
         "space" | "spacebar" => Some(0x20),
-        "backspace" | "bksp" => Some(0x08),
+        "backspace" | "bksp" | "back" => Some(0x08),
         "delete" | "del" => Some(0x2E),
         "insert" | "ins" => Some(0x2D),
         "up" | "arrowup" => Some(0x26),
@@ -755,102 +990,469 @@ fn vk_from_token(token: &str) -> Option<u8> {
     }
 }
 
-pub(crate) fn send_key_chord(key_str: &str) {
-    let vks: Vec<u8> = key_str
-        .split('+')
-        .filter_map(vk_from_token)
-        .collect();
-    if vks.is_empty() {
-        return;
+fn is_modifier_vk(vk: u8) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
+
+const SHIFT: u8 = 1;
+const CTRL: u8 = 2;
+const ALT: u8 = 4;
+
+/// Where a keyboard layout has a character: the key, and the modifiers it needs.
+type LayoutKey<'a> = &'a dyn Fn(char) -> Option<(u8, u8)>;
+
+/// Reads "ctrl+shift+t" into the keys to press, modifiers first. A key nobody
+/// knows is an error: dropping it would press a different shortcut than the one
+/// that was asked for.
+pub(crate) fn parse_key_chord(key_str: &str, layout_key: LayoutKey) -> Result<Vec<u8>, InputError> {
+    let bad = |message: String| InputError::new("BAD_KEY", message);
+    let raw = key_str.trim();
+    if raw.is_empty() {
+        return Err(bad("no key given".to_string()));
     }
-    let is_mod = |vk: u8| matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B);
+    let mut parts: Vec<&str> = raw.split('+').collect();
+    // "ctrl++" is Ctrl and the plus key.
+    if raw.ends_with("++") {
+        parts.truncate(parts.len() - 2);
+        parts.push("plus");
+    } else if raw == "+" {
+        parts = vec!["plus"];
+    }
+
+    let mut mods: Vec<u8> = Vec::new();
+    let mut keys: Vec<u8> = Vec::new();
+    let mut symbols: Vec<char> = Vec::new();
+    for part in parts.iter().map(|p| p.trim()) {
+        let mut chars = part.chars();
+        if let Some(vk) = vk_from_token(part) {
+            let list = if is_modifier_vk(vk) { &mut mods } else { &mut keys };
+            if !list.contains(&vk) {
+                list.push(vk);
+            }
+        } else if part.eq_ignore_ascii_case("plus") {
+            symbols.push('+');
+        } else if part.eq_ignore_ascii_case("minus") {
+            symbols.push('-');
+        } else if let (Some(symbol), None) = (chars.next(), chars.next()) {
+            symbols.push(symbol);
+        } else {
+            return Err(bad(format!("\"{}\" is not a key pip can press", part)));
+        }
+    }
+
+    let shortcut = mods.iter().any(|&vk| vk != 0x10);
+    for symbol in symbols {
+        // Zoom in: every layout has this key, and Ctrl+Shift+0 would be another
+        // shortcut on layouts that type "=" that way.
+        let (vk, needs) = if shortcut && matches!(symbol, '+' | '=') {
+            (0xBB, 0)
+        } else {
+            layout_key(symbol)
+                .ok_or_else(|| bad(format!("\"{}\" is not a key on the keyboard layout in use", symbol)))?
+        };
+        // AltGr is Ctrl and the right Alt key.
+        for (need, either, press) in [(SHIFT, [0x10, 0xA0], 0x10), (CTRL, [0x11, 0xA2], 0xA2), (ALT, [0x12, 0xA5], 0xA5)] {
+            if needs & need != 0 && !mods.iter().any(|vk| either.contains(vk)) {
+                mods.push(press);
+            }
+        }
+        if !keys.contains(&vk) {
+            keys.push(vk);
+        }
+    }
+    mods.extend(keys);
+    Ok(mods)
+}
+
+/// The keyboard layout of the window that gets the keys.
+fn layout_in_front() -> isize {
     unsafe {
-        for &vk in &vks {
-            let sc = MapVirtualKeyW(vk as UINT, 0) as u8;
-            keybd_event(vk, sc, 0, 0);
-            if is_mod(vk) && vks.len() > 1 {
-                thread::sleep(Duration::from_millis(28));
-            }
+        let front = GetForegroundWindow();
+        let mut thread = GetWindowThreadProcessId(front, std::ptr::null_mut());
+        let mut gui: GUITHREADINFO = zeroed();
+        gui.cbSize = size_of::<GUITHREADINFO>() as DWORD;
+        // The field with the keyboard can belong to another thread than its window.
+        if front != 0 && GetGUIThreadInfo(thread, &mut gui) != 0 && gui.hwndFocus != 0 {
+            thread = GetWindowThreadProcessId(gui.hwndFocus, std::ptr::null_mut());
         }
-        thread::sleep(Duration::from_millis(28));
-        for &vk in vks.iter().rev() {
-            let sc = MapVirtualKeyW(vk as UINT, 0) as u8;
-            keybd_event(vk, sc, KEYEVENTF_KEYUP, 0);
-            if is_mod(vk) && vks.len() > 1 {
-                thread::sleep(Duration::from_millis(14));
+        match GetKeyboardLayout(thread) {
+            0 => GetKeyboardLayout(0),
+            layout => layout,
+        }
+    }
+}
+
+fn layout_key(symbol: char, layout: isize) -> Option<(u8, u8)> {
+    let mut units = [0u16; 2];
+    let [unit] = *symbol.encode_utf16(&mut units) else {
+        return None;
+    };
+    let found = unsafe { VkKeyScanExW(unit, layout) } as u16;
+    let (vk, needs) = ((found & 0xFF) as u8, (found >> 8) as u8);
+    if vk == 0xFF || needs & !(SHIFT | CTRL | ALT) != 0 {
+        return None;
+    }
+    // A dead key types nothing and puts an accent on the next letter instead.
+    let mut state = [0u8; 256];
+    for (need, key) in [(SHIFT, 0x10), (CTRL, 0x11), (ALT, 0x12)] {
+        if needs & need != 0 {
+            state[key] = 0x80;
+        }
+    }
+    const KEEP_KEYBOARD_STATE: UINT = 4;
+    let mut out = [0u16; 8];
+    let typed = unsafe {
+        ToUnicodeEx(vk as UINT, 0, state.as_ptr(), out.as_mut_ptr(), out.len() as i32, KEEP_KEYBOARD_STATE, layout)
+    };
+    (typed >= 0).then_some((vk, needs))
+}
+
+fn scan_code(vk: u8, layout: isize) -> u16 {
+    (unsafe { MapVirtualKeyExW(vk as UINT, 0, layout) } & 0xFF) as u16
+}
+
+pub(crate) fn send_key_chord(key_str: &str) -> Result<(), InputError> {
+    let layout = layout_in_front();
+    let vks = parse_key_chord(key_str, &|symbol| layout_key(symbol, layout))?;
+    press_chord(&send_input, &vks, &|vk| scan_code(vk, layout))
+}
+
+fn press_chord(send: Sender, vks: &[u8], scan: &dyn Fn(u8) -> u16) -> Result<(), InputError> {
+    let mut held = Held::new(send, 12);
+    for &vk in vks {
+        held.press(key_pair(vk as u16, scan(vk)))?;
+        if is_modifier_vk(vk) && vks.len() > 1 {
+            thread::sleep(Duration::from_millis(24));
+        }
+    }
+    thread::sleep(Duration::from_millis(24));
+    held.let_go()
+}
+
+fn extract_json_f64(raw: &str, key: &str) -> Option<f64> {
+    let after = json_after_key(raw, key)?;
+    if after.starts_with("null") {
+        return None;
+    }
+    let mut num = String::new();
+    for ch in after.chars() {
+        if ch == '-' || ch == '.' || ch.is_ascii_digit() {
+            num.push(ch);
+        } else if !num.is_empty() {
+            break;
+        } else if ch == '"' {
+            continue;
+        } else {
+            break;
+        }
+    }
+    num.parse::<f64>().ok()
+}
+
+/// Puts the pointer on a screen pixel. False when Windows did not let it move.
+fn move_cursor_with_event(x: i32, y: i32) -> bool {
+    unsafe {
+        let placed = SetCursorPos(x, y) != 0;
+        let (Some(nx), Some(ny)) = (
+            absolute_virtual_coord(x as f64, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN)),
+            absolute_virtual_coord(y as f64, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)),
+        ) else {
+            // Outside every screen: SetCursorPos stopped at the nearest edge.
+            return placed;
+        };
+        let flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        send_input(&[mouse_input(flags, nx, ny, 0)]) == 1
+    }
+}
+
+fn click_count(button: &str) -> usize {
+    match button {
+        "triple" => 3,
+        "double" => 2,
+        _ => 1,
+    }
+}
+
+/// The button-down message of each click. Windows makes a double click only out
+/// of real input, so a posted one has to say it itself.
+fn press_messages(clicks: usize, down: UINT, double_click: Option<UINT>) -> Vec<UINT> {
+    (0..clicks).map(|n| if n % 2 == 1 { double_click.unwrap_or(down) } else { down }).collect()
+}
+
+pub(crate) fn background_click_point(x: i32, y: i32, button: &str) -> Result<String, &'static str> {
+    let screen = POINT { x, y };
+    let hwnd = unsafe { WindowFromPoint(screen) };
+    if hwnd == 0 {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    let proc_name = window_process_name(hwnd);
+    if proc_name.eq_ignore_ascii_case("pip") {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    let mut client = screen;
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut client);
+    }
+    let lparam = point_lparam(client.x, client.y);
+    let (down, up, held) = match button {
+        "right" => (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON),
+        "middle" => (WM_MBUTTONDOWN, WM_MBUTTONUP, MK_MBUTTON),
+        _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
+    };
+    // Only classes that ask for double clicks know what the message means.
+    let double_click = (down == WM_LBUTTONDOWN && unsafe { GetClassLongW(hwnd, GCL_STYLE) } & CS_DBLCLKS != 0)
+        .then_some(WM_LBUTTONDBLCLK);
+    for (n, press) in press_messages(click_count(button), down, double_click).into_iter().enumerate() {
+        if n > 0 {
+            thread::sleep(Duration::from_millis(45));
+        }
+        unsafe {
+            if PostMessageW(hwnd, press, held, lparam) == 0 || PostMessageW(hwnd, up, 0, lparam) == 0 {
+                return Err("POST_FAILED");
             }
         }
     }
+    Ok(format!("background click posted to {} ({})", proc_name, hwnd))
+}
+
+fn background_target(x: i32, y: i32) -> Result<HWND, &'static str> {
+    let hwnd = unsafe { WindowFromPoint(POINT { x, y }) };
+    if hwnd == 0 || window_process_name(hwnd).eq_ignore_ascii_case("pip") {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    Ok(hwnd)
+}
+
+fn post_mouse_move(hwnd: HWND, x: i32, y: i32, held: WPARAM) -> Result<(), &'static str> {
+    let mut point = POINT { x, y };
+    if unsafe { ScreenToClient(hwnd, &mut point) } == 0 {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    if unsafe { PostMessageW(hwnd, WM_MOUSEMOVE, held, point_lparam(point.x, point.y)) } == 0 {
+        return Err("POST_FAILED");
+    }
+    Ok(())
+}
+
+pub(crate) fn background_hover_point(x: i32, y: i32) -> Result<String, &'static str> {
+    let hwnd = background_target(x, y)?;
+    post_mouse_move(hwnd, x, y, 0)?;
+    Ok("background hover posted".to_string())
+}
+
+pub(crate) fn background_drag_points(from: (i32, i32), to: (i32, i32), ms: u64) -> Result<String, &'static str> {
+    let hwnd = background_target(from.0, from.1)?;
+    if background_target(to.0, to.1)? != hwnd {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    let mut start = POINT { x: from.0, y: from.1 };
+    if unsafe { ScreenToClient(hwnd, &mut start) } == 0 {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    post_mouse_move(hwnd, from.0, from.1, 0)?;
+    if unsafe { PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point_lparam(start.x, start.y)) } == 0 {
+        return Err("POST_FAILED");
+    }
+    let steps = 12;
+    let pause = Duration::from_millis((ms / steps).clamp(4, 35));
+    let result = (|| {
+        for step in 1..=steps {
+            let x = from.0 + (to.0 - from.0) * step as i32 / steps as i32;
+            let y = from.1 + (to.1 - from.1) * step as i32 / steps as i32;
+            post_mouse_move(hwnd, x, y, MK_LBUTTON)?;
+            thread::sleep(pause);
+        }
+        Ok(())
+    })();
+    let mut end = POINT { x: to.0, y: to.1 };
+    unsafe { ScreenToClient(hwnd, &mut end); }
+    unsafe { PostMessageW(hwnd, WM_LBUTTONUP, 0, point_lparam(end.x, end.y)); }
+    result?;
+    Ok("background drag posted".to_string())
+}
+
+/// Notches as a wheel distance. It is read as 16 bits, so more would wrap
+/// around and scroll the other way.
+fn wheel_amount(notches: i64) -> i32 {
+    notches.clamp(-120, 120) as i32 * 120
+}
+
+pub(crate) fn background_scroll_point(x: i32, y: i32, delta_notches: i32) -> Result<String, &'static str> {
+    let screen = POINT { x, y };
+    let hwnd = unsafe { WindowFromPoint(screen) };
+    if hwnd == 0 || window_process_name(hwnd).eq_ignore_ascii_case("pip") {
+        return Err("OFF_TARGET_WINDOW");
+    }
+    let wheel_delta = wheel_amount(delta_notches as i64) as i16;
+    let wparam = ((wheel_delta as u16) as WPARAM) << 16;
+    let lparam = point_lparam(screen.x, screen.y);
+    if unsafe { PostMessageW(hwnd, WM_MOUSEWHEEL, wparam, lparam) } == 0 {
+        return Err("POST_FAILED");
+    }
+    Ok("background scroll posted".to_string())
+}
+
+/// A real click at a screen pixel, with `mods` held down around it. Refused
+/// while the user holds a modifier, which would turn it into another command.
+pub(crate) fn hardware_click(x: i32, y: i32, button: &str, mods: &[u8]) -> Result<(), InputError> {
+    modifier_guard(&[])?;
+    if !move_cursor_with_event(x, y) {
+        return Err(InputError::blocked());
+    }
+    thread::sleep(Duration::from_millis(25));
+    let layout = layout_in_front();
+    press_button(&send_input, button, mods, &|vk| scan_code(vk, layout))
+}
+
+fn press_button(send: Sender, button: &str, mods: &[u8], scan: &dyn Fn(u8) -> u16) -> Result<(), InputError> {
+    let (down, up) = match button {
+        "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    };
+    let mut held = Held::new(send, 18);
+    for &vk in mods {
+        held.press(key_pair(vk as u16, scan(vk)))?;
+        thread::sleep(Duration::from_millis(18));
+    }
+    for n in 0..click_count(button) {
+        if n > 0 {
+            thread::sleep(Duration::from_millis(55));
+        }
+        held.tap(&[mouse_input(down, 0, 0, 0), mouse_input(up, 0, 0, 0)])?;
+    }
+    if !mods.is_empty() {
+        thread::sleep(Duration::from_millis(18));
+    }
+    held.let_go()
+}
+
+fn hardware_scroll(x: i32, y: i32, notches: i64) -> Result<(), InputError> {
+    if !move_cursor_with_event(x, y) {
+        return Err(InputError::blocked());
+    }
+    thread::sleep(Duration::from_millis(15));
+    if send_input(&[mouse_input(MOUSEEVENTF_WHEEL, 0, 0, wheel_amount(notches))]) != 1 {
+        return Err(InputError::blocked());
+    }
+    Ok(())
+}
+
+fn hardware_drag(
+    send: Sender,
+    move_to: &dyn Fn(i32, i32) -> bool,
+    from: (i32, i32),
+    to: (i32, i32),
+) -> Result<(), InputError> {
+    let go = |x: i32, y: i32| if move_to(x, y) { Ok(()) } else { Err(InputError::blocked()) };
+    go(from.0, from.1)?;
+    thread::sleep(Duration::from_millis(30));
+    let mut held = Held::new(send, 0);
+    held.press([mouse_input(MOUSEEVENTF_LEFTDOWN, 0, 0, 0), mouse_input(MOUSEEVENTF_LEFTUP, 0, 0, 0)])?;
+    thread::sleep(Duration::from_millis(25));
+    for step in 1..=14 {
+        go(from.0 + ((to.0 - from.0) * step) / 14, from.1 + ((to.1 - from.1) * step) / 14)?;
+        thread::sleep(Duration::from_millis(12));
+    }
+    thread::sleep(Duration::from_millis(25));
+    held.let_go()
+}
+
+/// The modifiers of a click, such as "ctrl" or "ctrl, shift".
+fn parse_click_modifiers(raw: &str) -> Result<Vec<u8>, InputError> {
+    let names: Vec<&str> = raw.split([',', ' ', '|', '+']).filter(|p| !p.is_empty()).collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let vks = parse_key_chord(&names.join("+"), &|_| None)?;
+    if vks.iter().all(|&vk| is_modifier_vk(vk)) {
+        Ok(vks)
+    } else {
+        Err(InputError::new("BAD_KEY", format!("\"{}\" is not a modifier key", raw.trim())))
+    }
+}
+
+fn posted(message: &str) -> String {
+    format!("{{\"ok\":true,\"via\":\"pid-events\",\"message\":\"{}\"}}", json_escape(message))
 }
 
 fn execute_input_json(raw: &str) -> String {
     unsafe {
         SetProcessDpiAwarenessContext(-4isize);
     }
+    run_input(raw).unwrap_or_else(|e| {
+        format!("{{\"ok\":false,\"code\":\"{}\",\"error\":\"{}\"}}", e.code, json_escape(&e.message))
+    })
+}
+
+fn run_input(raw: &str) -> Result<String, InputError> {
     let action = extract_json_string(raw, "action").unwrap_or_default();
-    let x = extract_json_i64(raw, "x").unwrap_or(0) as i32;
-    let y = extract_json_i64(raw, "y").unwrap_or(0) as i32;
+    let background = raw.contains("\"background\":true");
+    let number = |key: &str, or: i32| extract_json_i64(raw, key).map_or(or, |v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+    let (x, y) = (number("x", 0), number("y", 0));
     match action.as_str() {
-        "move" => unsafe {
-            SetCursorPos(x, y);
-        },
+        "move" => {
+            if background {
+                return background_hover_point(x, y)
+                    .map(|message| posted(&message))
+                    .map_err(|code| InputError::new(code, code));
+            }
+            if !move_cursor_with_event(x, y) {
+                return Err(InputError::blocked());
+            }
+        }
         "click" => {
             let button = extract_json_string(raw, "button").unwrap_or_else(|| "left".to_string());
-            unsafe {
-                SetCursorPos(x, y);
-                thread::sleep(Duration::from_millis(20));
-                if button == "right" {
-                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
-                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
-                } else {
-                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-                    if button == "double" {
-                        thread::sleep(Duration::from_millis(60));
-                        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-                        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-                    }
-                }
+            let mods = parse_click_modifiers(&extract_json_string(raw, "modifiers").unwrap_or_default())?;
+            if background && !mods.is_empty() {
+                return Err(InputError::new("UNSUPPORTED", "background clicks cannot hold modifiers"));
             }
+            if background {
+                return background_click_point(x, y, &button)
+                    .map(|message| posted(&message))
+                    .map_err(|code| InputError::new(code, code));
+            }
+            hardware_click(x, y, &button, &mods)?;
         }
         "scroll" => {
-            let delta = extract_json_i64(raw, "delta").unwrap_or(-3) as i32;
-            unsafe {
-                SetCursorPos(x, y);
-                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, (delta * 120) as DWORD, 0);
+            let notches = extract_json_i64(raw, "delta").unwrap_or(-3);
+            if background {
+                // No real wheel instead: that would move the user's pointer.
+                return background_scroll_point(x, y, notches.clamp(-120, 120) as i32)
+                    .map(|message| posted(&message))
+                    .map_err(|code| InputError::new(code, code));
             }
+            hardware_scroll(x, y, notches)?;
         }
         "drag" => {
-            let fx = extract_json_i64(raw, "fromX").unwrap_or(x as i64) as i32;
-            let fy = extract_json_i64(raw, "fromY").unwrap_or(y as i64) as i32;
-            let tx = extract_json_i64(raw, "toX").unwrap_or(x as i64) as i32;
-            let ty = extract_json_i64(raw, "toY").unwrap_or(y as i64) as i32;
-            unsafe {
-                SetCursorPos(fx, fy);
-                thread::sleep(Duration::from_millis(30));
-                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-                thread::sleep(Duration::from_millis(25));
-                for step in 1..=14 {
-                    let ix = fx + ((tx - fx) * step) / 14;
-                    let iy = fy + ((ty - fy) * step) / 14;
-                    SetCursorPos(ix, iy);
-                    thread::sleep(Duration::from_millis(12));
-                }
-                thread::sleep(Duration::from_millis(25));
-                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            let from = (number("fromX", x), number("fromY", y));
+            let to = (number("toX", x), number("toY", y));
+            if background {
+                let ms = extract_json_i64(raw, "ms").unwrap_or(180).clamp(48, 1000) as u64;
+                return background_drag_points(from, to, ms)
+                    .map(|message| posted(&message))
+                    .map_err(|code| InputError::new(code, code));
             }
+            hardware_drag(&send_input, &move_cursor_with_event, from, to)?;
         }
         "type" => {
+            modifier_guard(&[])?;
             let text = extract_json_string(raw, "text").unwrap_or_default();
-            send_unicode_text(&text);
+            let expected = extract_json_i64(raw, "hwnd").unwrap_or(0) as HWND;
+            let gap = extract_json_i64(raw, "gapMs").map(|g| g.clamp(1, 60) as u64);
+            let (chars, hwnd) = send_unicode_text_to(&text, expected, gap)?;
+            return Ok(format!(
+                "{{\"ok\":true,\"via\":\"hid-events\",\"characters\":{},\"hwnd\":{}}}",
+                chars, hwnd
+            ));
         }
         "key" => {
-            let key_str = extract_json_string(raw, "key").unwrap_or_default();
-            send_key_chord(&key_str);
+            modifier_guard(&[])?;
+            send_key_chord(&extract_json_string(raw, "key").unwrap_or_default())?;
         }
-        _ => {}
+        other => return Err(InputError::new("BAD_ACTION", format!("\"{}\" is not an input action", other))),
     }
-    "{\"ok\":true}".to_string()
+    Ok("{\"ok\":true,\"via\":\"hid-events\"}".to_string())
 }
 
 struct LocateQuery {
@@ -1123,7 +1725,7 @@ fn vocab_json() -> String {
             let clean = stem.trim();
             if clean.len() >= 3
                 && clean.len() <= 36
-                && !clean.to_ascii_lowercase().contains("uninstall")
+                && !crate::shortcuts::name_is_no_app(clean)
             {
                 installed_set.insert(clean.to_string());
                 if installed_set.len() >= 60 {
@@ -1148,10 +1750,11 @@ fn vocab_json() -> String {
 }
 
 fn parse_chord(shortcut: &str) -> Vec<i32> {
-    shortcut
-        .split('+')
-        .filter_map(|p| vk_from_token(p).map(|v| v as i32))
-        .collect()
+    let layout = unsafe { GetKeyboardLayout(0) };
+    // A key that is unknown gives no hotkey: without it, Ctrl alone would do.
+    parse_key_chord(shortcut, &|symbol| layout_key(symbol, layout))
+        .map(|vks| vks.into_iter().map(i32::from).collect())
+        .unwrap_or_default()
 }
 
 fn is_chord_down(chord: &[i32]) -> bool {
@@ -1343,8 +1946,33 @@ fn run_daemon() {
                 format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&res))
             }
             "input" => {
-                let _ = execute_input_json(trimmed);
-                format!("{{\"id\":{},\"ok\":true}}", id)
+                let res = execute_input_json(trimmed);
+                if res.contains("\"ok\":false") {
+                    let err_msg = extract_json_string(&res, "error")
+                        .unwrap_or_else(|| "input rejected".to_string());
+                    format!(
+                        "{{\"id\":{},\"ok\":false,\"error\":\"{}\",\"data\":{}}}",
+                        id,
+                        json_escape(&err_msg),
+                        res
+                    )
+                } else {
+                    format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, res)
+                }
+            }
+            "ui_act" => {
+                let el_id = extract_json_i64(trimmed, "elementId").unwrap_or(0) as usize;
+                let table = extract_json_string(trimmed, "table").unwrap_or_default();
+                let act = extract_json_string(trimmed, "action").unwrap_or_else(|| "press".to_string());
+                let text = extract_json_string(trimmed, "text");
+                let clear = trimmed.contains("\"clear\":true");
+                let background = trimmed.contains("\"background\":true");
+                let raw_res = crate::winrt::ui_act(el_id, &table, &act, text.as_deref(), clear, background);
+                format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, raw_res)
+            }
+            "vault_rects" => {
+                let rects_json = visible_password_manager_rects_json();
+                format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, rects_json)
             }
             "dictate" => {
                 let res = dictate_from_json(trimmed);
@@ -1389,6 +2017,44 @@ fn run_daemon() {
                     None => format!("{{\"id\":{},\"ok\":true,\"data\":\"\"}}", id),
                 }
             }
+            "ui_focused" => {
+                match crate::winrt::ui_focused() {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, s),
+                    None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
+                }
+            }
+            "text_at" => {
+                let x = extract_json_i64(trimmed, "x").unwrap_or(0) as i32;
+                let y = extract_json_i64(trimmed, "y").unwrap_or(0) as i32;
+                let text = crate::winrt::text_at(x, y).unwrap_or_default();
+                format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&text))
+            }
+            "ui_at_point" => {
+                let x = extract_json_i64(trimmed, "x").unwrap_or(0) as i32;
+                let y = extract_json_i64(trimmed, "y").unwrap_or(0) as i32;
+                match crate::winrt::ui_at_point(x, y) {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, s),
+                    None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
+                }
+            }
+            "ui_find" => {
+                let name = extract_json_string(trimmed, "name").unwrap_or_default();
+                let want = extract_json_string(trimmed, "type").unwrap_or_default();
+                let app_hint = extract_json_string(trimmed, "app").unwrap_or_default();
+                let for_text = trimmed.contains("\"forText\":true");
+                match crate::winrt::ui_find(&name, &want, for_text, &app_hint) {
+                    Ok(s) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, s),
+                    Err(e) => format!("{{\"id\":{},\"ok\":false,\"error\":\"{}\"}}", id, json_escape(&e)),
+                }
+            }
+            "text_find" => {
+                let text = extract_json_string(trimmed, "text").unwrap_or_default();
+                let nth = extract_json_i64(trimmed, "nth").unwrap_or(1);
+                match crate::winrt::text_find(&text, nth) {
+                    Ok(s) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, s),
+                    Err(e) => format!("{{\"id\":{},\"ok\":false,\"error\":\"{}\"}}", id, json_escape(&e)),
+                }
+            }
             "ui_at_cursor" => {
                 match crate::winrt::ui_at_cursor() {
                     Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
@@ -1403,12 +2069,33 @@ fn run_daemon() {
                     None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
                 }
             }
+            "ui_som" => {
+                let app_hint = extract_json_string(trimmed, "app").unwrap_or_default();
+                match crate::winrt::ui_som(&app_hint) {
+                    Some(raw_json) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, raw_json),
+                    None => format!("{{\"id\":{},\"ok\":true,\"data\":{{\"window\":\"\",\"process\":\"\",\"url\":\"\",\"elements\":[]}}}}", id),
+                }
+            }
+            "ocr_region" => {
+                let x1 = extract_json_f64(trimmed, "x1").unwrap_or(0.0);
+                let y1 = extract_json_f64(trimmed, "y1").unwrap_or(0.0);
+                let x2 = extract_json_f64(trimmed, "x2").unwrap_or(1.0);
+                let y2 = extract_json_f64(trimmed, "y2").unwrap_or(1.0);
+                match crate::winrt::ocr_region(x1, y1, x2, y2) {
+                    Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
+                    None => format!("{{\"id\":{},\"ok\":true,\"data\":\"\"}}", id),
+                }
+            }
             "ui_click" => {
                 let name = extract_json_string(trimmed, "name").unwrap_or_default();
                 let want = extract_json_string(trimmed, "type").unwrap_or_default();
                 let app_hint = extract_json_string(trimmed, "app").unwrap_or_default();
                 let text = extract_json_string(trimmed, "text");
-                match crate::winrt::ui_click(&name, &want, text.as_deref(), &app_hint) {
+                let mouse = trimmed.contains("\"mouse\":true");
+                let background = trimmed.contains("\"background\":true");
+                let replace = trimmed.contains("\"replace\":true");
+                let text = text.as_deref().map(|t| (t, replace));
+                match crate::winrt::ui_click(&name, &want, text, &app_hint, mouse, background) {
                     Some(s) => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&s)),
                     None => format!("{{\"id\":{},\"ok\":false,\"error\":\"native UI Automation unavailable\"}}", id),
                 }
@@ -1418,9 +2105,8 @@ fn run_daemon() {
                 let res = crate::winrt::notepad_new_note(force_new);
                 format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&res))
             }
-            "notepad_type" => {
-                let text = extract_json_string(trimmed, "text").unwrap_or_default();
-                let res = crate::winrt::notepad_type(&text);
+            "notepad_focus" => {
+                let res = crate::winrt::notepad_focus();
                 format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&res))
             }
             _ => format!("{{\"id\":{},\"ok\":false,\"error\":\"Unknown command\"}}", id),
@@ -1538,7 +2224,7 @@ pub fn run() {
             let name = args.get(2).map(|s| s.as_str()).unwrap_or("");
             let want = args.get(3).map(|s| s.as_str()).unwrap_or("");
             let app_hint = args.get(4).map(|s| s.as_str()).unwrap_or("");
-            match crate::winrt::ui_click(name, want, None, app_hint) {
+            match crate::winrt::ui_click(name, want, None, app_hint, false, false) {
                 Some(s) => println!("{}", s),
                 None => println!("error: native UI Automation unavailable"),
             }
@@ -1549,5 +2235,439 @@ pub fn run() {
         _ => {
             println!("{}", foreground_info_json());
         }
+    }
+}
+
+const PASSWORD_MANAGER_APPS: &[&str] = &[
+    "1password",
+    "bitwarden",
+    "keepassxc",
+    "keepass",
+    "dashlane",
+    "lastpass",
+    "protonpass",
+    "icloudpasswords",
+    "nordpass",
+    "enpass",
+    "roboform",
+    "keeperpasswordmanager",
+    "credentialuibroker",
+];
+
+const PASSWORD_MANAGER_TITLES: &[(&str, &str)] = &[
+    ("explorer", "credentialmanager"),
+    ("seahorse", "passwordsandkeys"),
+    ("kwalletd", "kdewallet"),
+];
+
+/// The title of the Credential Manager window in the language of this Windows.
+fn credential_manager_title() -> &'static str {
+    static TITLE: OnceLock<String> = OnceLock::new();
+    TITLE.get_or_init(|| {
+        let source = to_wide("@%SystemRoot%\\System32\\Vault.dll,-1");
+        let mut buf = [0u16; 256];
+        let hr = unsafe { SHLoadIndirectString(source.as_ptr(), buf.as_mut_ptr(), buf.len() as UINT, null()) };
+        let len = buf.iter().position(|&u| u == 0).unwrap_or(0);
+        if hr == 0 { squash_alnum(&String::from_utf16_lossy(&buf[..len])) } else { String::new() }
+    })
+}
+
+fn squash_alnum(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+pub(crate) fn is_password_manager_window(exe_or_proc: &str, title: &str) -> bool {
+    is_vault_window(exe_or_proc, title, credential_manager_title())
+}
+
+fn is_vault_window(exe_or_proc: &str, title: &str, credential_manager: &str) -> bool {
+    let file = exe_or_proc.rsplit(['/', '\\']).next().unwrap_or(exe_or_proc);
+    let stem = file
+        .strip_suffix(".exe")
+        .or_else(|| file.strip_suffix(".EXE"))
+        .unwrap_or(file);
+    let app = squash_alnum(stem);
+    if !app.is_empty() && PASSWORD_MANAGER_APPS.iter().any(|m| app.starts_with(m)) {
+        return true;
+    }
+    let sq_title = squash_alnum(title);
+    // Explorer can put the path before the name and its own name after it.
+    if !credential_manager.is_empty() && app.starts_with("explorer") && sq_title.contains(credential_manager) {
+        return true;
+    }
+    PASSWORD_MANAGER_TITLES
+        .iter()
+        .any(|(owner, t)| app.starts_with(owner) && sq_title == *t)
+}
+
+fn intersect_rect_f64(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+    let x1 = a[0].max(b[0]);
+    let y1 = a[1].max(b[1]);
+    let x2 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y2 = (a[1] + a[3]).min(b[1] + b[3]);
+    (x2 > x1 && y2 > y1).then_some([x1, y1, x2 - x1, y2 - y1])
+}
+
+pub(crate) fn visible_rect_parts(rect: [f64; 4], above: &[[f64; 4]]) -> Vec<[f64; 4]> {
+    let mut parts = vec![rect];
+    for hole in above {
+        let mut next = Vec::with_capacity(parts.len() + 3);
+        for p in parts {
+            let Some([hx, hy, hw, hh]) = intersect_rect_f64(p, *hole) else {
+                next.push(p);
+                continue;
+            };
+            let [x, y, w, h] = p;
+            if hy > y {
+                next.push([x, y, w, hy - y]);
+            }
+            if hy + hh < y + h {
+                next.push([x, hy + hh, w, y + h - (hy + hh)]);
+            }
+            if hx > x {
+                next.push([x, hy, hx - x, hh]);
+            }
+            if hx + hw < x + w {
+                next.push([hx + hw, hy, x + w - (hx + hw), hh]);
+            }
+        }
+        parts = next;
+    }
+    parts
+}
+
+struct TopWinProbe {
+    rect: [f64; 4],
+    is_vault: bool,
+    covers: bool,
+}
+
+extern "system" fn collect_vault_probe_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        let mut cloaked: DWORD = 0;
+        let cloaked_res = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut DWORD as *mut core::ffi::c_void,
+            size_of::<DWORD>() as DWORD,
+        );
+        if cloaked_res == 0 && cloaked != 0 {
+            return 1;
+        }
+        let mut r: RECT = zeroed();
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut RECT as *mut core::ffi::c_void,
+            size_of::<RECT>() as DWORD,
+        ) != 0
+        {
+            if GetWindowRect(hwnd, &mut r) == 0 {
+                return 1;
+            }
+        }
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w <= 2 || h <= 2 {
+            return 1;
+        }
+        let proc_name = window_process_name(hwnd);
+        if proc_name.eq_ignore_ascii_case("pip") {
+            return 1;
+        }
+        let title = window_title(hwnd);
+        let is_vault = is_password_manager_window(&proc_name, &title);
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let see_through = (ex_style & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0;
+        let mut aff: DWORD = 0;
+        let excluded = GetWindowDisplayAffinity(hwnd, &mut aff) == 0 || aff != 0;
+        let covers = !see_through && !excluded;
+        let list = &mut *(lparam as *mut Vec<TopWinProbe>);
+        list.push(TopWinProbe {
+            rect: [r.left as f64, r.top as f64, w as f64, h as f64],
+            is_vault,
+            covers,
+        });
+    }
+    1
+}
+
+/// The parts of password-manager windows that can be seen, as x, y, width, height.
+pub(crate) fn visible_password_manager_rects() -> Vec<[f64; 4]> {
+    unsafe {
+        SetProcessDpiAwarenessContext(-4isize);
+    }
+    let mut probes: Vec<TopWinProbe> = Vec::new();
+    unsafe {
+        EnumWindows(
+            collect_vault_probe_proc,
+            &mut probes as *mut Vec<TopWinProbe> as LPARAM,
+        );
+    }
+    let mut hidden: Vec<[f64; 4]> = Vec::new();
+    let mut above: Vec<[f64; 4]> = Vec::new();
+    for p in &probes {
+        if p.is_vault {
+            hidden.extend(visible_rect_parts(p.rect, &above));
+        }
+        if p.covers {
+            above.push(p.rect);
+        }
+    }
+    hidden
+}
+
+fn visible_password_manager_rects_json() -> String {
+    let items: Vec<String> = visible_password_manager_rects()
+        .into_iter()
+        .map(|r| format!("[{:.0},{:.0},{:.0},{:.0}]", r[0], r[1], r[2], r[3]))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freefall_typed_pieces_preserve_surrogate_pairs_and_control_keys() {
+        let pieces = pace_typed_pieces("a\r\nb\té😀");
+        assert_eq!(pieces.len(), 6);
+        assert_eq!(pieces[0], TypedPiece::Units([b'a' as u16, 0], 1));
+        assert_eq!(pieces[1], TypedPiece::Key(0x0D));
+        assert_eq!(pieces[2], TypedPiece::Units([b'b' as u16, 0], 1));
+        assert_eq!(pieces[3], TypedPiece::Key(0x09));
+        // Emoji surrogate pair stays intact inside a single SendInput batch.
+        match pieces[5] {
+            TypedPiece::Units(_, len) => assert_eq!(len, 2),
+            _ => panic!("expected surrogate pair units"),
+        }
+    }
+
+    #[test]
+    fn freefall_virtual_desktop_coords_and_lparams_pack_cleanly() {
+        assert_eq!(absolute_virtual_coord(0.0, 0, 1920), Some(17));
+        assert_eq!(absolute_virtual_coord(1919.0, 0, 1920), Some(65519));
+        assert_eq!(absolute_virtual_coord(-10.0, 0, 1920), None);
+        assert_eq!(point_lparam(10, 20), 0x0014_000A);
+        assert_eq!(point_lparam(-1, 0), 0x0000_FFFF);
+        assert_eq!(key_lparam(WM_KEYDOWN, 0x1C, false), 0x001C_0001);
+        assert_eq!(key_lparam(WM_KEYUP, 0x1C, false) as u32, 0xC01C_0001);
+        assert!(is_extended_vk(0x28));
+        assert!(!is_extended_vk(b'A' as u16));
+    }
+
+    /// The keys that differ on a Bosnian keyboard.
+    fn bosnian(symbol: char) -> Option<(u8, u8)> {
+        Some(match symbol {
+            '/' => (b'7', SHIFT),
+            '=' => (b'0', SHIFT),
+            '+' => (0xBB, 0),
+            '-' => (0xBD, 0),
+            '[' => (b'F', CTRL | ALT),
+            'š' => (0xDB, 0),
+            _ => return None,
+        })
+    }
+
+    fn chord(keys: &str) -> Result<Vec<u8>, &'static str> {
+        parse_key_chord(keys, &bosnian).map_err(|e| e.code)
+    }
+
+    #[test]
+    fn key_chords_are_all_or_nothing() {
+        assert_eq!(chord("Ctrl+S"), Ok(vec![0x11, b'S']));
+        assert_eq!(chord("ctrl+shift+t"), Ok(vec![0x11, 0x10, b'T']));
+        assert_eq!(chord("ctrl+ctrl+c"), Ok(vec![0x11, b'C']));
+        assert_eq!(chord("f5"), Ok(vec![0x74]));
+        assert_eq!(chord("ctrl+banana"), Err("BAD_KEY"));
+        assert_eq!(chord("win+printscreen"), Err("BAD_KEY"));
+        assert_eq!(chord("ctrl+"), Err("BAD_KEY"));
+        assert_eq!(chord(""), Err("BAD_KEY"));
+    }
+
+    #[test]
+    fn symbols_are_pressed_where_the_layout_has_them() {
+        assert_eq!(chord("/"), Ok(vec![0x10, b'7']));
+        assert_eq!(chord("ctrl+/"), Ok(vec![0x11, 0x10, b'7']));
+        assert_eq!(chord("shift+/"), Ok(vec![0x10, b'7']));
+        assert_eq!(chord("["), Ok(vec![0xA2, 0xA5, b'F']));
+        assert_eq!(chord("ctrl+["), Ok(vec![0x11, 0xA5, b'F']));
+        assert_eq!(chord("š"), Ok(vec![0xDB]));
+        assert_eq!(chord("minus"), Ok(vec![0xBD]));
+        assert_eq!(chord("\\"), Err("BAD_KEY"));
+        assert_eq!(chord("ctrl+😀"), Err("BAD_KEY"));
+        // Alone they are characters, with Ctrl they zoom.
+        assert_eq!(chord("+"), Ok(vec![0xBB]));
+        assert_eq!(chord("="), Ok(vec![0x10, b'0']));
+        assert_eq!(chord("ctrl++"), Ok(vec![0x11, 0xBB]));
+        assert_eq!(chord("ctrl+="), Ok(vec![0x11, 0xBB]));
+    }
+
+    #[test]
+    fn a_click_takes_modifiers_only() {
+        let mods = |raw: &str| parse_click_modifiers(raw).map_err(|e| e.code);
+        assert_eq!(mods(""), Ok(vec![]));
+        assert_eq!(mods("ctrl"), Ok(vec![0x11]));
+        assert_eq!(mods("ctrl, shift"), Ok(vec![0x11, 0x10]));
+        assert_eq!(mods("ctrl|alt"), Ok(vec![0x11, 0x12]));
+        assert_eq!(mods("ctrl+a"), Err("BAD_KEY"));
+        assert_eq!(mods("hyper"), Err("BAD_KEY"));
+    }
+
+    /// Notes what is sent, takes only the events up to `limit` and everything
+    /// that lets go. What it leaves in `down` is stuck.
+    struct FakeWindows {
+        room: std::cell::Cell<usize>,
+        down: std::cell::RefCell<Vec<(DWORD, u16)>>,
+        seen: std::cell::RefCell<Vec<(DWORD, u16, bool)>>,
+    }
+
+    impl FakeWindows {
+        fn with_room(room: usize) -> Self {
+            FakeWindows { room: room.into(), down: Default::default(), seen: Default::default() }
+        }
+
+        /// (kind, key or button, is it an up event)
+        fn read(event: &INPUT) -> (DWORD, u16, bool) {
+            unsafe {
+                if event.r#type == INPUT_KEYBOARD {
+                    let ki = event.u.ki;
+                    assert_eq!(ki.dwExtraInfo, FREEFALL_EVENT_TAG);
+                    return (INPUT_KEYBOARD, if ki.wVk == 0 { ki.wScan } else { ki.wVk }, ki.dwFlags & KEYEVENTF_KEYUP != 0);
+                }
+                let mi = event.u.mi;
+                assert_eq!(mi.dwExtraInfo, FREEFALL_EVENT_TAG);
+                let ups = MOUSEEVENTF_LEFTUP | MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_MIDDLEUP;
+                let up = mi.dwFlags & ups != 0;
+                (INPUT_MOUSE, if up { mi.dwFlags >> 1 } else { mi.dwFlags } as u16, up)
+            }
+        }
+
+        fn take(&self, events: &[INPUT]) -> usize {
+            for (n, event) in events.iter().enumerate() {
+                let (kind, key, up) = Self::read(event);
+                // Letting go is always possible here, blocked presses are not.
+                let alone = events.len() == 1;
+                if !(up && alone) {
+                    if self.room.get() == 0 {
+                        return n;
+                    }
+                    self.room.set(self.room.get() - 1);
+                }
+                if up {
+                    self.down.borrow_mut().retain(|d| *d != (kind, key));
+                } else {
+                    self.down.borrow_mut().push((kind, key));
+                }
+                self.seen.borrow_mut().push((kind, key, up));
+            }
+            events.len()
+        }
+    }
+
+    #[test]
+    fn nothing_stays_down_when_windows_stops_taking_input() {
+        let run = |room: usize, what: &dyn Fn(Sender) -> Result<(), InputError>| {
+            let windows = FakeWindows::with_room(room);
+            let result = what(&|e: &[INPUT]| windows.take(e)).map_err(|e| e.code);
+            assert!(windows.down.borrow().is_empty(), "stuck with room for {}: {:?}", room, windows.down.borrow());
+            result
+        };
+        let keys = |send: Sender| press_chord(send, &[0x11, 0x10, b'T'], &|_| 0);
+        let click = |send: Sender| press_button(send, "double", &[0x11], &|_| 0);
+        let drag = |send: Sender| hardware_drag(send, &|_, _| true, (0, 0), (140, 70));
+        let emoji = |send: Sender| type_piece(send, &TypedPiece::Units([0xD83D, 0xDE00], 2)).map(|_| ());
+        let enter = |send: Sender| type_piece(send, &TypedPiece::Key(0x0D)).map(|_| ());
+        let all: [(&dyn Fn(Sender) -> Result<(), InputError>, usize); 5] =
+            [(&keys, 3), (&click, 5), (&drag, 1), (&emoji, 4), (&enter, 2)];
+        for (what, needs) in all {
+            for room in 0..needs {
+                assert_eq!(run(room, what), Err("INPUT_BLOCKED"));
+            }
+            assert_eq!(run(needs, what), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_drag_that_cannot_move_lets_the_button_go() {
+        let windows = FakeWindows::with_room(9);
+        let moves = std::cell::Cell::new(0);
+        let move_to = |_: i32, _: i32| {
+            moves.set(moves.get() + 1);
+            moves.get() < 5
+        };
+        let result = hardware_drag(&|e: &[INPUT]| windows.take(e), &move_to, (0, 0), (140, 70));
+        assert_eq!(result, Err(InputError::blocked()));
+        let button = MOUSEEVENTF_LEFTDOWN as u16;
+        assert_eq!(*windows.seen.borrow(), vec![(INPUT_MOUSE, button, false), (INPUT_MOUSE, button, true)]);
+    }
+
+    #[test]
+    fn a_release_that_never_works_is_reported() {
+        let only_down = |e: &[INPUT]| usize::from(!FakeWindows::read(&e[0]).2);
+        assert_eq!(press_chord(&only_down, &[b'A'], &|_| 0), Err(InputError::blocked()));
+    }
+
+    #[test]
+    fn wheel_amounts_fit_the_message() {
+        assert_eq!(wheel_amount(-3), -360);
+        assert_eq!(wheel_amount(-300), -14400);
+        assert_eq!(wheel_amount(i64::MAX), 14400);
+        assert!(i16::try_from(wheel_amount(i64::MIN)).is_ok());
+    }
+
+    #[test]
+    fn a_posted_double_click_says_so() {
+        let (down, double) = (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK);
+        assert_eq!(press_messages(click_count("left"), down, Some(double)), vec![down]);
+        assert_eq!(press_messages(click_count("double"), down, Some(double)), vec![down, double]);
+        assert_eq!(press_messages(click_count("triple"), down, Some(double)), vec![down, double, down]);
+        assert_eq!(press_messages(click_count("double"), down, None), vec![down, down]);
+    }
+
+    #[test]
+    fn input_that_makes_no_sense_is_refused() {
+        assert!(execute_input_json(r#"{"action":"teleport"}"#).contains("\"code\":\"BAD_ACTION\""));
+        assert!(execute_input_json(r#"{"action":"click","modifiers":"ctrl+a"}"#).contains("\"code\":\"BAD_KEY\""));
+    }
+
+    #[test]
+    fn json_values_are_not_mistaken_for_keys() {
+        let raw = r#"{"cmd":"ui_click","type":"text","app":"notepad","nth": 2,"note":"say \"nth\": 9"}"#;
+        assert_eq!(extract_json_string(raw, "text"), None);
+        assert_eq!(extract_json_string(raw, "app").as_deref(), Some("notepad"));
+        assert_eq!(extract_json_i64(raw, "nth"), Some(2));
+        let typed = r#"{"text":"a \"hwnd\": 7 b","hwnd":42}"#;
+        assert_eq!(extract_json_i64(typed, "hwnd"), Some(42));
+    }
+
+    #[test]
+    fn freefall_password_manager_detection_and_visible_vault_clipping() {
+        assert!(is_password_manager_window(r"C:\Program Files\1Password\1Password.exe", ""));
+        assert!(is_password_manager_window("Bitwarden.exe", ""));
+        assert!(is_password_manager_window("KeePassXC", ""));
+        assert!(is_password_manager_window("CredentialUIBroker.exe", "Windows Security"));
+        assert!(is_password_manager_window("explorer.exe", "Credential Manager"));
+        assert!(!is_password_manager_window("chrome.exe", "Credential Manager"));
+        assert!(!is_password_manager_window("notepad.exe", "passwords.txt"));
+        for app in ["iCloudPasswords.exe", "NordPass", "Enpass.exe", "RoboForm.exe", "KeeperPasswordManager.exe"] {
+            assert!(is_password_manager_window(app, ""), "{}", app);
+        }
+        let title = squash_alnum("Upravitelj akreditiva");
+        assert!(is_vault_window("explorer", "Upravitelj akreditiva", &title));
+        assert!(is_vault_window("explorer", "Upravljačka ploča\\Upravitelj akreditiva", &title));
+        assert!(!is_vault_window("explorer", "Dokumenti", &title));
+        assert!(!is_vault_window("explorer", "Dokumenti", ""));
+
+        let vault = [0.0, 0.0, 300.0, 200.0];
+        let clipped = visible_rect_parts(vault, &[[100.0, 0.0, 400.0, 300.0]]);
+        assert_eq!(clipped, vec![[0.0, 0.0, 100.0, 200.0]]);
     }
 }

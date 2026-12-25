@@ -97,6 +97,8 @@ function main() {
   lines.push('');
 
   lines.push('## Bundled assets', '');
+  lines.push('- **Freefall** (adapted computer-use input, control, and companion animation code), https://github.com/walidboulanouar/freefall. Licensed under MIT:', '');
+  lines.push(fence(fs.readFileSync(path.join(ROOT, 'licenses', 'Freefall-MIT.txt'), 'utf8').replace(/\r\n/g, '\n').trim()), '');
   lines.push('- **Shantell Sans** (whiteboard font, embedded in `pip.exe`), Copyright 2022 The Shantell Sans Project Authors (https://github.com/arrowtype/shantell-sans). Licensed under the SIL Open Font License 1.1:', '');
   const ofl = path.join(ROOT, 'frontend', 'renderer', 'board', 'fonts', 'OFL.txt');
   if (fs.existsSync(ofl)) lines.push(fence(fs.readFileSync(ofl, 'utf8').replace(/\r\n/g, '\n').trim()), '');

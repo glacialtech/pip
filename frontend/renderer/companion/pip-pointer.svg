@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <!-- Mirror image of itself about the line from the tip through the notch. -->
+  <path d="M8 8L92 44L54 54L44 92Z" fill="#2f6fe0" stroke="#2f6fe0" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M8 8L92 44L54 54L44 92Z" fill="#4c8dff" stroke="#f8fbff" stroke-width="5" stroke-linejoin="round"/>
+</svg>

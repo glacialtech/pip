@@ -8,7 +8,7 @@ const closeBtn = document.getElementById('closeBoard');
 const clearBtn = document.getElementById('clearBoard');
 const boardStatus = document.getElementById('boardStatus');
 const boardSummary = document.getElementById('boardSummary');
-const DEFAULT_TITLE = 'how pip explains';
+const DEFAULT_TITLE = 'How pip explains';
 const reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const prefersReducedMotion = () => Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 
@@ -802,7 +802,7 @@ function runDraw(rawCmds) {
   const titleCmd = cmds.find((c) => c.title || c.say);
   if (titleCmd && boardTitle) {
     const t = String(titleCmd.title || titleCmd.say || '').trim();
-    if (t) boardTitle.textContent = t.slice(0, 60).toLowerCase();
+    if (t) boardTitle.textContent = t.slice(0, 60);
   }
 
   const nextShapes = [];
@@ -1404,7 +1404,7 @@ function draw() {
     lastFrameT = 0;
     ctx.clearRect(0, 0, W, H);
     updatePenTip(0, 0, false, dt);
-    setStatus("Waiting for Pip's sketch.");
+    setStatus('Waiting for a sketch');
     g.boardIdle?.();
   }
 }
@@ -1435,7 +1435,7 @@ clearBtn?.addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    resetBoard("Waiting for Pip's sketch.");
+    resetBoard('Waiting for a sketch');
     g.boardIdle?.();
   }
 });

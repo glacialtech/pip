@@ -1,35 +1,105 @@
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tauri::AppHandle;
 
 #[cfg(windows)]
 use windows::Win32::Foundation::{HWND, POINT};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
     VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_F12, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8,
     VK_F9, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
     VK_SPACE, VK_TAB, VK_UP,
 };
+
+#[cfg(windows)]
+const COMPUTER_INPUT_TAG: usize = 0x05C7_D1FE;
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, SetCursorPos, SM_CXSCREEN, SM_CYSCREEN,
+    GetWindowThreadProcessId, SM_CXSCREEN, SM_CYSCREEN,
 };
 
 static LAST_SCREEN_CONTEXT: Lazy<Mutex<Option<Value>>> = Lazy::new(|| Mutex::new(None));
 static THREAD_CONTEXT: Lazy<Mutex<HashMap<String, Vec<Value>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static CACHED_GPU: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
+
+#[derive(Clone, Debug)]
+pub struct SomElement {
+    pub id: usize,
+    pub role: String,
+    pub name: String,
+    pub value: String,
+    pub fx: f64,
+    pub fy: f64,
+    pub bx: f64,
+    pub by: f64,
+    pub bw: f64,
+    pub bh: f64,
+    pub in_doc: bool,
+    pub enabled: bool,
+    /// A password field.
+    pub secure: bool,
+    /// "menu", "popover" or "dialog" for controls in something open on top.
+    pub layer: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SomObservation {
+    pub image_data_url: String,
+    pub img_w: u32,
+    pub img_h: u32,
+    pub window_title: String,
+    pub process: String,
+    pub browser_url: String,
+    pub elements_table: String,
+}
+
+/// The numbered controls of the newest screenshot. `table` is the helper's name
+/// for this list, so a number is never applied to a later one.
+#[derive(Clone, Debug, Default)]
+struct SomTable {
+    table: String,
+    window: String,
+    process: String,
+    elements: Vec<SomElement>,
+}
+
+static LAST_SOM: Lazy<Mutex<SomTable>> = Lazy::new(|| Mutex::new(SomTable::default()));
+static LAST_SCREENSHOT_DIMS: Lazy<Mutex<Option<(i32, i32)>>> = Lazy::new(|| Mutex::new(None));
+
+fn som_element(id: usize) -> Result<SomElement, String> {
+    LAST_SOM
+        .lock()
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "error: element #{} is not in the current screen snapshot. Call screen or use a listed #id.",
+                id
+            )
+        })
+}
+
+/// The numbered control a call names, with the window it was listed for.
+pub fn som_target(args: &Value) -> Option<(SomElement, String, String)> {
+    let id = extract_som_id(args)?;
+    let last = LAST_SOM.lock();
+    let el = last.elements.iter().find(|e| e.id == id)?.clone();
+    Some((el, last.process.clone(), last.window.clone()))
+}
 
 struct NativeDaemon {
     child: Child,
@@ -100,8 +170,54 @@ pub fn stop_native_daemon() {
     }
 }
 
+/// Why the helper did not carry out a command. Only `Unavailable` may be worked
+/// around: after a timeout the action may have happened anyway, and a rejection
+/// is an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeError {
+    Unavailable(String),
+    TimedOut(String),
+    Rejected { code: String, message: String },
+}
+
+impl std::fmt::Display for NativeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NativeError::Unavailable(message)
+            | NativeError::TimedOut(message)
+            | NativeError::Rejected { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+fn read_native_reply(msg: &Value) -> Result<Value, NativeError> {
+    if msg.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(msg.get("data").cloned().unwrap_or(Value::Null));
+    }
+    let message = msg
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("Native command failed")
+        .to_string();
+    let code = msg
+        .pointer("/data/code")
+        .or_else(|| msg.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if code == "UNSUPPORTED" || message == "Unknown command" {
+        return Err(NativeError::Unavailable(message));
+    }
+    Err(NativeError::Rejected { code, message })
+}
+
 pub fn native_request(cmd: &str, payload: Value, timeout_ms: u64) -> Result<Value, String> {
-    let exe = resolve_native_exe().ok_or_else(|| "pip-native.exe unavailable".to_string())?;
+    native_call(cmd, payload, timeout_ms).map_err(|e| e.to_string())
+}
+
+pub fn native_call(cmd: &str, payload: Value, timeout_ms: u64) -> Result<Value, NativeError> {
+    let unavailable = |message: String| NativeError::Unavailable(message);
+    let exe = resolve_native_exe().ok_or_else(|| unavailable("pip-native.exe unavailable".into()))?;
     let mut guard = NATIVE_DAEMON.lock();
 
     let need_spawn = match guard.as_mut() {
@@ -123,9 +239,9 @@ pub fn native_request(cmd: &str, payload: Value, timeout_ms: u64) -> Result<Valu
         }
         let mut child = proc
             .spawn()
-            .map_err(|e| format!("Failed to spawn pip-native: {}", e))?;
-        let stdin = child.stdin.take().ok_or("pip-native stdin missing")?;
-        let stdout = child.stdout.take().ok_or("pip-native stdout missing")?;
+            .map_err(|e| unavailable(format!("Failed to spawn pip-native: {}", e)))?;
+        let stdin = child.stdin.take().ok_or_else(|| unavailable("pip-native stdin missing".into()))?;
+        let stdout = child.stdout.take().ok_or_else(|| unavailable("pip-native stdout missing".into()))?;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let reader = BufReader::new(stdout);
@@ -148,42 +264,54 @@ pub fn native_request(cmd: &str, payload: Value, timeout_ms: u64) -> Result<Valu
     req.insert("cmd".into(), json!(cmd));
     let line_str = format!("{}\n", Value::Object(req));
 
-    let d = guard.as_mut().ok_or("pip-native daemon missing")?;
+    let d = guard
+        .as_mut()
+        .ok_or_else(|| unavailable("pip-native daemon missing".into()))?;
     if let Err(e) = d.stdin.write_all(line_str.as_bytes()).and_then(|_| d.stdin.flush()) {
         let _ = d.child.kill();
         *guard = None;
-        return Err(format!("pip-native write error: {}", e));
+        return Err(unavailable(format!("pip-native write error: {}", e)));
     }
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
     loop {
-        let rem = deadline.saturating_duration_since(std::time::Instant::now());
-        if rem.is_zero() {
-            return Err(format!("Native command {} timed out", cmd));
-        }
-        match d.lines.recv_timeout(rem) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match d.lines.recv_timeout(left) {
             Ok(raw_line) => {
                 if let Ok(msg) = serde_json::from_str::<Value>(&raw_line) {
                     if msg.get("id").and_then(|v| v.as_u64()) == Some(id) {
-                        if msg.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-                            return Ok(msg.get("data").cloned().unwrap_or(Value::Null));
-                        } else {
-                            let err = msg
-                                .get("error")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("Native command failed")
-                                .to_string();
-                            return Err(err);
-                        }
+                        return read_native_reply(&msg);
                     }
                 }
             }
+            // The helper is late or gone. Ending it keeps a late action from
+            // landing on top of whatever comes next.
             Err(_) => {
                 let _ = d.child.kill();
                 *guard = None;
-                return Err(format!("Native command {} timed out", cmd));
+                return Err(NativeError::TimedOut(format!("Native command {} timed out", cmd)));
             }
         }
+    }
+}
+
+const UNSURE: &str = "The input helper stopped answering, so this may or may not have happened. Look at the screen before trying it again.";
+
+fn input_error(e: &NativeError) -> String {
+    match e {
+        NativeError::TimedOut(_) => UNSURE.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Sends one input event through the helper. `Ok(false)` means there is no
+/// helper, and only then may the caller use its own fallback.
+#[cfg(windows)]
+fn helper_input(payload: Value, timeout_ms: u64) -> Result<bool, String> {
+    match native_call("input", payload, timeout_ms) {
+        Ok(_) => Ok(true),
+        Err(NativeError::Unavailable(_)) => Ok(false),
+        Err(e) => Err(input_error(&e)),
     }
 }
 
@@ -212,12 +340,21 @@ pub fn run_powershell(script: &str, _timeout_ms: u64) -> String {
     }
 }
 
+/// For text between single quotes. PowerShell also ends such a string at a curly
+/// quote, so those are doubled as well.
 fn ps_quote(s: &str) -> String {
-    s.replace('\'', "''")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            out.push(ch);
+        }
+        out.push(ch);
+    }
+    out
 }
 
 #[cfg(windows)]
-fn primary_monitor_px() -> (i32, i32, i32, i32) {
+pub(crate) fn primary_monitor_px() -> (i32, i32, i32, i32) {
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     struct RectC {
@@ -261,76 +398,114 @@ fn primary_monitor_px() -> (i32, i32, i32, i32) {
     }
 }
 
+/// Keeps pip's own windows out of screenshots and OCR for as long as it lives.
+/// Uses may overlap. The windows come back when the last one ends, so a capture
+/// that finishes does not put them into another one that is still running.
+pub struct PipHidden(());
+
+impl PipHidden {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        hidden_windows::hold();
+        PipHidden(())
+    }
+}
+
+impl Drop for PipHidden {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        hidden_windows::release();
+    }
+}
+
+pub(crate) fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
+    let _hidden = PipHidden::new();
+    f()
+}
+
 #[cfg(windows)]
-fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
+mod hidden_windows {
+    use once_cell::sync::Lazy;
+    use parking_lot::Mutex;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    #[derive(Default)]
+    struct Held {
+        holders: usize,
+        /// Window handle and the setting it had before.
+        changed: Vec<(isize, u32)>,
+    }
+
+    static HELD: Lazy<Mutex<Held>> = Lazy::new(|| Mutex::new(Held::default()));
+
+    const EXCLUDE_FROM_CAPTURE: u32 = 0x11;
+
     #[link(name = "user32")]
     extern "system" {
-        fn EnumWindows(lp_enum_func: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, l_param: isize) -> i32;
+        fn EnumWindows(callback: extern "system" fn(*mut core::ffi::c_void, isize) -> i32, param: isize) -> i32;
         fn IsWindowVisible(hwnd: *mut core::ffi::c_void) -> i32;
-        fn GetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, pdw_affinity: *mut u32) -> i32;
-        fn SetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, dw_affinity: u32) -> i32;
+        fn GetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, affinity: *mut u32) -> i32;
+        fn SetWindowDisplayAffinity(hwnd: *mut core::ffi::c_void, affinity: u32) -> i32;
     }
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmFlush() -> i32;
     }
 
-    struct CollectCtx {
+    struct Own {
         pid: u32,
-        wins: Vec<(*mut core::ffi::c_void, u32)>,
+        windows: Vec<(isize, u32)>,
     }
 
-    extern "system" fn collect_pip_wins(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
+    extern "system" fn collect(hwnd: *mut core::ffi::c_void, param: isize) -> i32 {
         unsafe {
-            let ctx = &mut *(lparam as *mut CollectCtx);
+            let own = &mut *(param as *mut Own);
             if IsWindowVisible(hwnd) == 0 {
                 return 1;
             }
-            let mut wpid = 0u32;
-            GetWindowThreadProcessId(HWND(hwnd), Some(&mut wpid));
-            if wpid == ctx.pid {
-                let mut aff = 0u32;
-                let _ = GetWindowDisplayAffinity(hwnd, &mut aff);
-                ctx.wins.push((hwnd, aff));
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(HWND(hwnd), Some(&mut pid));
+            if pid == own.pid {
+                let mut affinity = 0u32;
+                let _ = GetWindowDisplayAffinity(hwnd, &mut affinity);
+                own.windows.push((hwnd as isize, affinity));
             }
         }
         1
     }
 
-    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
-    let mut changed: Vec<(*mut core::ffi::c_void, u32)> = Vec::new();
-    unsafe {
-        let mut ctx = CollectCtx {
-            pid: std::process::id(),
-            wins: Vec::new(),
-        };
-        let _ = EnumWindows(collect_pip_wins, &mut ctx as *mut CollectCtx as isize);
-        for (hwnd, prev_aff) in ctx.wins {
-            if prev_aff != WDA_EXCLUDEFROMCAPTURE {
-                if SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0 {
-                    changed.push((hwnd, prev_aff));
+    pub fn hold() {
+        let mut held = HELD.lock();
+        held.holders += 1;
+        let mut own = Own { pid: std::process::id(), windows: Vec::new() };
+        let mut any = false;
+        unsafe {
+            let _ = EnumWindows(collect, &mut own as *mut Own as isize);
+            for (hwnd, before) in own.windows {
+                if before != EXCLUDE_FROM_CAPTURE && SetWindowDisplayAffinity(hwnd as *mut _, EXCLUDE_FROM_CAPTURE) != 0 {
+                    held.changed.push((hwnd, before));
+                    any = true;
+                }
+            }
+            if any {
+                let _ = DwmFlush();
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
+    }
+
+    pub fn release() {
+        let mut held = HELD.lock();
+        held.holders = held.holders.saturating_sub(1);
+        if held.holders == 0 {
+            for (hwnd, before) in held.changed.drain(..) {
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(hwnd as *mut _, before);
                 }
             }
         }
-        if !changed.is_empty() {
-            let _ = DwmFlush();
-            std::thread::sleep(std::time::Duration::from_millis(16));
-        }
     }
-
-    let out = f();
-
-    unsafe {
-        for (hwnd, prev_aff) in changed {
-            let _ = SetWindowDisplayAffinity(hwnd, prev_aff);
-        }
-    }
-    out
-}
-
-#[cfg(not(windows))]
-fn with_pip_excluded<T, F: FnOnce() -> T>(f: F) -> T {
-    f()
 }
 
 pub fn get_cursor_point() -> (i32, i32) {
@@ -403,6 +578,36 @@ fn resolve_coord(raw: Option<&Value>, origin: i32, dim: i32, default_frac: f64) 
     }
 }
 
+fn resolve_screen_coord(
+    raw: Option<&Value>,
+    origin: i32,
+    monitor_dim: i32,
+    screenshot_dim: Option<i32>,
+    default_frac: f64,
+) -> i32 {
+    if let (Some(v), Some(sdim)) = (raw, screenshot_dim) {
+        if sdim > 0 && sdim < monitor_dim {
+            let num = v.as_f64().or_else(|| {
+                v.as_str().and_then(|s| {
+                    let t = s.trim();
+                    if t.ends_with('%') {
+                        None
+                    } else {
+                        t.trim_end_matches("px").trim().parse::<f64>().ok()
+                    }
+                })
+            });
+            if let Some(n) = num {
+                if n.is_finite() && n > 1.0 && n <= sdim as f64 {
+                    let frac = (n / sdim as f64).clamp(0.0, 1.0);
+                    return origin + (monitor_dim as f64 * frac).round() as i32;
+                }
+            }
+        }
+    }
+    resolve_coord(raw, origin, monitor_dim, default_frac)
+}
+
 fn monitor_origin_and_size() -> (i32, i32, i32, i32) {
     #[cfg(windows)]
     {
@@ -418,252 +623,185 @@ fn px_to_frac(px: i32, origin: i32, dim: i32) -> f64 {
     (((px - origin) as f64 / (dim.max(1) as f64)).clamp(0.0, 1.0) * 1000.0).round() / 1000.0
 }
 
-pub fn move_mouse(x: i32, y: i32) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        unsafe {
-            let _ = SetCursorPos(x, y);
+/// Asked before anything goes out. True means the user wants pip to stop.
+pub type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
+
+thread_local! {
+    static STOP: RefCell<Option<Stop>> = const { RefCell::new(None) };
+}
+
+/// Runs `act` on this thread. Every press, key and movement inside it first
+/// asks `stop`, also the ones made by code that knows nothing about it.
+pub fn until<T>(stop: Stop, act: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Stop>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            STOP.with(|s| *s.borrow_mut() = before);
         }
-        Ok(())
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (x, y);
-        Err("Mouse control only supported on Windows".into())
+    let _restore = Restore(STOP.with(|s| s.borrow_mut().replace(stop)));
+    act()
+}
+
+fn stopped() -> bool {
+    let stop = STOP.with(|s| s.borrow().clone());
+    stop.is_some_and(|stop| stop())
+}
+
+/// Nothing goes out any more once the user wants pip to stop. The error is empty
+/// because the caller knows best what happened before this.
+pub(crate) fn may_act() -> Result<(), String> {
+    if stopped() {
+        Err(String::new())
+    } else {
+        Ok(())
     }
 }
 
-pub fn click_mouse(x: i32, y: i32, button: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let double = button.eq_ignore_ascii_case("double");
-        if native_request(
-            "input",
-            json!({ "action": "click", "x": x, "y": y, "button": if double { "double" } else { button } }),
-            2000,
-        )
-        .is_ok()
-        {
-            return Ok(());
-        }
-        move_mouse(x, y)?;
-        std::thread::sleep(std::time::Duration::from_millis(30));
-
-        let (down_flag, up_flag) = match button.to_lowercase().as_str() {
-            "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-            "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-            _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-        };
-
-        let clicks = if double { 2 } else { 1 };
-        for i in 0..clicks {
-            if i > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(60));
-            }
-            unsafe {
-                let inputs = [
-                    INPUT {
-                        r#type: INPUT_MOUSE,
-                        Anonymous: INPUT_0 {
-                            mi: MOUSEINPUT {
-                                dx: 0,
-                                dy: 0,
-                                mouseData: 0,
-                                dwFlags: down_flag,
-                                time: 0,
-                                dwExtraInfo: 0,
-                            },
-                        },
-                    },
-                    INPUT {
-                        r#type: INPUT_MOUSE,
-                        Anonymous: INPUT_0 {
-                            mi: MOUSEINPUT {
-                                dx: 0,
-                                dy: 0,
-                                mouseData: 0,
-                                dwFlags: up_flag,
-                                time: 0,
-                                dwExtraInfo: 0,
-                            },
-                        },
-                    },
-                ];
-                SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-            }
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (x, y, button);
-        Err("Mouse control only supported on Windows".into())
+/// An error with what was already done in front of it.
+fn after(done: &str, error: String) -> String {
+    match (done.is_empty(), error.is_empty()) {
+        (true, _) => error,
+        (false, true) => done.to_string(),
+        (false, false) => format!("{} {}", done, error),
     }
 }
 
-pub fn drag_mouse(fx: i32, fy: i32, tx: i32, ty: i32) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        if native_request(
-            "input",
-            json!({ "action": "drag", "fromX": fx, "fromY": fy, "toX": tx, "toY": ty }),
-            4000,
-        )
-        .is_ok()
-        {
-            return Ok(());
-        }
-        move_mouse(fx, fy)?;
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        unsafe {
-            let down = [INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: 0,
-                        dy: 0,
-                        mouseData: 0,
-                        dwFlags: MOUSEEVENTF_LEFTDOWN,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            }];
-            SendInput(&down, std::mem::size_of::<INPUT>() as i32);
-        }
-        let steps = 12;
-        for step in 1..=steps {
-            let t = step as f64 / steps as f64;
-            let cx = fx + ((tx - fx) as f64 * t).round() as i32;
-            let cy = fy + ((ty - fy) as f64 * t).round() as i32;
-            let _ = move_mouse(cx, cy);
-            std::thread::sleep(std::time::Duration::from_millis(12));
-        }
-        unsafe {
-            let up = [INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: 0,
-                        dy: 0,
-                        mouseData: 0,
-                        dwFlags: MOUSEEVENTF_LEFTUP,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            }];
-            SendInput(&up, std::mem::size_of::<INPUT>() as i32);
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (fx, fy, tx, ty);
-        Err("Mouse control only supported on Windows".into())
+#[cfg(windows)]
+fn key_event(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: COMPUTER_INPUT_TAG },
+        },
     }
 }
 
-pub fn scroll_mouse_at(amount: i32, x: Option<i32>, y: Option<i32>) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let (ox, oy, w, h) = primary_monitor_px();
-        let (cur_x, cur_y) = get_cursor_point();
-        let cursor_in_mon = cur_x >= ox && cur_x < ox + w && cur_y >= oy && cur_y < oy + h;
-        let sx = x.unwrap_or(if cursor_in_mon { cur_x } else { ox + w / 2 });
-        let sy = y.unwrap_or(if cursor_in_mon { cur_y } else { oy + h / 2 });
-        if native_request(
-            "input",
-            json!({ "action": "scroll", "x": sx, "y": sy, "delta": amount }),
-            2000,
-        )
-        .is_ok()
-        {
-            return Ok(());
-        }
-        if x.is_some() || y.is_some() {
-            let _ = move_mouse(sx, sy);
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let delta = amount.saturating_mul(120) as u32;
-        unsafe {
-            let inputs = [INPUT {
-                r#type: INPUT_MOUSE,
-                Anonymous: INPUT_0 {
-                    mi: MOUSEINPUT {
-                        dx: 0,
-                        dy: 0,
-                        mouseData: delta,
-                        dwFlags: MOUSEEVENTF_WHEEL,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            }];
-            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (amount, x, y);
-        Err("Mouse control only supported on Windows".into())
-    }
+/// Returns false when Windows let nothing through, as with a UAC prompt in front.
+#[cfg(windows)]
+fn send(inputs: &[INPUT]) -> bool {
+    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
 }
 
+pub(crate) fn scroll_turns(amount: i32) -> Vec<i32> {
+    const TURN: i32 = 4;
+    let mut left = amount;
+    let mut turns = Vec::new();
+    while left != 0 {
+        let turn = left.clamp(-TURN, TURN);
+        turns.push(turn);
+        left -= turn;
+    }
+    turns
+}
+
+#[cfg(test)]
+fn across_desktop(pixel: i32, origin: i32, size: i32) -> i32 {
+    let size = size.max(1) as i64;
+    let inside = (pixel as i64 - origin as i64).clamp(0, size - 1);
+    ((inside * 65_536 + 32_768) / size) as i32
+}
+
+/// The pixel a scroll goes to: the given one, Pip's pointer, or the middle.
+fn scroll_spot(x: Option<i32>, y: Option<i32>) -> (i32, i32) {
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    let (cx, cy) = crate::pointer::at().unwrap_or((ox + w / 2, oy + h / 2));
+    let inside = cx >= ox && cx < ox + w && cy >= oy && cy < oy + h;
+    let (dx, dy) = if inside { (cx, cy) } else { (ox + w / 2, oy + h / 2) };
+    (x.unwrap_or(dx), y.unwrap_or(dy))
+}
+
+/// Splits text into short parts that end at a space where there is one, so a
+/// stop leaves whole words. Joined emoji and accents stay in one part.
+fn typing_parts(text: &str) -> Vec<String> {
+    const PART: usize = 12;
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let clings = |ch: char| {
+        matches!(ch, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}' | '\u{0300}'..='\u{036f}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}')
+    };
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut len = 0;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        part.push(ch);
+        len += 1;
+        let splittable = ch != '\u{200d}' && !chars.peek().copied().map(clings).unwrap_or(false);
+        if splittable && ((len >= PART && ch.is_whitespace()) || len >= PART * 2) {
+            parts.push(std::mem::take(&mut part));
+            len = 0;
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
+/// Types until done or until the user wants pip to stop. Every part goes to the
+/// window the first part went to, or nowhere.
 pub fn type_text(text: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        if native_request("input", json!({ "action": "type", "text": text }), 4000).is_ok() {
-            return Ok(());
-        }
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let lines: Vec<&str> = normalized.split('\n').collect();
-        for (li, line) in lines.iter().enumerate() {
-            for ch in line.encode_utf16() {
-                unsafe {
-                    let inputs = [
-                        INPUT {
-                            r#type: INPUT_KEYBOARD,
-                            Anonymous: INPUT_0 {
-                                ki: KEYBDINPUT {
-                                    wVk: VIRTUAL_KEY(0),
-                                    wScan: ch,
-                                    dwFlags: KEYEVENTF_UNICODE,
-                                    time: 0,
-                                    dwExtraInfo: 0,
-                                },
-                            },
-                        },
-                        INPUT {
-                            r#type: INPUT_KEYBOARD,
-                            Anonymous: INPUT_0 {
-                                ki: KEYBDINPUT {
-                                    wVk: VIRTUAL_KEY(0),
-                                    wScan: ch,
-                                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                                    time: 0,
-                                    dwExtraInfo: 0,
-                                },
-                            },
-                        },
-                    ];
-                    SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+        let parts = typing_parts(text);
+        let total: usize = parts.iter().map(|p| p.chars().count()).sum();
+        let gap: u64 = if total > 350 { 7 } else { 15 };
+        let mut window = 0i64;
+        let mut typed = 0usize;
+        for part in parts {
+            if stopped() {
+                return Err(typed_so_far(typed, total));
             }
-            if li + 1 < lines.len() {
-                let _ = tap_key("enter");
-                std::thread::sleep(std::time::Duration::from_millis(18));
+            let len = part.chars().count();
+            let payload = json!({ "action": "type", "text": part, "hwnd": window, "gapMs": gap });
+            match native_call("input", payload, len as u64 * gap + 3000) {
+                Ok(reply) => {
+                    window = reply.get("hwnd").and_then(Value::as_i64).unwrap_or(window);
+                    typed += len;
+                }
+                Err(NativeError::Unavailable(_)) if typed == 0 => return type_without_helper(text, total),
+                Err(e) if typed == 0 => return Err(input_error(&e)),
+                Err(e) => return Err(after(&typed_so_far(typed, total), input_error(&e))),
             }
         }
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = text;
+        let _ = typing_parts(text);
+        may_act()?;
         Err("Keyboard input only supported on Windows".into())
     }
+}
+
+#[cfg(windows)]
+fn typed_so_far(typed: usize, total: usize) -> String {
+    format!("{} of {} characters were typed.", typed, total)
+}
+
+#[cfg(windows)]
+fn type_without_helper(text: &str, total: usize) -> Result<(), String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    for (typed, ch) in normalized.chars().enumerate() {
+        if stopped() {
+            return Err(typed_so_far(typed, total));
+        }
+        if ch == '\n' {
+            tap_key("enter").map_err(|e| after(&typed_so_far(typed, total), e))?;
+            std::thread::sleep(std::time::Duration::from_millis(18));
+            continue;
+        }
+        let mut units = [0u16; 2];
+        let mut inputs = Vec::with_capacity(4);
+        for &mut unit in ch.encode_utf16(&mut units) {
+            inputs.push(key_event(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
+            inputs.push(key_event(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+        send(&inputs);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -715,53 +853,24 @@ fn parse_vk(part: &str) -> Option<VIRTUAL_KEY> {
 pub fn tap_key(combo: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        if native_request("input", json!({ "action": "key", "key": combo }), 2000).is_ok() {
+        may_act()?;
+        if helper_input(json!({ "action": "key", "key": combo }), 2500)? {
             return Ok(());
         }
         let parts: Vec<VIRTUAL_KEY> = combo
             .split('+')
-            .filter_map(parse_vk)
-            .collect();
-        if parts.is_empty() {
-            return Err(format!("Unsupported key combo: {}", combo));
-        }
-        let mut inputs = Vec::with_capacity(parts.len() * 2);
-        for &vk in &parts {
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: vk,
-                        wScan: 0,
-                        dwFlags: KEYBD_EVENT_FLAGS(0),
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
-        }
-        for &vk in parts.iter().rev() {
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: vk,
-                        wScan: 0,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
-        }
-        unsafe {
-            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        }
+            .map(parse_vk)
+            .collect::<Option<_>>()
+            .ok_or_else(|| format!("Unsupported key combo: {}", combo))?;
+        let mut inputs: Vec<INPUT> = parts.iter().map(|&vk| key_event(vk, 0, KEYBD_EVENT_FLAGS(0))).collect();
+        inputs.extend(parts.iter().rev().map(|&vk| key_event(vk, 0, KEYEVENTF_KEYUP)));
+        send(&inputs);
         Ok(())
     }
     #[cfg(not(windows))]
     {
         let _ = combo;
+        may_act()?;
         Err("Keyboard input only supported on Windows".into())
     }
 }
@@ -780,23 +889,8 @@ pub fn media_key(action: &str) -> Result<String, String> {
         "mute" | "volumemute" => 0xAD,
         other => return Err(format!("Unknown media action: {}", other)),
     };
-    unsafe {
-        let inputs = [
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: KEYBD_EVENT_FLAGS(0), time: 0, dwExtraInfo: 0 },
-                },
-            },
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 },
-                },
-            },
-        ];
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
+    let vk = VIRTUAL_KEY(vk);
+    send(&[key_event(vk, 0, KEYBD_EVENT_FLAGS(0)), key_event(vk, 0, KEYEVENTF_KEYUP)]);
     Ok(format!("media:{}", action))
 }
 
@@ -805,74 +899,312 @@ pub fn media_key(_action: &str) -> Result<String, String> {
     Err("Media keys are only supported on Windows".into())
 }
 
+fn extract_som_id(args: &Value) -> Option<usize> {
+    let raw = args
+        .get("id")
+        .or_else(|| args.get("element"))
+        .or_else(|| args.get("elementId"))?;
+    if let Some(n) = raw.as_u64() {
+        return if n > 0 { Some(n as usize) } else { None };
+    }
+    if let Some(s) = raw.as_str() {
+        let clean = s.trim().trim_start_matches('#');
+        if let Ok(n) = clean.parse::<usize>() {
+            if n > 0 {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+/// How a numbered control can be worked on.
+#[derive(Debug, Clone, PartialEq)]
+enum Reach {
+    Done { message: String, x: i32, y: i32 },
+    /// Finish with real input at this pixel.
+    Pointer { x: i32, y: i32, focused: bool },
+}
+
+impl Reach {
+    fn point(&self) -> (i32, i32) {
+        match *self {
+            Reach::Done { x, y, .. } | Reach::Pointer { x, y, .. } => (x, y),
+        }
+    }
+}
+
+/// The pixel of a position given as fractions of the screen.
+pub(crate) fn spot(fx: f64, fy: f64) -> (i32, i32) {
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    (ox + (w as f64 * fx).round() as i32, oy + (h as f64 * fy).round() as i32)
+}
+
+fn read_reach(el: &SomElement, reply: &Value) -> Result<Reach, String> {
+    let text = |key: &str| reply.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let number = |key: &str, or: f64| reply.get(key).and_then(Value::as_f64).unwrap_or(or);
+    let (x, y) = spot(number("x", el.fx), number("y", el.fy));
+    if reply.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(Reach::Done { message: text("message"), x, y });
+    }
+    match text("code").as_str() {
+        "USE_MOUSE" | "NEEDS_KEYS" => {
+            let focused = reply.get("focused").and_then(Value::as_bool).unwrap_or(false);
+            Ok(Reach::Pointer { x, y, focused })
+        }
+        "NO_UIA" => Ok(Reach::Pointer { x, y, focused: false }),
+        _ => Err(format!("error: {}", text("error"))),
+    }
+}
+
+/// Works on a numbered control through the helper, which finds it again on the
+/// live screen first. Only without a helper is the spot from the screenshot used.
+fn reach(el: &SomElement, action: &str, text: Option<&str>, clear: bool) -> Result<Reach, String> {
+    may_act()?;
+    let mut payload = json!({
+        "elementId": el.id,
+        "table": LAST_SOM.lock().table.clone(),
+        "action": action,
+        "clear": clear,
+    });
+    if let Some(t) = text {
+        payload["text"] = json!(t);
+    }
+    match native_call("ui_act", payload, 9000) {
+        Ok(reply) => read_reach(el, &reply),
+        Err(NativeError::Unavailable(_)) => {
+            let (x, y) = spot(el.fx, el.fy);
+            Ok(Reach::Pointer { x, y, focused: false })
+        }
+        Err(e) => Err(input_error(&e)),
+    }
+}
+
+/// Empties the field that has the keyboard. Outside a text field Ctrl+A selects
+/// files or mails, so anything that is clearly not one is left alone.
+pub(crate) fn clear_focused_field() -> Result<(), String> {
+    let role = native_request("ui_focused", json!({}), 2000)
+        .ok()
+        .and_then(|v| v.get("role").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let not_text = [
+        "List", "ListItem", "Tree", "TreeItem", "DataGrid", "DataItem", "Table", "Button", "MenuItem", "TabItem",
+        "Hyperlink",
+    ];
+    if not_text.contains(&role.as_str()) {
+        return Err(format!(
+            "The keyboard is on a {} and not in a text field, so nothing was cleared or typed. Click the field first.",
+            role
+        ));
+    }
+    tap_key("ctrl+a")?;
+    std::thread::sleep(std::time::Duration::from_millis(35));
+    tap_key("backspace")?;
+    std::thread::sleep(std::time::Duration::from_millis(35));
+    Ok(())
+}
+
+fn flag(args: &Value, keys: &[&str]) -> bool {
+    keys.iter().any(|k| args.get(k).and_then(Value::as_bool).unwrap_or(false))
+}
+
+/// The pixel a `click` by coordinates will hit.
+pub fn point_in(args: &Value) -> (i32, i32) {
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    let dims = *LAST_SCREENSHOT_DIMS.lock();
+    (
+        resolve_screen_coord(args.get("x"), ox, w, dims.map(|d| d.0), 0.5),
+        resolve_screen_coord(args.get("y"), oy, h, dims.map(|d| d.1), 0.5),
+    )
+}
+
+/// One end of a drag.
+enum End {
+    Control(SomElement),
+    Pixel(i32, i32),
+}
+
+fn drag_end(args: &Value, end: &str) -> Result<End, String> {
+    let id_key = format!("{}Id", end);
+    if let Some(id) = args.get(&id_key).filter(|v| !v.is_null()) {
+        return extract_som_id(&json!({ "id": id }))
+            .ok_or_else(|| format!("error: {} must be a listed #id.", id_key))
+            .and_then(som_element)
+            .map(End::Control);
+    }
+    let (short, middle) = if end == "from" { ("1", 0.4) } else { ("2", 0.6) };
+    let at = |axis: &str, index: usize| {
+        args.get(format!("{}{}", end, axis.to_uppercase()))
+            .or_else(|| args.get(format!("{}{}", axis, short)))
+            .or_else(|| args.pointer(&format!("/{}/{}", end, index)))
+    };
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    let dims = *LAST_SCREENSHOT_DIMS.lock();
+    Ok(End::Pixel(
+        resolve_screen_coord(at("x", 0), ox, w, dims.map(|d| d.0), middle),
+        resolve_screen_coord(at("y", 1), oy, h, dims.map(|d| d.1), 0.5),
+    ))
+}
+
+/// The pixels a call by number or coordinates is about to use, as far as the
+/// last screenshot knows. A drag has two.
+pub fn spots_of(tool: &str, args: &Value) -> Vec<(i32, i32)> {
+    if tool == "drag" {
+        return ["from", "to"]
+            .into_iter()
+            .filter_map(|end| drag_end(args, end).ok())
+            .map(|end| match end {
+                End::Control(el) => spot(el.fx, el.fy),
+                End::Pixel(x, y) => (x, y),
+            })
+            .collect();
+    }
+    if let Some((el, _, _)) = som_target(args) {
+        return vec![spot(el.fx, el.fy)];
+    }
+    if extract_som_id(args).is_some() {
+        return Vec::new();
+    }
+    match tool {
+        "click" | "move" => vec![point_in(args)],
+        "scroll" => {
+            let (x, y) = point_in(args);
+            vec![scroll_spot(args.get("x").map(|_| x), args.get("y").map(|_| y))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether this pixel shows a password manager.
+pub fn vault_at(x: i32, y: i32) -> bool {
+    in_any(&vault_rects(), x, y)
+}
+
+fn in_any(rects: &[[i32; 4]], x: i32, y: i32) -> bool {
+    rects.iter().any(|&[rx, ry, rw, rh]| x >= rx && x < rx + rw && y >= ry && y < ry + rh)
+}
+
+/// Looks for the numbered control of a call on the live screen again. Err when
+/// it moved, changed or went away since the model saw it.
+pub fn still_there(args: &Value) -> Result<(), String> {
+    match extract_som_id(args) {
+        Some(id) => reach(&som_element(id)?, "locate", None, false).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
+fn mouse_button(args: &Value) -> &str {
+    if flag(args, &["triple"]) {
+        "triple"
+    } else if flag(args, &["double"]) {
+        "double"
+    } else {
+        args.get("button").and_then(Value::as_str).unwrap_or("left")
+    }
+}
+
+fn type_into(args: &Value) -> Result<String, String> {
+    let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+    let clear = flag(args, &["clear"]);
+    let submit = flag(args, &["submit", "enter", "pressEnter"]);
+    let mut note = String::new();
+    let mut written = false;
+    let nothing_typed = |e: String| after("Nothing was typed.", e);
+    if let Some(id) = extract_som_id(args) {
+        let el = som_element(id)?;
+        match reach(&el, "type", Some(text), clear)? {
+            Reach::Done { message, .. } => {
+                written = true;
+                note = message;
+            }
+            Reach::Pointer { x, y, focused } => {
+                if !focused {
+                    crate::pointer::click(x, y, "left", "")?;
+                    std::thread::sleep(std::time::Duration::from_millis(95));
+                }
+                // A click lands in the middle of what is already there.
+                if !clear && !el.value.trim().is_empty() && matches!(el.role.as_str(), "Edit" | "ComboBox") {
+                    tap_key("ctrl+end").map_err(nothing_typed)?;
+                }
+                note = format!("focused #{} \"{}\" and ", id, el.name);
+            }
+        }
+    }
+    if written {
+        if submit && note.contains("but the field now reads") {
+            return Ok(format!("{}. Enter was not pressed; check the field first.", note));
+        }
+    } else {
+        if clear {
+            clear_focused_field().map_err(nothing_typed)?;
+        }
+        type_text(text)?;
+        note.push_str(&format!("typed {} characters", text.chars().count()));
+    }
+    if submit {
+        press_enter_after(&mut note)?;
+    }
+    Ok(note)
+}
+
+/// Enter after typed text, unless the user stepped in between the two.
+pub(crate) fn press_enter_after(note: &mut String) -> Result<(), String> {
+    std::thread::sleep(std::time::Duration::from_millis(55));
+    tap_key("enter").map_err(|e| after(&format!("{}, but Enter was not pressed.", note), e))?;
+    note.push_str(" (and pressed Enter)");
+    Ok(())
+}
+
 pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
     let (ox, oy, w, h) = monitor_origin_and_size();
+    let place = |x: i32, y: i32| format!("({:.3}, {:.3})", px_to_frac(x, ox, w), px_to_frac(y, oy, h));
+
     match tool {
         "move" => {
-            let x = resolve_coord(args.get("x"), ox, w, 0.5);
-            let y = resolve_coord(args.get("y"), oy, h, 0.5);
-            move_mouse(x, y)?;
-            Ok(format!(
-                "moved to ({:.3}, {:.3}) [{}, {}]",
-                px_to_frac(x, ox, w),
-                px_to_frac(y, oy, h),
-                x,
-                y
-            ))
+            if let Some(id) = extract_som_id(args) {
+                let el = som_element(id)?;
+                let (x, y) = reach(&el, "mouse", None, false)?.point();
+                crate::pointer::hover(x, y)?;
+                return Ok(format!("hovered #{} [{}] \"{}\" at {}", id, el.role, el.name, place(x, y)));
+            }
+            let (x, y) = point_in(args);
+            crate::pointer::hover(x, y)?;
+            Ok(format!("moved to {} [{}, {}]", place(x, y), x, y))
         }
         "click" => {
-            let x = resolve_coord(args.get("x"), ox, w, 0.5);
-            let y = resolve_coord(args.get("y"), oy, h, 0.5);
-            let double = args.get("double").and_then(|v| v.as_bool()).unwrap_or(false);
-            let btn = if double {
-                "double"
-            } else {
-                args.get("button").and_then(|v| v.as_str()).unwrap_or("left")
+            let button = mouse_button(args);
+            let modifiers = args.get("modifiers").and_then(|v| v.as_str()).unwrap_or("");
+            let clicked = match button.to_lowercase().as_str() {
+                "" | "left" => "clicked".to_string(),
+                other => format!("{}-clicked", other),
             };
-            click_mouse(x, y, btn)?;
-            Ok(format!(
-                "clicked ({:.3}, {:.3}) [{}, {}]",
-                px_to_frac(x, ox, w),
-                px_to_frac(y, oy, h),
-                x,
-                y
-            ))
+            if let Some(id) = extract_som_id(args) {
+                let el = som_element(id)?;
+                let plain = clicked == "clicked" && modifiers.trim().is_empty();
+                // `mouse` is set when a programmatic press already had no effect.
+                let action = if plain && !flag(args, &["mouse"]) { "press" } else { "mouse" };
+                let (x, y) = match reach(&el, action, None, false)? {
+                    Reach::Done { message, .. } => return Ok(message),
+                    Reach::Pointer { x, y, .. } => (x, y),
+                };
+                crate::pointer::click(x, y, button, modifiers)?;
+                return Ok(format!("{} #{} [{}] \"{}\" at {}", clicked, id, el.role, el.name, place(x, y)));
+            }
+            let (x, y) = point_in(args);
+            crate::pointer::click(x, y, button, modifiers)?;
+            Ok(format!("{} ({}, {})", clicked, x, y))
         }
         "drag" => {
-            let fx_val = args
-                .get("fromX")
-                .or_else(|| args.get("x1"))
-                .or_else(|| args.pointer("/from/0"));
-            let fy_val = args
-                .get("fromY")
-                .or_else(|| args.get("y1"))
-                .or_else(|| args.pointer("/from/1"));
-            let tx_val = args
-                .get("toX")
-                .or_else(|| args.get("x2"))
-                .or_else(|| args.pointer("/to/0"));
-            let ty_val = args
-                .get("toY")
-                .or_else(|| args.get("y2"))
-                .or_else(|| args.pointer("/to/1"));
-            let fx = resolve_coord(fx_val, ox, w, 0.4);
-            let fy = resolve_coord(fy_val, oy, h, 0.5);
-            let tx = resolve_coord(tx_val, ox, w, 0.6);
-            let ty = resolve_coord(ty_val, oy, h, 0.5);
-            drag_mouse(fx, fy, tx, ty)?;
-            Ok(format!(
-                "dragged ({:.3}, {:.3}) -> ({:.3}, {:.3})",
-                px_to_frac(fx, ox, w),
-                px_to_frac(fy, oy, h),
-                px_to_frac(tx, ox, w),
-                px_to_frac(ty, oy, h)
-            ))
+            let live = |end: End| match end {
+                End::Control(el) => reach(&el, "mouse", None, false).map(|r| r.point()),
+                End::Pixel(x, y) => Ok((x, y)),
+            };
+            let (tx, ty) = live(drag_end(args, "to")?)?;
+            let (fx, fy) = live(drag_end(args, "from")?)?;
+            crate::pointer::drag((fx, fy), (tx, ty), 220)?;
+            Ok(format!("dragged {} -> {}", place(fx, fy), place(tx, ty)))
         }
-        "type" => {
-            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            type_text(text)?;
-            Ok(format!("typed {}", text.chars().take(40).collect::<String>()))
-        }
+        "type" => type_into(args),
         "key" => {
             let keys = args
                 .get("keys")
@@ -883,11 +1215,23 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
             Ok(format!("pressed {}", keys))
         }
         "scroll" => {
-            let amt = args.get("amount").and_then(|v| v.as_i64()).unwrap_or(-3) as i32;
-            let sx = args.get("x").map(|v| resolve_coord(Some(v), ox, w, 0.5));
-            let sy = args.get("y").map(|v| resolve_coord(Some(v), oy, h, 0.5));
-            scroll_mouse_at(amt, sx, sy)?;
-            Ok(format!("scrolled {}", amt))
+            let amount = args
+                .get("amount")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+                .unwrap_or(-3.0)
+                .round()
+                .clamp(-60.0, 60.0) as i32;
+            let (sx, sy) = if let Some(id) = extract_som_id(args) {
+                let el = som_element(id)?;
+                let (x, y) = reach(&el, "locate", None, false).map(|r| r.point()).unwrap_or(spot(el.fx, el.fy));
+                (Some(x), Some(y))
+            } else {
+                let (x, y) = point_in(args);
+                (args.get("x").map(|_| x), args.get("y").map(|_| y))
+            };
+            let (x, y) = scroll_spot(sx, sy);
+            crate::pointer::scroll(x, y, amount)?;
+            Ok(format!("scrolled {}", amount))
         }
         _ => Err(format!("Unknown input tool: {}", tool)),
     }
@@ -935,6 +1279,86 @@ fn app_web_fallback_url(lower: &str) -> Option<&'static str> {
     }
 }
 
+pub fn looks_like_domain_url(raw: &str) -> bool {
+    let clean = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    if clean.is_empty()
+        || clean.contains("://")
+        || clean.contains(char::is_whitespace)
+        || clean.contains('\\')
+        || clean.starts_with('/')
+        || clean.starts_with('.')
+        || clean.starts_with('~')
+    {
+        return false;
+    }
+    if clean.len() >= 2 && clean.as_bytes()[1] == b':' {
+        return false;
+    }
+    let lower = clean.to_ascii_lowercase();
+    if lower.starts_with("ms-") || lower.starts_with("shell:") {
+        return false;
+    }
+    const FILE_EXTS: &[&str] = &[
+        ".exe", ".lnk", ".msc", ".bat", ".cmd", ".ps1", ".msi", ".dll", ".sys", ".txt", ".md",
+        ".json", ".toml", ".yaml", ".yml", ".xml", ".csv", ".log", ".ini", ".cfg", ".rs", ".py",
+        ".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".less", ".pdf", ".doc",
+        ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".rar", ".7z", ".tar", ".gz", ".png",
+        ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".mp3", ".mp4", ".wav", ".mkv",
+    ];
+    let host_port = clean
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(clean);
+    if !clean.contains('/') && FILE_EXTS.iter().any(|ext| lower.ends_with(ext)) {
+        return false;
+    }
+    let (host, port_opt) = match host_port.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (host_port, None),
+    };
+    if let Some(p) = port_opt {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" {
+            return true;
+        }
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for lbl in &labels {
+        if lbl.is_empty()
+            || lbl.len() > 63
+            || lbl.starts_with('-')
+            || lbl.ends_with('-')
+            || !lbl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+    }
+    let tld = labels.last().copied().unwrap_or("");
+    tld.len() >= 2 && tld.len() <= 24 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+pub fn is_browser_process_name(proc_name: &str) -> bool {
+    matches!(
+        proc_name.trim().trim_end_matches(".exe").to_ascii_lowercase().as_str(),
+        "chrome"
+            | "msedge"
+            | "brave"
+            | "firefox"
+            | "opera"
+            | "vivaldi"
+            | "arc"
+            | "zen"
+            | "waterfox"
+            | "librewolf"
+            | "chromium"
+    )
+}
+
 fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, &'static str)>) {
     let clean = raw.trim().trim_matches(|c| c == '"' || c == '\'');
     let lower = clean.to_lowercase();
@@ -943,22 +1367,15 @@ fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, 
         return (url.to_string(), None);
     }
 
-    if !clean.contains("://")
-        && !clean.contains(' ')
-        && !clean.starts_with("\\\\")
-        && !clean.contains('\\')
-        && !clean.to_lowercase().ends_with(".exe")
-        && !clean.to_lowercase().ends_with(".lnk")
-    {
-        if let Some((host, _)) = clean.split_once('/').or(Some((clean, ""))) {
-            let dot_parts: Vec<&str> = host.split('.').collect();
-            if dot_parts.len() >= 2 {
-                let tld = dot_parts.last().copied().unwrap_or("").to_lowercase();
-                if ["com", "org", "net", "io", "ai", "tv", "co", "dev", "app", "edu", "gov", "gg"].contains(&tld.as_str()) {
-                    return (format!("https://{}", clean), None);
-                }
-            }
-        }
+    if looks_like_domain_url(clean) {
+        let scheme = if clean.to_ascii_lowercase().starts_with("localhost:")
+            || clean.starts_with("127.0.0.1:")
+        {
+            "http"
+        } else {
+            "https"
+        };
+        return (format!("{}://{}", scheme, clean), None);
     }
 
     let canon = match lower.as_str() {
@@ -1033,24 +1450,6 @@ fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, 
     (clean.to_string(), None)
 }
 
-pub fn notepad_type(text: &str) -> Result<String, String> {
-    if let Ok(val) = native_request("notepad_type", json!({ "text": text }), 8000) {
-        if let Some(s) = val.as_str() {
-            if s.starts_with("error:") {
-                return Err(s.to_string());
-            }
-            return Ok(s.to_string());
-        }
-    }
-    let f = focus_window("Notepad");
-    if f.starts_with("error:") {
-        return Err(f);
-    }
-    std::thread::sleep(std::time::Duration::from_millis(120));
-    type_text(text)?;
-    Ok(format!("typed {} chars into Notepad", text.chars().count()))
-}
-
 pub fn open_target(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1083,6 +1482,75 @@ pub fn open_target(raw: &str) -> String {
         || resolved.starts_with("ms-settings:");
 
     if is_url {
+        if resolved.starts_with("http://") || resolved.starts_with("https://") {
+            let prev_fg = get_foreground_info();
+            let prev_title = prev_fg
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            let launched_fast = native_request("open", json!({ "target": resolved }), 5000).is_ok();
+            if !launched_fast {
+                let script = format!("Start-Process '{}'", ps_quote(&resolved));
+                let _ = run_powershell(&script, 10000);
+            }
+
+            // Ensure the browser window comes to the foreground and wait for initial page title/DOM to settle.
+            let mut final_proc = String::new();
+            let mut final_title = String::new();
+            for step in 0..16 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                let fg = get_foreground_info();
+                let proc_name = fg
+                    .get("process")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let title = fg
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                if is_browser_process_name(&proc_name) {
+                    final_proc = proc_name;
+                    final_title = title.clone();
+                    let t_low = title.to_lowercase();
+                    let loading_placeholder = t_low.is_empty()
+                        || t_low.starts_with("untitled")
+                        || t_low.starts_with("new tab")
+                        || t_low.starts_with("nova kartica")
+                        || t_low.starts_with("about:blank");
+                    if !loading_placeholder && (title != prev_title || step >= 6) {
+                        std::thread::sleep(std::time::Duration::from_millis(450));
+                        let fg2 = get_foreground_info();
+                        if let Some(t2) = fg2.get("title").and_then(|v| v.as_str()) {
+                            if !t2.is_empty() {
+                                final_title = t2.to_string();
+                            }
+                        }
+                        break;
+                    }
+                } else if step == 3 || step == 7 {
+                    for br in ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi"] {
+                        let f = focus_window(br);
+                        if !f.starts_with("error:") {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = native_request("ui_som", json!({}), 2500);
+            if !final_title.is_empty() {
+                return format!(
+                    "opened {} (browser: {}, title: \"{}\")",
+                    resolved, final_proc, final_title
+                );
+            }
+            return format!("opened {}", resolved);
+        }
+
         let script = format!(
             "Start-Process '{}'; Start-Sleep -Milliseconds 650; \"opened {}\"",
             ps_quote(&resolved),
@@ -1214,89 +1682,6 @@ pub fn ui_at_cursor() -> String {
     String::new()
 }
 
-fn ui_click_only(name: &str, ctrl_type: &str, text: Option<&str>, app: &str) -> Result<String, String> {
-    let mut payload = json!({ "name": name, "type": ctrl_type });
-    if let Some(t) = text {
-        payload["text"] = json!(t);
-    }
-    if !app.trim().is_empty() {
-        payload["app"] = json!(app.trim());
-    }
-    match native_request("ui_click", payload, 15000) {
-        Ok(v) => {
-            if let Some(s) = v.as_str() {
-                if s.starts_with("error:") {
-                    return Err(s.to_string());
-                }
-                return Ok(s.to_string());
-            }
-            Err("error: native UI Automation returned no text".into())
-        }
-        Err(e) => Err(format!("error: {}", e)),
-    }
-}
-
-fn click_text_only(text: &str, nth: i64, button: &str, double: bool) -> Result<String, String> {
-    match native_request(
-        "click_text",
-        json!({ "text": text, "nth": nth.max(1), "button": button, "double": double }),
-        25000,
-    ) {
-        Ok(v) => {
-            if let Some(s) = v.as_str() {
-                if s.starts_with("error:") {
-                    return Err(s.to_string());
-                }
-                return Ok(s.to_string());
-            }
-            Err("error: native OCR returned no text".into())
-        }
-        Err(e) => Err(format!("error: {}", e)),
-    }
-}
-
-pub fn ui_click(name: &str, ctrl_type: &str, text: Option<&str>) -> String {
-    ui_click_in(name, ctrl_type, text, "")
-}
-
-pub fn ui_click_in(name: &str, ctrl_type: &str, text: Option<&str>, app: &str) -> String {
-    let mut cands = candidate_queries(name);
-    if cands.is_empty() && !name.trim().is_empty() {
-        cands.push(name.trim().to_string());
-    }
-    let mut last_err = String::from("error: provide a control name");
-    for cand in cands.iter().take(5) {
-        match ui_click_only(cand, ctrl_type, text, app) {
-            Ok(s) => return s,
-            Err(e) => last_err = e,
-        }
-    }
-
-    if !cands.is_empty() {
-        for cand in cands.iter().take(4) {
-            let ocr_res = with_pip_excluded(|| click_text_only(cand, 1, "left", false));
-            if let Ok(fb) = ocr_res {
-                if let Some(t) = text {
-                    let fg = get_foreground_info();
-                    if !fg.get("isPip").and_then(|v| v.as_bool()).unwrap_or(false) {
-                        std::thread::sleep(std::time::Duration::from_millis(80));
-                        if type_text(t).is_ok() {
-                            return format!(
-                                "focused '{}' via OCR and typed {} chars",
-                                cand,
-                                t.chars().count()
-                            );
-                        }
-                    }
-                } else {
-                    return format!("{} (fallback via OCR)", fb);
-                }
-            }
-        }
-    }
-    last_err
-}
-
 pub fn screen_text(filter: &str) -> String {
     let res = with_pip_excluded(|| native_request("screen_text", json!({ "filter": filter }), 25000));
     if let Ok(v) = res {
@@ -1319,30 +1704,8 @@ pub fn ui_layout_summary() -> String {
     String::new()
 }
 
-pub fn click_text(text: &str, nth: i64, button: &str, double: bool) -> String {
-    let mut cands = candidate_queries(text);
-    if cands.is_empty() && !text.trim().is_empty() {
-        cands.push(text.trim().to_string());
-    }
-    let mut last_err = String::from("error: provide text to click");
-    for cand in cands.iter().take(4) {
-        let res = with_pip_excluded(|| click_text_only(cand, nth, button, double));
-        match res {
-            Ok(s) => return s,
-            Err(e) => last_err = e,
-        }
-    }
-    if nth <= 1 && button.eq_ignore_ascii_case("left") && !double {
-        for cand in cands.iter().take(4) {
-            if let Ok(fb) = ui_click_only(cand, "", None, "") {
-                return format!("{} (fallback via UIA)", fb);
-            }
-        }
-    }
-    last_err
-}
-
-fn candidate_queries(q: &str) -> Vec<String> {
+/// The spellings worth trying for a control the model named in its own words.
+pub(crate) fn candidate_queries(q: &str) -> Vec<String> {
     let raw = q.trim().trim_matches(|c| c == '"' || c == '\'');
     if raw.is_empty() {
         return Vec::new();
@@ -1495,138 +1858,510 @@ pub fn get_foreground_info() -> Value {
     }
 }
 
-pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String> {
+fn glyph_3x5(ch: char) -> Option<[u8; 5]> {
+    match ch {
+        '0' => Some([0b111, 0b101, 0b101, 0b101, 0b111]),
+        '1' => Some([0b010, 0b110, 0b010, 0b010, 0b111]),
+        '2' => Some([0b111, 0b001, 0b111, 0b100, 0b111]),
+        '3' => Some([0b111, 0b001, 0b111, 0b001, 0b111]),
+        '4' => Some([0b101, 0b101, 0b111, 0b001, 0b001]),
+        '5' => Some([0b111, 0b100, 0b111, 0b001, 0b111]),
+        '6' => Some([0b111, 0b100, 0b111, 0b101, 0b111]),
+        '7' => Some([0b111, 0b001, 0b010, 0b010, 0b010]),
+        '8' => Some([0b111, 0b101, 0b111, 0b101, 0b111]),
+        '9' => Some([0b111, 0b101, 0b111, 0b001, 0b111]),
+        '.' => Some([0b000, 0b000, 0b000, 0b000, 0b010]),
+        _ => None,
+    }
+}
+
+fn draw_pixel_badge(
+    rgba: &mut [u8],
+    ow: usize,
+    oh: usize,
+    x0: i32,
+    y0: i32,
+    label: &str,
+    bg: [u8; 3],
+    border: [u8; 3],
+    fg: [u8; 3],
+) {
+    let chars: Vec<[u8; 5]> = label.chars().filter_map(glyph_3x5).collect();
+    if chars.is_empty() {
+        return;
+    }
+    let text_w = (chars.len() as i32 * 4) - 1;
+    let bw = text_w + 6;
+    let bh = 9i32;
+    let bx = x0.clamp(1, (ow as i32 - bw - 1).max(1));
+    let by = y0.clamp(1, (oh as i32 - bh - 1).max(1));
+
+    let mut set_px = |px: i32, py: i32, c: [u8; 3]| {
+        if px >= 0 && py >= 0 && (px as usize) < ow && (py as usize) < oh {
+            let idx = (py as usize * ow + px as usize) * 4;
+            rgba[idx] = c[0];
+            rgba[idx + 1] = c[1];
+            rgba[idx + 2] = c[2];
+            rgba[idx + 3] = 255;
+        }
+    };
+
+    for dy in 0..bh {
+        for dx in 0..bw {
+            let is_edge = dx == 0 || dy == 0 || dx == bw - 1 || dy == bh - 1;
+            set_px(bx + dx, by + dy, if is_edge { border } else { bg });
+        }
+    }
+    for (ci, rows) in chars.iter().enumerate() {
+        let gx = bx + 3 + (ci as i32 * 4);
+        let gy = by + 2;
+        for (ri, &bits) in rows.iter().enumerate() {
+            for col in 0..3 {
+                if (bits >> (2 - col)) & 1 == 1 {
+                    set_px(gx + col, gy + ri as i32, fg);
+                }
+            }
+        }
+    }
+}
+
+fn put_rgba_px(rgba: &mut [u8], ow: usize, oh: usize, x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x >= 0 && y >= 0 && (x as usize) < ow && (y as usize) < oh {
+        let idx = (y as usize * ow + x as usize) * 4;
+        rgba[idx] = r;
+        rgba[idx + 1] = g;
+        rgba[idx + 2] = b;
+        rgba[idx + 3] = 255;
+    }
+}
+
+fn draw_som_overlays(rgba: &mut [u8], ow: usize, oh: usize, som_els: &[SomElement]) {
+    // Draw 4-edge 0.1..0.9 ruler ticks + compact numeric tenth markers on top & left edges.
+    for tenth in 1..=9 {
+        let tx = ((ow * tenth) / 10) as i32;
+        let ty = ((oh * tenth) / 10) as i32;
+        let len = if tenth == 5 { 10 } else { 6 };
+        for d in 0..len {
+            // Top & bottom edge ticks
+            for y in [d, (oh as i32 - 1 - d)] {
+                put_rgba_px(rgba, ow, oh, tx - 1, y, 11, 13, 20);
+                put_rgba_px(rgba, ow, oh, tx + 1, y, 11, 13, 20);
+                put_rgba_px(rgba, ow, oh, tx, y, 56, 220, 255);
+            }
+            // Left & right edge ticks
+            for x in [d, (ow as i32 - 1 - d)] {
+                put_rgba_px(rgba, ow, oh, x, ty - 1, 11, 13, 20);
+                put_rgba_px(rgba, ow, oh, x, ty + 1, 11, 13, 20);
+                put_rgba_px(rgba, ow, oh, x, ty, 56, 220, 255);
+            }
+        }
+        let lbl = format!(".{}", tenth);
+        draw_pixel_badge(rgba, ow, oh, tx - 6, len + 1, &lbl, [11, 13, 20], [34, 48, 68], [130, 225, 255]);
+        draw_pixel_badge(rgba, ow, oh, len + 1, ty - 4, &lbl, [11, 13, 20], [34, 48, 68], [130, 225, 255]);
+    }
+
+    // Draw subtle bounding outlines & crisp Set-of-Mark #id badges on interactive controls.
+    for el in som_els {
+        let is_input = matches!(el.role.as_str(), "Edit" | "ComboBox");
+        let border = if is_input {
+            [245, 197, 66]
+        } else if el.in_doc {
+            [76, 141, 255]
+        } else {
+            [132, 140, 162]
+        };
+        let rx0 = (el.bx * ow as f64).round() as i32;
+        let ry0 = (el.by * oh as f64).round() as i32;
+        let rw = ((el.bw * ow as f64).round() as i32).max(6);
+        let rh = ((el.bh * oh as f64).round() as i32).max(6);
+        if rw <= (ow as i32 * 3 / 4) && rh <= (oh as i32 / 2) {
+            for dx in (0..=rw).step_by(2) {
+                put_rgba_px(rgba, ow, oh, rx0 + dx, ry0, border[0], border[1], border[2]);
+                put_rgba_px(rgba, ow, oh, rx0 + dx, ry0 + rh, border[0], border[1], border[2]);
+            }
+            for dy in (0..=rh).step_by(2) {
+                put_rgba_px(rgba, ow, oh, rx0, ry0 + dy, border[0], border[1], border[2]);
+                put_rgba_px(rgba, ow, oh, rx0 + rw, ry0 + dy, border[0], border[1], border[2]);
+            }
+        }
+        let id_str = el.id.to_string();
+        let badge_y = if ry0 >= 12 { ry0 - 8 } else { ry0 + 1 };
+        draw_pixel_badge(
+            rgba,
+            ow,
+            oh,
+            rx0,
+            badge_y,
+            &id_str,
+            [11, 13, 20],
+            border,
+            [255, 255, 255],
+        );
+    }
+}
+
+/// The numbered controls of the window in front and the page address, if any.
+fn fetch_som_elements() -> (SomTable, String) {
+    match native_request("ui_som", json!({}), 6000) {
+        Ok(data) => read_som(&data),
+        Err(_) => Default::default(),
+    }
+}
+
+fn read_som(data: &Value) -> (SomTable, String) {
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let elements = data
+        .get("elements")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let number = |key: &str, or: f64| item.get(key).and_then(Value::as_f64).unwrap_or(or);
+            let yes = |key: &str, or: bool| item.get(key).and_then(Value::as_bool).unwrap_or(or);
+            let (fx, fy) = (number("x", 0.5), number("y", 0.5));
+            let role = text(item, "role");
+            SomElement {
+                id: idx + 1,
+                role: if role.is_empty() { "Control".into() } else { role },
+                name: text(item, "name"),
+                value: text(item, "value"),
+                fx,
+                fy,
+                bx: number("bx", fx),
+                by: number("by", fy),
+                bw: number("bw", 0.02),
+                bh: number("bh", 0.02),
+                in_doc: yes("inDoc", true),
+                enabled: yes("enabled", true),
+                secure: yes("secure", false),
+                layer: text(item, "layer"),
+            }
+        })
+        .collect();
+    let table = SomTable {
+        table: text(data, "table"),
+        window: text(data, "window"),
+        process: text(data, "process"),
+        elements,
+    };
+    (table, text(data, "url"))
+}
+
+fn format_som_table(els: &[SomElement]) -> String {
+    let mut lines = Vec::with_capacity(els.len());
+    for el in els {
+        let val_part = if !el.secure && !el.value.is_empty() && el.value != el.name {
+            format!(" = \"{}\"", el.value.chars().take(54).collect::<String>())
+        } else {
+            String::new()
+        };
+        let mut notes = Vec::new();
+        if !el.layer.is_empty() {
+            notes.push(format!("in the open {}", el.layer));
+        }
+        if el.secure {
+            notes.push("password, only the user types here".to_string());
+        }
+        if !el.enabled {
+            notes.push("disabled".to_string());
+        }
+        let note_part = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
+        lines.push(format!(
+            "#{} [{}] \"{}\"{}{} @ ({:.3}, {:.3})",
+            el.id, el.role, el.name, val_part, note_part, el.fx, el.fy
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Pixel rectangles of password-manager windows that are visible right now.
+pub(crate) fn vault_rects() -> Vec<[i32; 4]> {
+    native_request("vault_rects", json!({}), 1500)
+        .ok()
+        .and_then(|v| serde_json::from_value::<Vec<[f64; 4]>>(v).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| [r[0].floor() as i32, r[1].floor() as i32, r[2].ceil() as i32, r[3].ceil() as i32])
+        .collect()
+}
+
+/// Paints those rectangles black in a BGRA capture whose top left is (ox, oy).
+pub(crate) fn black_out(pixels: &mut [u8], w: i32, h: i32, ox: i32, oy: i32, rects: &[[i32; 4]]) {
+    for [rx, ry, rw, rh] in rects.iter().copied() {
+        let (x0, x1) = ((rx - ox).clamp(0, w) as usize, (rx - ox + rw).clamp(0, w) as usize);
+        for y in (ry - oy).clamp(0, h)..(ry - oy + rh).clamp(0, h) {
+            let row = y as usize * w as usize;
+            if x0 < x1 {
+                pixels[(row + x0) * 4..(row + x1) * 4].fill(0);
+            }
+        }
+    }
+}
+
+/// Copies a rectangle of the screen as BGRA rows from the top, averaged down when
+/// the output is smaller. Fails while the desktop cannot be read (locked screen,
+/// UAC prompt), where GDI would otherwise hand back a black picture.
+#[cfg(windows)]
+pub(crate) fn grab_screen(x: i32, y: i32, w: i32, h: i32, out_w: i32, out_h: i32) -> Result<Vec<u8>, String> {
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+        ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, HBITMAP, HDC, HGDIOBJ, SRCCOPY,
+    };
+
+    struct Gdi {
+        screen: HDC,
+        mem: HDC,
+        bitmap: HBITMAP,
+        old: HGDIOBJ,
+    }
+    impl Drop for Gdi {
+        fn drop(&mut self) {
+            // A failed create leaves a null handle, which has nothing to release.
+            unsafe {
+                if !self.old.is_invalid() {
+                    SelectObject(self.mem, self.old);
+                }
+                if !self.bitmap.is_invalid() {
+                    let _ = DeleteObject(self.bitmap);
+                }
+                if !self.mem.is_invalid() {
+                    let _ = DeleteDC(self.mem);
+                }
+                if !self.screen.is_invalid() {
+                    ReleaseDC(HWND::default(), self.screen);
+                }
+            }
+        }
+    }
+
+    if w <= 0 || h <= 0 || out_w <= 0 || out_h <= 0 {
+        return Err("Screen capture got an empty area.".into());
+    }
+    let failed = |step: &str| format!("Could not read the screen ({step}).");
+    unsafe {
+        let mut gdi = Gdi { screen: GetDC(HWND::default()), mem: HDC::default(), bitmap: HBITMAP::default(), old: HGDIOBJ::default() };
+        if gdi.screen.is_invalid() {
+            return Err(failed("no screen"));
+        }
+        let from = gdi.screen;
+        #[cfg(debug_assertions)]
+        let drawn = test_screen::draw(gdi.screen, x, y, w, h);
+        #[cfg(debug_assertions)]
+        let (from, x, y) = drawn.as_ref().map_or((from, x, y), |drawn| (drawn.dc, 0, 0));
+        gdi.mem = CreateCompatibleDC(gdi.screen);
+        gdi.bitmap = CreateCompatibleBitmap(gdi.screen, out_w, out_h);
+        if gdi.mem.is_invalid() || gdi.bitmap.is_invalid() {
+            return Err(failed("no memory"));
+        }
+        gdi.old = SelectObject(gdi.mem, gdi.bitmap);
+        if gdi.old.is_invalid() {
+            return Err(failed("no bitmap"));
+        }
+        if (w, h) == (out_w, out_h) {
+            BitBlt(gdi.mem, 0, 0, w, h, from, x, y, SRCCOPY).map_err(|_| failed("copy"))?;
+        } else {
+            SetStretchBltMode(gdi.mem, HALFTONE);
+            let _ = SetBrushOrgEx(gdi.mem, 0, 0, None);
+            if !StretchBlt(gdi.mem, 0, 0, out_w, out_h, from, x, y, w, h, SRCCOPY).as_bool() {
+                return Err(failed("copy"));
+            }
+        }
+        // GetDIBits wants the bitmap out of its device context.
+        SelectObject(gdi.mem, gdi.old);
+        gdi.old = HGDIOBJ::default();
+
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: out_w,
+                biHeight: -out_h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; out_w as usize * out_h as usize * 4];
+        let rows = GetDIBits(
+            gdi.mem,
+            gdi.bitmap,
+            0,
+            out_h as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        if rows != out_h {
+            return Err(failed("pixels"));
+        }
+        Ok(pixels)
+    }
+}
+
+/// The test rig runs pip on a hidden desktop, where a copy of the screen is black.
+/// With PIP_TEST_SCREEN set, every window is asked for its own picture instead.
+#[cfg(all(windows, debug_assertions))]
+mod test_screen {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, HBITMAP, HDC,
+        HGDIOBJ, SRCCOPY,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn PrintWindow(hwnd: HWND, dc: HDC, flags: u32) -> BOOL;
+    }
+    /// Without it, windows that draw with the graphics card stay black.
+    const RENDER_FULL_CONTENT: u32 = 2;
+
+    pub struct Drawn {
+        pub dc: HDC,
+        bitmap: HBITMAP,
+        old: HGDIOBJ,
+    }
+
+    impl Drawn {
+        unsafe fn new(screen: HDC, w: i32, h: i32) -> Self {
+            let (dc, bitmap) = (CreateCompatibleDC(screen), CreateCompatibleBitmap(screen, w, h));
+            Self { dc, bitmap, old: SelectObject(dc, bitmap) }
+        }
+    }
+
+    impl Drop for Drawn {
+        fn drop(&mut self) {
+            unsafe {
+                SelectObject(self.dc, self.old);
+                let _ = DeleteObject(self.bitmap);
+                let _ = DeleteDC(self.dc);
+            }
+        }
+    }
+
+    struct Search {
+        area: RECT,
+        /// From the front to the back.
+        found: Vec<(HWND, RECT)>,
+    }
+
+    unsafe extern "system" fn look(hwnd: HWND, search: LPARAM) -> BOOL {
+        let Search { area, found } = &mut *(search.0 as *mut Search);
+        let (mut at, mut pid) = (RECT::default(), 0);
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // pip's own windows are left out of a real capture too.
+        if pid == std::process::id()
+            || !IsWindowVisible(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+            || GetWindowRect(hwnd, &mut at).is_err()
+            || at.left >= area.right || at.right <= area.left || at.top >= area.bottom || at.bottom <= area.top
+        {
+            return true.into();
+        }
+        found.push((hwnd, at));
+        let covers = at.left <= area.left && at.top <= area.top && at.right >= area.right && at.bottom >= area.bottom;
+        (!covers).into()
+    }
+
+    pub fn draw(screen: HDC, x: i32, y: i32, w: i32, h: i32) -> Option<Drawn> {
+        std::env::var_os("PIP_TEST_SCREEN")?;
+        let mut search = Search { area: RECT { left: x, top: y, right: x + w, bottom: y + h }, found: Vec::new() };
+        unsafe {
+            // It reports an error when `look` has seen enough.
+            let _ = EnumWindows(Some(look), LPARAM(&mut search as *mut Search as isize));
+            let all = Drawn::new(screen, w, h);
+            for (hwnd, at) in search.found.iter().rev() {
+                let (ww, wh) = (at.right - at.left, at.bottom - at.top);
+                let one = Drawn::new(screen, ww, wh);
+                if PrintWindow(*hwnd, one.dc, RENDER_FULL_CONTENT).as_bool() {
+                    let _ = BitBlt(all.dc, at.left - x, at.top - y, ww, wh, one.dc, 0, 0, SRCCOPY);
+                }
+            }
+            Some(all)
+        }
+    }
+}
+
+/// Bilinear copy of a BGRA capture into RGBA, the order the badges are drawn in.
+#[cfg(windows)]
+pub(crate) fn shrink_to_rgba(pixels: &[u8], w: usize, h: usize, out_w: usize, out_h: usize) -> Vec<u8> {
+    let mut rgba = vec![255u8; out_w * out_h * 4];
+    for py in 0..out_h {
+        let fy256 = (py * (h - 1) * 256) / out_h;
+        let sy0 = fy256 >> 8;
+        let sy1 = (sy0 + 1).min(h - 1);
+        let wy = (fy256 & 255) as u32;
+        for px in 0..out_w {
+            let fx256 = (px * (w - 1) * 256) / out_w;
+            let sx0 = fx256 >> 8;
+            let sx1 = (sx0 + 1).min(w - 1);
+            let wx = (fx256 & 255) as u32;
+
+            let corners = [
+                ((sy0 * w + sx0) * 4, (256 - wx) * (256 - wy)),
+                ((sy0 * w + sx1) * 4, wx * (256 - wy)),
+                ((sy1 * w + sx0) * 4, (256 - wx) * wy),
+                ((sy1 * w + sx1) * 4, wx * wy),
+            ];
+            let mix = |channel: usize| (corners.iter().map(|(i, part)| pixels[i + channel] as u32 * part).sum::<u32>() >> 16) as u8;
+            let out = (py * out_w + px) * 4;
+            rgba[out] = mix(2);
+            rgba[out + 1] = mix(1);
+            rgba[out + 2] = mix(0);
+        }
+    }
+    rgba
+}
+
+/// The encoder takes BGRA, the drawing code works in RGBA.
+#[cfg(windows)]
+pub(crate) fn jpeg_data_url(w: u32, h: u32, mut rgba: Vec<u8>) -> Result<String, String> {
+    use base64::Engine;
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let jpeg = crate::jpeg::encode_bgra(w, h, &rgba, 0.85)?;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
+}
+
+fn capture_screen_internal(with_som: bool) -> Result<SomObservation, String> {
     #[cfg(windows)]
     {
-        use windows::Win32::Graphics::Gdi::{
-            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-            DIB_RGB_COLORS, SRCCOPY,
-        };
+        let (som, browser_url) = if with_som { fetch_som_elements() } else { Default::default() };
+        let (mut win_title, mut proc_name) = (som.window.clone(), som.process.clone());
+        let som_els = som.elements.clone();
+        if win_title.is_empty() && proc_name.is_empty() {
+            let fg = get_foreground_info();
+            win_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            proc_name = fg.get("process").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        }
+        let elements_table = format_som_table(&som_els);
+        if with_som {
+            *LAST_SOM.lock() = som;
+        }
+        let vaults = vault_rects();
 
-        with_pip_excluded(|| unsafe {
+        with_pip_excluded(|| {
             let (ox, oy, w, h) = primary_monitor_px();
-
-            let hdc_screen = GetDC(HWND::default());
-            let hdc_mem = CreateCompatibleDC(hdc_screen);
-            let hbm = CreateCompatibleBitmap(hdc_screen, w, h);
-            let old_bm = SelectObject(hdc_mem, hbm);
-
-            let _ = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, ox, oy, SRCCOPY);
-
-            let mut bi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    biSizeImage: 0,
-                    biXPelsPerMeter: 0,
-                    biYPelsPerMeter: 0,
-                    biClrUsed: 0,
-                    biClrImportant: 0,
-                },
-                bmiColors: [windows::Win32::Graphics::Gdi::RGBQUAD::default()],
-            };
-
-            let mut pixels = vec![0u8; (w as usize) * (h as usize) * 4];
-            GetDIBits(
-                hdc_mem,
-                hbm,
-                0,
-                h as u32,
-                Some(pixels.as_mut_ptr() as *mut _),
-                &mut bi,
-                DIB_RGB_COLORS,
-            );
-
-            SelectObject(hdc_mem, old_bm);
-            let _ = DeleteObject(hbm);
-            let _ = DeleteDC(hdc_mem);
-            ReleaseDC(HWND::default(), hdc_screen);
+            let mut pixels = grab_screen(ox, oy, w, h, w, h)?;
+            black_out(&mut pixels, w, h, ox, oy, &vaults);
 
             let (cx_px, cy_px) = get_cursor_point();
-            let scale = if w > 1280 { 1280.0 / w as f64 } else { 1.0 };
+            let scale = if w > 1920 { 1920.0 / w as f64 } else { 1.0 };
             let out_w = ((w as f64 * scale).round() as u32).max(1);
             let out_h = ((h as f64 * scale).round() as u32).max(1);
-            let mut rgba = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
-
-            let w_usize = w as usize;
-            let h_usize = h as usize;
+            *LAST_SCREENSHOT_DIMS.lock() = Some((out_w as i32, out_h as i32));
             let ow_usize = out_w as usize;
             let oh_usize = out_h as usize;
-            for py in 0..oh_usize {
-                let fy256 = (py * (h_usize.saturating_sub(1)) * 256) / oh_usize.max(1);
-                let sy0 = (fy256 >> 8).min(h_usize.saturating_sub(1));
-                let sy1 = (sy0 + 1).min(h_usize.saturating_sub(1));
-                let wy = (fy256 & 255) as u32;
-                let iwy = 256 - wy;
-                for px in 0..ow_usize {
-                    let fx256 = (px * (w_usize.saturating_sub(1)) * 256) / ow_usize.max(1);
-                    let sx0 = (fx256 >> 8).min(w_usize.saturating_sub(1));
-                    let sx1 = (sx0 + 1).min(w_usize.saturating_sub(1));
-                    let wx = (fx256 & 255) as u32;
-                    let iwx = 256 - wx;
+            let mut rgba = shrink_to_rgba(&pixels, w as usize, h as usize, ow_usize, oh_usize);
 
-                    let w00 = iwx * iwy;
-                    let w10 = wx * iwy;
-                    let w01 = iwx * wy;
-                    let w11 = wx * wy;
-
-                    let i00 = (sy0 * w_usize + sx0) * 4;
-                    let i10 = (sy0 * w_usize + sx1) * 4;
-                    let i01 = (sy1 * w_usize + sx0) * 4;
-                    let i11 = (sy1 * w_usize + sx1) * 4;
-
-                    let r = (pixels[i00 + 2] as u32 * w00
-                        + pixels[i10 + 2] as u32 * w10
-                        + pixels[i01 + 2] as u32 * w01
-                        + pixels[i11 + 2] as u32 * w11)
-                        >> 16;
-                    let g = (pixels[i00 + 1] as u32 * w00
-                        + pixels[i10 + 1] as u32 * w10
-                        + pixels[i01 + 1] as u32 * w01
-                        + pixels[i11 + 1] as u32 * w11)
-                        >> 16;
-                    let b = (pixels[i00] as u32 * w00
-                        + pixels[i10] as u32 * w10
-                        + pixels[i01] as u32 * w01
-                        + pixels[i11] as u32 * w11)
-                        >> 16;
-
-                    let dst_idx = (py * ow_usize + px) * 4;
-                    rgba[dst_idx] = r as u8;
-                    rgba[dst_idx + 1] = g as u8;
-                    rgba[dst_idx + 2] = b as u8;
-                    rgba[dst_idx + 3] = 255;
-                }
-            }
-
-            let mut put_px = |x: i32, y: i32, r: u8, g: u8, b: u8| {
-                if x >= 0 && y >= 0 && (x as usize) < ow_usize && (y as usize) < oh_usize {
-                    let idx = (y as usize * ow_usize + x as usize) * 4;
-                    rgba[idx] = r;
-                    rgba[idx + 1] = g;
-                    rgba[idx + 2] = b;
-                    rgba[idx + 3] = 255;
-                }
-            };
-
-            for tenth in 1..=9 {
-                let tx = ((ow_usize * tenth) / 10) as i32;
-                let ty = ((oh_usize * tenth) / 10) as i32;
-                let len = if tenth == 5 { 8 } else { 5 };
-                for d in 0..len {
-                    put_px(tx - 1, d, 18, 22, 30);
-                    put_px(tx + 1, d, 18, 22, 30);
-                    put_px(tx, d, 56, 220, 255);
-                    put_px(d, ty - 1, 18, 22, 30);
-                    put_px(d, ty + 1, 18, 22, 30);
-                    put_px(d, ty, 56, 220, 255);
-                }
-            }
+            draw_som_overlays(&mut rgba, ow_usize, oh_usize, &som_els);
 
             if cx_px >= ox && cx_px < ox + w && cy_px >= oy && cy_px < oy + h {
                 let mx = (((cx_px - ox) as f64 / w as f64) * out_w as f64).round() as i32;
@@ -1634,34 +2369,186 @@ pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String>
                 for dy in -8..=8i32 {
                     for dx in -8..=8i32 {
                         let d2 = dx * dx + dy * dy;
-                        if (25..=38).contains(&d2) {
-                            put_px(mx + dx, my + dy, 255, 59, 48);
-                        } else if (39..=56).contains(&d2) {
-                            put_px(mx + dx, my + dy, 255, 255, 255);
+                        if (25..=38).contains(&d2) || (39..=56).contains(&d2) {
+                            let px = mx + dx;
+                            let py = my + dy;
+                            if px >= 0 && py >= 0 && (px as usize) < ow_usize && (py as usize) < oh_usize {
+                                let idx = (py as usize * ow_usize + px as usize) * 4;
+                                let (cr, cg, cb) = if d2 <= 38 { (255, 59, 48) } else { (255, 255, 255) };
+                                rgba[idx] = cr;
+                                rgba[idx + 1] = cg;
+                                rgba[idx + 2] = cb;
+                                rgba[idx + 3] = 255;
+                            }
                         }
                     }
                 }
-                put_px(mx, my, 255, 59, 48);
+                if mx >= 0 && my >= 0 && (mx as usize) < ow_usize && (my as usize) < oh_usize {
+                    let idx = (my as usize * ow_usize + mx as usize) * 4;
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 59;
+                    rgba[idx + 2] = 48;
+                    rgba[idx + 3] = 255;
+                }
+            }
+
+            Ok(SomObservation {
+                image_data_url: jpeg_data_url(out_w, out_h, rgba)?,
+                img_w: out_w,
+                img_h: out_h,
+                window_title: win_title,
+                process: proc_name,
+                browser_url,
+                elements_table,
+            })
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = with_som;
+        Err("Screen capture only implemented for Windows".into())
+    }
+}
+
+pub fn capture_som_observation(_app: Option<&AppHandle>) -> Result<SomObservation, String> {
+    capture_screen_internal(true)
+}
+
+pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String> {
+    capture_screen_internal(false).map(|o| o.image_data_url)
+}
+
+pub fn capture_zoom_region(args: &Value) -> Result<(String, String), String> {
+    let read_f = |k: &str| -> Option<f64> {
+        args.get(k)
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+            .filter(|n| n.is_finite())
+    };
+    let (mut x1, mut y1, mut x2, mut y2) = if let (Some(a), Some(b), Some(c), Some(d)) =
+        (read_f("x1"), read_f("y1"), read_f("x2"), read_f("y2"))
+    {
+        (a, b, c, d)
+    } else if let Some(arr) = args.get("region").and_then(|v| v.as_array()).filter(|a| a.len() >= 4) {
+        (
+            arr[0].as_f64().unwrap_or(0.35),
+            arr[1].as_f64().unwrap_or(0.0),
+            arr[2].as_f64().unwrap_or(1.0),
+            arr[3].as_f64().unwrap_or(0.35),
+        )
+    } else {
+        let cx = read_f("x").unwrap_or(0.5).clamp(0.0, 1.0);
+        let cy = read_f("y").unwrap_or(0.25).clamp(0.0, 1.0);
+        let rw = read_f("width").or_else(|| read_f("w")).unwrap_or(0.34).clamp(0.08, 1.0);
+        let rh = read_f("height").or_else(|| read_f("h")).unwrap_or(0.28).clamp(0.08, 1.0);
+        (cx - rw * 0.5, cy - rh * 0.5, cx + rw * 0.5, cy + rh * 0.5)
+    };
+    if x1 > x2 {
+        std::mem::swap(&mut x1, &mut x2);
+    }
+    if y1 > y2 {
+        std::mem::swap(&mut y1, &mut y2);
+    }
+    x1 = x1.clamp(0.0, 0.96);
+    y1 = y1.clamp(0.0, 0.96);
+    x2 = x2.clamp(x1 + 0.04, 1.0);
+    y2 = y2.clamp(y1 + 0.04, 1.0);
+
+    #[cfg(windows)]
+    {
+        let ocr_text = with_pip_excluded(|| {
+            native_request(
+                "ocr_region",
+                json!({ "x1": x1, "y1": y1, "x2": x2, "y2": y2 }),
+                12000,
+            )
+            .ok()
+            .and_then(|v| v.as_str().map(|s| s.trim().to_string()))
+            .unwrap_or_default()
+        });
+
+        let vaults = vault_rects();
+        let img_url = with_pip_excluded(|| {
+            let (ox, oy, w, h) = primary_monitor_px();
+            let px1 = (x1 * w as f64).floor() as i32;
+            let py1 = (y1 * h as f64).floor() as i32;
+            let px2 = (x2 * w as f64).ceil() as i32;
+            let py2 = (y2 * h as f64).ceil() as i32;
+            let cw = (px2 - px1).clamp(32, w);
+            let ch = (py2 - py1).clamp(32, h);
+            let sx0 = px1.clamp(0, (w - cw).max(0));
+            let sy0 = py1.clamp(0, (h - ch).max(0));
+
+            let mut pixels = grab_screen(ox + sx0, oy + sy0, cw, ch, cw, ch)?;
+            black_out(&mut pixels, cw, ch, ox + sx0, oy + sy0, &vaults);
+
+            // Upscale small icon/sign crops 2x-3x so fine text & labels stay readable.
+            let scale: usize = if cw < 360 && ch < 270 {
+                3
+            } else if cw < 640 && ch < 480 {
+                2
+            } else {
+                1
+            };
+            let out_w = (cw as usize * scale).max(1);
+            let out_h = (ch as usize * scale).max(1);
+            let mut rgba = vec![0u8; out_w * out_h * 4];
+            for dy in 0..out_h {
+                let sy = (dy / scale).min(ch as usize - 1);
+                for dx in 0..out_w {
+                    let sx = (dx / scale).min(cw as usize - 1);
+                    let si = (sy * cw as usize + sx) * 4;
+                    let di = (dy * out_w + dx) * 4;
+                    rgba[di] = pixels[si + 2];
+                    rgba[di + 1] = pixels[si + 1];
+                    rgba[di + 2] = pixels[si];
+                    rgba[di + 3] = 255;
+                }
+            }
+
+            // Stamp full-screen 0..1 reference coordinate ticks along top & left of zoomed crop!
+            for step in 1..=4 {
+                let frac = step as f64 / 5.0;
+                let tx = (out_w as f64 * frac).round() as i32;
+                let ty = (out_h as f64 * frac).round() as i32;
+                let gx_full = ((sx0 as f64 + (cw as f64 * frac)) / w as f64).clamp(0.0, 1.0);
+                let gy_full = ((sy0 as f64 + (ch as f64 * frac)) / h as f64).clamp(0.0, 1.0);
+                let lx = format!(".{:02}", (gx_full * 100.0).round() as i32 % 100);
+                let ly = format!(".{:02}", (gy_full * 100.0).round() as i32 % 100);
+                draw_pixel_badge(&mut rgba, out_w, out_h, tx - 8, 2, &lx, [11, 13, 20], [76, 141, 255], [255, 255, 255]);
+                draw_pixel_badge(&mut rgba, out_w, out_h, 2, ty - 4, &ly, [11, 13, 20], [76, 141, 255], [255, 255, 255]);
             }
 
             let mut png_bytes = Vec::new();
             {
-                let mut encoder = png::Encoder::new(&mut png_bytes, out_w, out_h);
+                let mut encoder = png::Encoder::new(&mut png_bytes, out_w as u32, out_h as u32);
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
                 encoder.set_compression(png::Compression::Fast);
                 let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
                 writer.write_image_data(&rgba).map_err(|e| e.to_string())?;
             }
-
             use base64::Engine;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-            Ok(format!("data:image/png;base64,{}", b64))
-        })
+            Ok::<String, String>(format!("data:image/png;base64,{}", b64))
+        })?;
+
+        let summary = if ocr_text.is_empty() {
+            format!(
+                "Zoomed 1:1 crop of full-screen region [{:.3}, {:.3}] to [{:.3}, {:.3}]. Edge badges show full-screen 0..1 click coordinates (e.g. .85 = 0.85).",
+                x1, y1, x2, y2
+            )
+        } else {
+            format!(
+                "Zoomed 1:1 crop of full-screen region [{:.3}, {:.3}] to [{:.3}, {:.3}] (edge badges show full-screen 0..1 coordinates).\n[OCR text inside zoomed region with full-screen (x, y) coords]:\n{}",
+                x1, y1, x2, y2, ocr_text
+            )
+        };
+        Ok((img_url, summary))
     }
     #[cfg(not(windows))]
     {
-        Err("Screen capture only implemented for Windows".into())
+        let _ = (x1, y1, x2, y2);
+        Err("Zoom screen capture only implemented for Windows".into())
     }
 }
 
@@ -1801,6 +2688,230 @@ mod computer_use_tests {
         assert_eq!(resolve_coord(Some(&json!("640px")), 100, 1920, 0.0), 740);
         assert_eq!(resolve_coord(Some(&json!(480)), 0, 1920, 0.0), 480);
         assert_eq!(resolve_coord(None, 20, 1000, 0.5), 520);
+
+        // Downscaled screenshot pixel space scales up proportionately to real monitor pixels
+        assert_eq!(resolve_screen_coord(Some(&json!(683)), 0, 1920, Some(1366), 0.0), 960);
+        assert_eq!(resolve_screen_coord(Some(&json!(640)), 0, 2560, Some(1280), 0.0), 1280);
+        assert_eq!(resolve_screen_coord(Some(&json!(0.25)), 0, 2560, Some(1280), 0.0), 640);
+    }
+
+    #[test]
+    fn typing_parts_keep_words_and_joined_emoji_together() {
+        let text = "Čarobni žuti šešir ima vrlo dugačku rečenicu koja se kuca u dijelovima.\r\nNova linija 👩\u{200d}💻👍🏽";
+        let parts = typing_parts(text);
+        assert_eq!(parts.concat(), text.replace("\r\n", "\n"));
+        assert!(parts.len() > 2);
+        assert!(parts.iter().all(|p| p.chars().count() <= 60));
+        assert!(parts[..parts.len() - 1].iter().all(|p| p.ends_with(char::is_whitespace)));
+
+        let solid = format!("{}{}", "a".repeat(47), "👩\u{200d}💻".repeat(3));
+        let parts = typing_parts(&solid);
+        assert_eq!(parts.concat(), solid);
+        assert!(parts.iter().all(|p| !p.starts_with('\u{200d}') && !p.ends_with('\u{200d}')), "{:?}", parts);
+        assert!(typing_parts("").is_empty());
+    }
+
+    #[test]
+    fn nothing_goes_out_once_the_user_wants_pip_to_stop() {
+        assert!(may_act().is_ok());
+        let stop: Stop = Arc::new(|| true);
+        until(stop.clone(), || {
+            assert!(may_act().is_err());
+            // None of these may reach the helper or the desktop.
+            assert_eq!(tap_key("f13"), Err(String::new()));
+            assert_eq!(crate::pointer::click(0, 0, "left", ""), Err(String::new()));
+            assert_eq!(crate::pointer::drag((0, 0), (1, 1), 200), Err(String::new()));
+            assert_eq!(crate::pointer::scroll(0, 0, -5), Err(String::new()));
+            #[cfg(windows)]
+            assert_eq!(type_text("hello"), Err("0 of 5 characters were typed.".into()));
+            assert!(until(Arc::new(|| false), may_act).is_ok());
+            assert!(may_act().is_err());
+        });
+        assert!(may_act().is_ok());
+    }
+
+    #[test]
+    fn a_stop_says_what_was_done_before() {
+        assert_eq!(after("Nothing was typed.", String::new()), "Nothing was typed.");
+        assert_eq!(after("3 of 9 characters were typed.", "Lost focus.".into()), "3 of 9 characters were typed. Lost focus.");
+        let mut note = "typed 4 characters".to_string();
+        let error = until(Arc::new(|| true), || press_enter_after(&mut note)).unwrap_err();
+        assert_eq!(error, "typed 4 characters, but Enter was not pressed.");
+        assert_eq!(note, "typed 4 characters");
+    }
+
+    #[test]
+    fn a_long_scroll_goes_out_in_short_turns() {
+        assert_eq!(scroll_turns(-10), [-4, -4, -2]);
+        assert_eq!(scroll_turns(3), [3]);
+        assert!(scroll_turns(0).is_empty());
+    }
+
+    #[test]
+    fn a_drag_takes_every_spelling_of_its_ends() {
+        let (ox, oy, w, h) = monitor_origin_and_size();
+        let want = |fx: f64, fy: f64| (ox + (w as f64 * fx).round() as i32, oy + (h as f64 * fy).round() as i32);
+        for args in [
+            json!({"fromX":0.25,"fromY":0.5,"toX":0.75,"toY":0.5}),
+            json!({"x1":0.25,"y1":0.5,"x2":0.75,"y2":0.5}),
+            json!({"from":[0.25,0.5],"to":[0.75,0.5]}),
+        ] {
+            assert_eq!(spots_of("drag", &args), [want(0.25, 0.5), want(0.75, 0.5)]);
+        }
+        assert!(drag_end(&json!({"fromId":"x"}), "from").is_err());
+        assert!(spots_of("type", &json!({"text":"hi"})).is_empty());
+    }
+
+    #[test]
+    fn a_pixel_inside_a_password_manager_is_recognised() {
+        let rects = [[100, 100, 50, 20], [-300, 0, 10, 10]];
+        assert!(in_any(&rects, 100, 119) && in_any(&rects, -295, 5));
+        assert!(!in_any(&rects, 150, 110) && !in_any(&rects, 100, 120));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn desktop_positions_cover_every_monitor() {
+        assert_eq!(across_desktop(-1920, -1920, 3840), 8);
+        assert!((across_desktop(0, -1920, 3840) - 32_776).abs() <= 1);
+        assert!(across_desktop(1919, -1920, 3840) <= 65_535);
+    }
+
+    #[test]
+    fn a_refusal_is_told_apart_from_a_missing_helper() {
+        let refused = json!({"id":1,"ok":false,"error":"Refused","data":{"ok":false,"code":"PASSWORD_FIELD"}});
+        assert_eq!(
+            read_native_reply(&refused),
+            Err(NativeError::Rejected { code: "PASSWORD_FIELD".into(), message: "Refused".into() })
+        );
+        let old = json!({"id":1,"ok":false,"error":"Unknown command"});
+        assert!(matches!(read_native_reply(&old), Err(NativeError::Unavailable(_))));
+        let linux = json!({"id":1,"ok":false,"code":"UNSUPPORTED","error":"no"});
+        assert!(matches!(read_native_reply(&linux), Err(NativeError::Unavailable(_))));
+        assert_eq!(read_native_reply(&json!({"id":1,"ok":true,"data":7})), Ok(json!(7)));
+    }
+
+    #[test]
+    fn numbered_controls_keep_their_state_and_say_it_in_the_table() {
+        let data = json!({"table":"t4","window":"Shop","process":"msedge","url":"https://shop.example","elements":[
+            {"role":"Button","name":"Copy","value":"","x":0.5,"y":0.25,"enabled":true,"secure":false,"layer":"menu"},
+            {"role":"password","name":"","value":"","x":0.5,"y":0.5,"enabled":true,"secure":true,"layer":""},
+            {"role":"Button","name":"Next","value":"","x":0.5,"y":0.75,"enabled":false,"secure":false,"layer":""}
+        ]});
+        let (som, url) = read_som(&data);
+        assert_eq!((som.table.as_str(), url.as_str()), ("t4", "https://shop.example"));
+        let table = format_som_table(&som.elements);
+        let rows: Vec<&str> = table.lines().collect();
+        assert_eq!(rows[0], "#1 [Button] \"Copy\" (in the open menu) @ (0.500, 0.250)");
+        assert!(rows[1].contains("only the user types here"));
+        assert!(rows[2].contains("(disabled)"));
+    }
+
+    #[test]
+    fn a_numbered_control_is_finished_the_way_the_helper_says() {
+        let (som, _) = read_som(&json!({"elements":[{"role":"Button","name":"Save","x":0.5,"y":0.5}]}));
+        let el = &som.elements[0];
+        let done = read_reach(el, &json!({"ok":true,"message":"pressed #1","x":0.5,"y":0.5})).unwrap();
+        assert!(matches!(done, Reach::Done { ref message, .. } if message == "pressed #1"));
+        let keys = read_reach(el, &json!({"ok":false,"code":"NEEDS_KEYS","focused":true,"x":0.1,"y":0.2})).unwrap();
+        assert!(matches!(keys, Reach::Pointer { focused: true, .. }));
+        assert!(read_reach(el, &json!({"ok":false,"code":"COVERED","error":"covered by \"Cookies\""}))
+            .unwrap_err()
+            .contains("Cookies"));
+        assert!(read_reach(el, &json!({"ok":false,"code":"STALE_TARGET","error":"moved"})).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_screenshot_keeps_its_colours() {
+        use base64::Engine;
+        let (w, h) = (96usize, 32usize);
+        let colours = [[235u8, 30u8, 20u8], [20, 200, 30], [20, 40, 235]];
+        let mut captured = vec![255u8; w * h * 4];
+        for (i, pixel) in captured.chunks_exact_mut(4).enumerate() {
+            let [r, g, b] = colours[(i % w) / 32];
+            pixel[..3].copy_from_slice(&[b, g, r]);
+        }
+        let (ow, oh) = (48usize, 16usize);
+        let url = jpeg_data_url(ow as u32, oh as u32, shrink_to_rgba(&captured, w, h, ow, oh)).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(url.strip_prefix("data:image/jpeg;base64,").unwrap())
+            .unwrap();
+        let (dw, dh, bgra) = crate::jpeg::tests::decode_jpeg_bgra_via_wic(&bytes).unwrap();
+        assert_eq!((dw as usize, dh as usize), (ow, oh));
+        for (n, [r, g, b]) in colours.into_iter().enumerate() {
+            let at = (8 * ow + n * 16 + 8) * 4;
+            for (got, want) in bgra[at..at + 3].iter().zip([b, g, r]) {
+                assert!(got.abs_diff(want) <= 12, "colour {n}: {got} instead of {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn password_managers_are_painted_over() {
+        let (w, h) = (4, 3);
+        let mut px = vec![9u8; (w * h * 4) as usize];
+        black_out(&mut px, w, h, 100, 200, &[[101, 201, 2, 50], [0, 0, 50, 50]]);
+        let at = |x: i32, y: i32| px[((y * w + x) * 4) as usize];
+        assert_eq!((at(0, 1), at(1, 1), at(2, 2), at(3, 2), at(1, 0)), (9, 0, 0, 9, 9));
+    }
+
+    /// The test rig starts it with PIP_TEST_SCREEN on a hidden desktop, next to a browser.
+    /// PIP_TEST_PIXELS is what the page shows: "x,y,red,green,blue" with spaces between.
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "needs a browser on a hidden desktop"]
+    fn windows_on_a_hidden_desktop_can_be_seen() {
+        let (ox, oy, w, h) = primary_monitor_px();
+        let full = grab_screen(ox, oy, w, h, w, h).unwrap();
+        let small = grab_screen(ox, oy, w, h, w / 8, h / 8).unwrap();
+        let began = std::time::Instant::now();
+        for _ in 0..10 {
+            grab_screen(ox, oy, w, h, w, h).unwrap();
+        }
+        let each = began.elapsed() / 10;
+        println!("{w}x{h}, {each:?} each");
+        if let Some(path) = std::env::var_os("PIP_TEST_PICTURE") {
+            let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), w as u32, h as u32);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_compression(png::Compression::Fast);
+            let rgb: Vec<u8> = full.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
+        }
+        for spot in std::env::var("PIP_TEST_PIXELS").unwrap().split_whitespace() {
+            let spot: Vec<i32> = spot.split(',').map(|n| n.parse().unwrap()).collect();
+            for (pixels, scale) in [(&full, 1), (&small, 8)] {
+                let at = ((spot[1] / scale * (w / scale) + spot[0] / scale) * 4) as usize;
+                let seen = [pixels[at + 2], pixels[at + 1], pixels[at]];
+                assert!(seen.iter().zip(&spot[2..]).all(|(a, b)| (*a as i32 - b).abs() <= 6), "{spot:?}: {seen:?}");
+            }
+        }
+        assert!(each.as_millis() < 80, "{each:?}");
+    }
+
+    #[test]
+    fn curly_quotes_cannot_end_a_powershell_string() {
+        assert_eq!(ps_quote("it's"), "it''s");
+        assert_eq!(ps_quote("a\u{2019}; Remove-Item x"), "a\u{2019}\u{2019}; Remove-Item x");
+    }
+
+    #[test]
+    fn domain_url_detection_covers_country_tlds_and_rejects_local_files() {
+        assert!(looks_like_domain_url("olx.ba"));
+        assert!(looks_like_domain_url("www.olx.ba/mojolx/spaseni/oglasi"));
+        assert!(looks_like_domain_url("klix.ba"));
+        assert!(looks_like_domain_url("bbc.co.uk/news"));
+        assert!(looks_like_domain_url("localhost:3000/dashboard"));
+        assert_eq!(resolve_known_site_or_canonical("olx.ba").0, "https://olx.ba");
+        assert_eq!(
+            resolve_known_site_or_canonical("olx.ba/spaseni").0,
+            "https://olx.ba/spaseni"
+        );
+        assert!(!looks_like_domain_url("notepad.exe"));
+        assert!(!looks_like_domain_url("notes.txt"));
+        assert!(!looks_like_domain_url("devmgmt.msc"));
+        assert!(!looks_like_domain_url("C:\\Windows\\notepad.exe"));
+        assert!(!looks_like_domain_url("Display Settings"));
     }
 
     #[test]

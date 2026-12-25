@@ -17,10 +17,23 @@
       <circle cx="2" cy="22" r="1.6" fill="#1e293b"/>
     </svg>
   </div>
-  <div id="control" class="control" role="status" aria-live="polite"><div class="control-chip"><span class="control-dot" aria-hidden="true"></span><b>pip is using your computer</b><span id="controlLabel" class="control-label"></span><kbd>Esc</kbd><span class="control-stop">to stop</span></div></div>
+  <div id="pipPointer" class="pen-tip pip-pointer" hidden aria-hidden="true">
+    <img src="pip-pointer.svg" alt="" />
+  </div>
+  <div id="control" class="control"><div class="control-chip"><span class="control-dot" aria-hidden="true"></span><b id="controlState" role="status">pip is using your computer</b><span id="controlLabel" class="control-label"></span><span id="controlStop" class="control-stop"><kbd>Esc</kbd> twice to stop</span></div></div>
   <div id="agentCrew" class="agent-crew" role="status" aria-live="polite"></div>
+  <div id="review" class="review" hidden role="group" aria-labelledby="reviewSummary" aria-describedby="reviewTime">
+    <svg class="review-ring" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="9.5"/><circle id="reviewRing" cx="11" cy="11" r="9.5" pathLength="100"/></svg>
+    <span id="reviewSummary" class="review-summary"></span>
+    <span id="reviewTime" class="review-time" role="timer"></span>
+    <button id="reviewNo" type="button">Cancel <kbd aria-hidden="true">Esc</kbd></button>
+    <button id="reviewAll" type="button" hidden>Allow for this task</button>
+    <button id="reviewYes" type="button">Do it</button>
+  </div>
+  <div id="reviewSay" class="sr-only" role="alert"></div>
   <div id="buddy" class="buddy hidden">
     <div id="bubble" class="bubble"></div>
+    <div id="actLabel" class="act-label" hidden></div>
     <img id="mascot" class="mascot" alt="" />
   </div>
 </main>
@@ -29,6 +42,7 @@
   <script src="../shared/pixel-pet.js"></script>
   <script src="../shared/cards.js"></script>
   <script src="../shared/earcons.js"></script>
+  <script src="flight.js"></script>
   <script src="companion.js"></script>
 </body>
 </html>

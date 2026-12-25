@@ -59,7 +59,7 @@ pip is a little desktop buddy you talk to. Ask it something and it answers out l
     </td>
     <td width="33%" valign="top">
       <h4>It drives your PC</h4>
-      pip reads what's actually on screen (UI Automation + OCR), then opens apps, clicks buttons and types. It sticks with a task until it's done, not just the first step. Already-open apps get switched to, never relaunched.
+      pip reads what's actually on screen (UI Automation + OCR), then opens apps, clicks buttons and types. It starts on the first step while it's still working out the rest, and sticks with the task until it's done. Grab the mouse and it steps back until you're finished.
     </td>
   </tr>
   <tr>
@@ -73,7 +73,7 @@ pip is a little desktop buddy you talk to. Ask it something and it answers out l
     </td>
     <td width="33%" valign="top">
       <h4>It's careful, and it's yours</h4>
-      Irreversible stuff (power off, <code>rm -rf</code>, hitting Delete / Send / Buy) is refused unless you flip <i>"let pip run anything"</i> yourself. Bring your own model or key, or run the whole thing offline.
+      pip asks before it sends, pays or deletes, right next to the button it wants to press. Commands that can wreck a PC (<code>rm -rf</code>, format) are refused unless you flip <i>"let pip run anything"</i> yourself. Bring your own model or key, or run the whole thing offline.
     </td>
   </tr>
 </table>
@@ -100,7 +100,7 @@ pip is a little desktop buddy you talk to. Ask it something and it answers out l
 | You say | pip does |
 |---|---|
 | *"Play Blinding Lights"* | Starts the song through its own background Spotify player, no window pops up |
-| *"Tell the group chat I'm running 10 minutes late"* | Types it into the Discord chat you have open and sends it |
+| *"Tell the group chat I'm running 10 minutes late"* | Types it into the Discord chat you have open and sends it once you say yes |
 | *"Make me a budget sheet with rent, food and a pie chart"* | Builds it in Excel with real formulas and a chart |
 | *"Turn these notes into a 5-slide deck"* | Creates the slides in PowerPoint, titles, bullets and speaker notes included |
 | *"Explain how TLS works"* | Talks you through it while sketching a diagram on its whiteboard |
@@ -334,7 +334,7 @@ Connect apps in **Integrations** (the **+** button in the notch):
 - **Spotify:** click **Connect** and sign in once on Spotify's own page. pip then runs its own hidden Spotify player (it shows up as **“pip”** in Spotify Connect), so music plays without a Spotify window. Needs Spotify Premium; on a free account pip falls back to controlling the Spotify app. The sign-in is saved in `%APPDATA%\pip\librespot\`.
 - **Everything else:** one click each; pip signs in through the app's own login page.
 
-Other useful settings: global hotkeys (talk / ask / dictation / text / clipboard), **Computer access** on/off, and **"Let pip run anything"** (turns off the irreversible-action safety gate, so leave it off unless you know you want it).
+Other useful settings: global hotkeys (talk / ask / dictation / text / clipboard), **Computer access** on/off, and **"Let pip run anything"** (pip stops asking before it sends, pays or deletes, and stops refusing dangerous commands, so leave it off unless you know you want it).
 
 ## Checks & tests
 
@@ -389,9 +389,20 @@ That's how it does things for you. It looks at the active window's controls (UI 
 </details>
 
 <details>
+<summary><b>How do I stop pip, or take over while it's working?</b></summary>
+
+- **Take over:** move the mouse or type. pip pauses, then carries on from the screen as you left it once your hands are still.
+- **Stop:** press <kbd>Esc</kbd> twice, press the Stop button, or type "stop".
+- **Add something:** type it while pip works. pip reads it before its next step, so you don't have to start over.
+- **Yes or no:** before pip sends, pays, deletes or closes something, a small question appears next to the button. Click your answer, or press <kbd>Esc</kbd> for no. You can also type "yes" or "no" in the chat that asked. No answer within 15 seconds counts as no.
+
+On Linux pip doesn't notice your mouse or <kbd>Esc</kbd> yet. Stop it with the Stop button there, and answer its questions in the chat.
+</details>
+
+<details>
 <summary><b>What's the "Let pip run anything" toggle?</b></summary>
 
-By default a safety gate refuses irreversible actions (power off, destructive shell commands, clicking buttons like *Delete* / *Send* / *Buy*, writing to system paths). Enabling this toggle allows them. Leave it off unless you specifically need it.
+By default pip asks you before it presses buttons like *Delete*, *Send* or *Buy*, deletes files with a command, or turns the PC off. It refuses to run commands that can destroy data, to write into system folders, and to touch password managers. With this toggle on, pip neither asks nor refuses any of that. Password fields stay off limits either way. Leave it off unless you specifically need it.
 </details>
 
 <details>
@@ -445,6 +456,7 @@ pip stands on a lot of great open-source work. Thank you to:
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Whisper](https://github.com/openai/whisper) | Local speech-to-text |
 | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) · [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) | Local neural voice |
 | [windows-rs](https://github.com/microsoft/windows-rs) | UI Automation, OCR, media controls and input on Windows |
+| [Freefall](https://github.com/walidboulanouar/freefall) | The model for how pip uses the computer: asking before risky steps, giving the mouse back, waiting for the screen to react, direct commands |
 | [tokio](https://tokio.rs) · [reqwest](https://github.com/seanmonstar/reqwest) · [serde](https://serde.rs) · [rusqlite](https://github.com/rusqlite/rusqlite) | The async runtime, networking, data and local database |
 | [Shantell Sans](https://github.com/arrowtype/shantell-sans) | The hand-drawn whiteboard font |
 | [Composio](https://composio.dev) · [Model Context Protocol](https://modelcontextprotocol.io) | One-click app integrations |

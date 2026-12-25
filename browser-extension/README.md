@@ -1,22 +1,24 @@
 # Pip browser companion
 
-This optional Chromium extension connects to Pip on your own computer. It lets tasks use dedicated tab groups in your signed-in browser without moving your mouse or activating background tabs. It sends observations only when Pip requests a browser action.
+This optional Chromium extension connects to Pip on your computer. It uses dedicated tab groups in your signed-in browser. When you ask Pip to open a site, it can bring that tab to the front. Background jobs open tabs without taking focus.
 
 ## Pair once
 
 1. Open Chrome's `chrome://extensions` or Edge's `edge://extensions` page.
 2. Turn on Developer mode and choose **Load unpacked**.
 3. Select this `browser-extension` folder.
-4. In Pip Settings → Browser, copy the local address and pairing code.
-5. Open this extension's toolbar popup, paste both fields, and click **Connect to Pip**.
+4. In Pip Settings → Browser, check the local address and select **Copy pairing code**.
+5. Open the extension in the browser profile where you’re signed in. Match the local address, paste the code and choose **Connect to Pip**. Check that Pip shows your browser as connected.
 
-Review the browser's requested permissions yourself. Pip does not silently install the extension or grant browser permissions. The pairing code grants access to this local browser connection; keep it private. Close Pip or use **Disconnect** in the popup to stop the connection. Removing `%APPDATA%/pip/browser/pairing.json` while Pip is closed creates a new code on the next launch and invalidates the previous pairing.
+After Pip updates, reload the extension once on that extensions page. Until then Pip can only read, open, navigate and scroll, and it says so.
 
-The default bridge is `http://127.0.0.1:17374`. It binds only to loopback, requires its random pairing token for every request, and rejects website origins. The extension reconnects after Pip restarts; reconnection can take up to 30 seconds. Only one browser profile is connected at a time.
+Review the requested permissions before installing. Keep the pairing code private. **Disconnect** removes the saved code from this browser profile and notifies Pip. Closing Pip stops the connection but keeps your pairing for the next launch.
+
+The default address is `http://127.0.0.1:17374`. If that port is busy, Pip uses another local port. Only one browser profile is active at a time; if another profile connects, automatic reconnect pauses in the previous profile until you click **Connect to Pip** there. If the extension fails to reconnect after a restart, compare the address in its popup with Settings → Browser. If the code is rejected, copy the current code from Settings and connect again.
 
 ## What works
 
-- Open a background task tab and group it with that task's other tabs.
+- Open a tab and group it with that task's other tabs.
 - List HTTP(S) tabs and observe visible page text, links, fields, and element references.
 - Click, fill, select, scroll, and close task-owned tabs.
 - Re-observe after an action to verify the actual result. References expire when a new observation is taken or navigation occurs.
@@ -27,6 +29,6 @@ Password/payment credential fields, browser-internal pages, and file URLs are ex
 
 ## Development verification
 
-Run `node --test scripts/browser-files.test.js scripts/browser-extension.test.js` from the project root. The bridge tests exercise real loopback HTTP authentication, extension polling/results, task routing, cancellation, and shutdown. Extension worker tests simulate Chrome APIs without touching user tabs. A manual unpacked-extension test in a user-approved browser profile is still required to verify browser permissions and a particular website.
+Run `node --test scripts/browser-extension.test.js` from the project root. These tests run the worker with simulated Chrome APIs and a local HTTP test server. They cover pairing, command delivery, disconnects, tab ownership and blocked clicks without touching user tabs. To check browser permissions and site behavior, load the unpacked extension in a test profile and try a signed-in task.
 
 Primary references: [Chrome worker lifecycle](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle), [Chrome tab groups](https://developer.chrome.com/docs/extensions/reference/api/tabGroups), [Chrome scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting).

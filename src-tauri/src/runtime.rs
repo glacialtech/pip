@@ -45,13 +45,26 @@ fn cursor_pos() -> (i32, i32) {
 
 fn start_cursor_loop(app: AppHandle) {
     std::thread::spawn(move || {
-        let scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
-        let b = win::primary_bounds(&app);
+        let mut scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).filter(|s| *s > 0.0).unwrap_or(1.0);
+        let mut b = win::primary_bounds(&app);
         let (mut lx, mut ly) = (f64::NAN, f64::NAN);
+        let mut notch_told_away = false;
+        let mut ticks = 0u32;
         loop {
             std::thread::sleep(Duration::from_millis(40));
+            ticks = ticks.wrapping_add(1);
+            if ticks % 25 == 0 {
+                let next_scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).filter(|s| *s > 0.0).unwrap_or(1.0);
+                let next_b = win::primary_bounds(&app);
+                if next_scale != scale || next_b != b {
+                    scale = next_scale;
+                    b = next_b;
+                    win::fit_companion(&app, b);
+                }
+            }
             let (px, py) = cursor_pos();
             let (logx, logy) = (px as f64 / scale, py as f64 / scale);
+            crate::review::cursor(&app, logx - b.x, logy - b.y);
             if logx == lx && logy == ly {
                 continue;
             }
@@ -62,6 +75,16 @@ fn start_cursor_loop(app: AppHandle) {
                     let _ = app.emit_to("companion", "cursor:pos", json!({ "x": logx - b.x, "y": logy - b.y }));
                 }
             }
+            // The pill opens for the user's hand only. Opened by pip's own pointer
+            // it would sit on top of what pip is about to click.
+            if pip_is_pointing(&app) {
+                if !notch_told_away {
+                    let _ = app.emit_to("notch", "notch:cursor", json!({ "x": -1.0, "y": -1.0 }));
+                    notch_told_away = true;
+                }
+                continue;
+            }
+            notch_told_away = false;
             let cx = b.x + b.w * 0.5;
             if logy <= b.y + 420.0 && logy >= b.y - 40.0 && (logx - cx).abs() <= 420.0 {
                 if let Some(notch) = app.get_webview_window("notch") {
@@ -83,6 +106,12 @@ fn start_cursor_loop(app: AppHandle) {
             }
         }
     });
+}
+
+/// True while pip uses the computer and the pointer is where pip put it.
+fn pip_is_pointing(app: &AppHandle) -> bool {
+    crate::takeover::pip_has_pointer()
+        && app.try_state::<AppState>().map(|s| s.runtime.lock().control_on).unwrap_or(false)
 }
 
 fn register_hotkeys(app: &AppHandle) {
@@ -171,18 +200,18 @@ fn register_hotkeys(app: &AppHandle) {
     bind(cfg.get("clipboardHotkey").and_then(|v| v.as_str()).unwrap_or(""), "clip");
 }
 
+/// Ends the chat turn and every job, whether or not pip is using the computer
+/// right now.
+#[cfg(windows)]
 fn stop_everything(app: &AppHandle) {
-    let on = app
-        .try_state::<AppState>()
-        .map(|s| s.runtime.lock().control_on)
-        .unwrap_or(false);
-    if !on {
-        return;
-    }
+    // The cancel flags go first, so the action in progress knows it was stopped
+    // for good and not only interrupted.
     crate::chat::cancel(app, "");
     if let Some(s) = app.try_state::<AppState>() {
         crate::agent_runner::stop_all_jobs(s.inner(), app);
     }
+    crate::review::escape();
+    crate::takeover::interrupt();
     let _ = app.emit("computer:stopped", json!({}));
 }
 
@@ -197,33 +226,159 @@ mod esc {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-        UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PM_NOREMOVE,
-        WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER,
+        CallNextHookEx, GetMessageW, MsgWaitForMultipleObjects, PeekMessageW, PostThreadMessageW,
+        SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLMHF_INJECTED,
+        MSLLHOOKSTRUCT, MSG, PM_NOREMOVE, PM_REMOVE, QS_ALLINPUT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+        WM_MOUSEWHEEL, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WM_XBUTTONDOWN,
     };
 
     static APP: OnceCell<AppHandle> = OnceCell::new();
     static THREAD: Lazy<Mutex<Option<u32>>> = Lazy::new(|| Mutex::new(None));
-    static LAST_FIRE: AtomicU64 = AtomicU64::new(0);
+    static ESCAPE: Lazy<Mutex<EscapeKey>> = Lazy::new(|| Mutex::new(EscapeKey::default()));
+
+    /// Windows repeats a held key at least this often.
+    const REPEAT_MS: u64 = 1_200;
+    /// A second Escape within this time belongs to the one that answered a question.
+    const PAIR_MS: u64 = 1_000;
+
+    /// The Escape key as the hook sees it. The app in front gets neither the
+    /// press that answers a question nor the one right after it.
+    #[derive(Default)]
+    pub struct EscapeKey {
+        held: bool,
+        seen_ms: u64,
+        swallowed: bool,
+        answered_ms: u64,
+    }
+
+    impl EscapeKey {
+        /// A press. `answer` is asked for new presses only and says whether a
+        /// question was open. Returns whether the press is new.
+        pub fn press(&mut self, now: u64, answer: impl FnOnce() -> bool) -> bool {
+            let repeat = self.held && now.saturating_sub(self.seen_ms) <= REPEAT_MS;
+            self.held = true;
+            self.seen_ms = now;
+            if repeat {
+                return false;
+            }
+            let answered = answer();
+            self.swallowed = answered || (self.answered_ms > 0 && now.saturating_sub(self.answered_ms) <= PAIR_MS);
+            self.answered_ms = if answered { now } else { 0 };
+            true
+        }
+
+        /// Returns whether the app must not see this release.
+        pub fn release(&mut self) -> bool {
+            self.held = false;
+            std::mem::take(&mut self.swallowed)
+        }
+
+        /// Whether the hook still has something to keep from the app in front.
+        pub fn busy(&self, now: u64) -> bool {
+            (self.held && self.swallowed && now.saturating_sub(self.seen_ms) <= REPEAT_MS)
+                || (self.answered_ms > 0 && now.saturating_sub(self.answered_ms) <= PAIR_MS)
+        }
+    }
+
+    fn agent_input(extra: usize) -> bool {
+        extra == 0x05C7_D1FE
+    }
+
+    fn end_everything() {
+        if let Some(app) = APP.get() {
+            let a = app.clone();
+            std::thread::spawn(move || stop_everything(&a));
+        }
+    }
+
+    fn physical_input(input: crate::takeover::Input) {
+        use crate::takeover::{self, Input};
+        if crate::review::is_open() {
+            match input {
+                Input::Move { x, y } => takeover::note_pointer(x, y, false),
+                // The hand that presses the answer still moves a little after.
+                _ => takeover::excuse_moves(700),
+            }
+            return;
+        }
+        if takeover::report(input) {
+            end_everything();
+        }
+    }
+
+    /// Returns whether the app in front must not see this Escape.
+    fn physical_escape(down: bool) -> bool {
+        use crate::takeover::{self, Input};
+        let mut key = ESCAPE.lock();
+        if !down {
+            return key.release();
+        }
+        let mut answered = false;
+        let new = key.press(takeover::now_ms(), || {
+            answered = crate::review::escape();
+            answered
+        });
+        if new {
+            let twice = if answered { takeover::note_answer_escape() } else { takeover::report(Input::Escape) };
+            if twice {
+                end_everything();
+            }
+        }
+        key.swallowed
+    }
 
     unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
+            let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+            if agent_input(kb.dwExtraInfo) {
+                if down {
+                    crate::takeover::note_own_button();
+                }
+            } else if kb.vkCode == VK_ESCAPE.0 as u32 {
+                if physical_escape(down) {
+                    return LRESULT(1);
+                }
+            } else if down {
+                physical_input(crate::takeover::Input::Key);
+            }
+        }
+        CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+    }
+
+    unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
             let msg = wparam.0 as u32;
-            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-                let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
-                if kb.vkCode == VK_ESCAPE.0 as u32 && !injected {
-                    let now = now_ms();
-                    if now.saturating_sub(LAST_FIRE.swap(now, Ordering::SeqCst)) > 400 {
-                        if let Some(app) = APP.get() {
-                            let a = app.clone();
-                            std::thread::spawn(move || stop_everything(&a));
-                        }
+            if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+                let mouse = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+                let own = agent_input(mouse.dwExtraInfo);
+                if msg == WM_MOUSEMOVE {
+                    if own || mouse.flags & LLMHF_INJECTED != 0 {
+                        crate::takeover::note_pointer(mouse.pt.x, mouse.pt.y, true);
+                    } else {
+                        physical_input(crate::takeover::Input::Move { x: mouse.pt.x, y: mouse.pt.y });
                     }
+                } else if own {
+                    crate::takeover::note_own_button();
+                } else {
+                    physical_input(crate::takeover::Input::Button);
                 }
             }
         }
         CallNextHookEx(HHOOK::default(), code, wparam, lparam)
+    }
+
+    /// The question that Escape just answered may have been the only reason for
+    /// the hooks. They stay until its release, and a second Escape, had their time.
+    unsafe fn finish_escape(msg: &mut MSG) {
+        while ESCAPE.lock().busy(crate::takeover::now_ms()) {
+            // Newer hooks have taken over the watch.
+            if THREAD.try_lock().map(|slot| slot.is_some()).unwrap_or(true) {
+                break;
+            }
+            MsgWaitForMultipleObjects(None, false, 50, QS_ALLINPUT);
+            while PeekMessageW(msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {}
+        }
     }
 
     pub fn start(app: &AppHandle) {
@@ -240,10 +395,26 @@ mod esc {
                 .map(|m| HINSTANCE(m.0))
                 .unwrap_or_default();
             match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0) {
-                Ok(hook) => {
+                Ok(keyboard_hook) => {
+                    let mouse_hook = match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0) {
+                        Ok(hook) => hook,
+                        Err(e) => {
+                            let _ = UnhookWindowsHookEx(keyboard_hook);
+                            crate::dlog!("[pip] mouse input watch unavailable: {}", e);
+                            let _ = tx.send(0);
+                            return;
+                        }
+                    };
                     let _ = tx.send(GetCurrentThreadId());
-                    while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {}
-                    let _ = UnhookWindowsHookEx(hook);
+                    loop {
+                        let result = GetMessageW(&mut msg, HWND::default(), 0, 0);
+                        if result.0 <= 0 {
+                            break;
+                        }
+                    }
+                    finish_escape(&mut msg);
+                    let _ = UnhookWindowsHookEx(keyboard_hook);
+                    let _ = UnhookWindowsHookEx(mouse_hook);
                 }
                 Err(e) => {
                     crate::dlog!("[pip] esc watch unavailable: {}", e);
@@ -265,6 +436,39 @@ mod esc {
             }
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::EscapeKey;
+
+        #[test]
+        fn an_escape_that_answers_and_the_one_after_it_stay_away_from_the_app() {
+            let mut key = EscapeKey::default();
+            assert!(key.press(1_000, || true));
+            assert!(key.swallowed && key.busy(1_010));
+            assert!(key.release());
+            assert!(key.press(1_500, || false));
+            assert!(key.swallowed);
+            assert!(key.release());
+            assert!(!key.busy(1_600));
+            assert!(key.press(1_900, || false));
+            assert!(!key.release());
+        }
+
+        #[test]
+        fn a_held_escape_is_one_press() {
+            let mut key = EscapeKey::default();
+            assert!(key.press(1_000, || true));
+            assert!(!key.press(1_500, || panic!("asked again")));
+            assert!(!key.press(1_530, || panic!("asked again")));
+            assert!(key.swallowed);
+            assert!(key.release());
+            // A release that never arrived does not block the key for good.
+            assert!(key.press(5_000, || false));
+            assert!(key.press(9_000, || false));
+            assert!(!key.swallowed);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -279,7 +483,18 @@ pub fn start_esc_watch(app: &AppHandle) {
 }
 
 pub fn stop_esc_watch() {
-    esc::stop();
+    // Whoever closes the question ends the watch then.
+    if !crate::review::is_open() {
+        esc::stop();
+    }
+}
+
+/// For a question that was shown while pip was not using the computer.
+pub fn stop_esc_watch_if_idle(app: &AppHandle) {
+    let busy = app.try_state::<AppState>().map(|s| s.runtime.lock().control_on).unwrap_or(false);
+    if !busy {
+        stop_esc_watch();
+    }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {

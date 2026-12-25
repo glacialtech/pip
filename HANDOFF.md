@@ -1,8 +1,8 @@
 # Pip, AI Session Handoff
 
-> **Last updated:** 2026-12-02  
+> **Last updated:** 2026-12-24  
 > **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`3f560c1`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
-> **Working tree:** clean. v0.1.10 is the first release whose Linux build actually launches (the GTK click-through startup crash is fixed and the installer auto-installs the GTK/WebKit libraries). Wording across the app and docs follows the style rules in section 3.  
+> **Working tree:** uncommitted section R computer-use changes (plus leftover `src-tauri/target-codex-llm/` folder, which must not be committed). Wording across the app and docs follows the style rules in section 3.  
 > **v0.1.10 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`; `Pip-linux-x64.tar.gz` is attached by the Linux CI workflow on the tag push.  
 > **Prior releases:** `v0.1.9` (`5f2d88e`), `v0.1.8` (`8770ec0`).  
 > **Note:** the full commit history was reworded on 2026-12-02 (professional, single subject line, no bodies), so commit hashes differ from earlier notes; all release tags were re-pointed and the releases are intact.
@@ -137,6 +137,87 @@ Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub releas
 - Browser click-through harness (not in the repo): serve the repo and inject a fake `window.__TAURI__` (invoke returns defaults, listen records callbacks) plus the real `src-tauri/shim/pip-shim.js` before each renderer `index.html`. Feed it `store.rs` DEFAULTS for `settings_get` or Settings throws on missing sections.
 - UI changes ship only in the next build (v0.1.11).
 
+### O. unslop UI pass (`heydamir/unslop`, 2026-12-22, unreleased)
+- Ran the nine-pass `unslop` workflow (by Damir Sokolovsky, `@heydamir`, CC BY 4.0) across every UI surface: shared tokens (`shared/{theme.css,m3.css}`), island chat and settings (`home/*`), onboarding tour (`home/onboarding.*`), notch (`notch/*`), whiteboard (`board/*`), companion overlay (`companion/companion.css`), bootstrapper (`rust/bootstrapper/ui/*`), and browser extension (`browser-extension/popup.css`).
+- Direction: Night-Sky Ink palette (`#07080d`, `#0b0d14`, `#11141c`, `#1a1e28`, `#222836`, `#eef0f5` / `#a3a9b8` / `#848ca2` ink, cool hairlines, cobalt `#4c8dff` accent and `#2f6fe0` primary actions with white text at 4.70:1 WCAG AA and subtle 1px top highlights) paired with pip's living moments and a consistent `<kbd>` keycap signature detail.
+- Focal moments and additions: unboxed floating 64px pixel-cloud mascot in the Island empty state perched over a softly edge-masked day/night slice of `notch/meadow-{night,day}.png` (`Say it, pip does it`), plus unboxed floating mascot in Developer Mascot Lab and bootstrapper; live `<kbd>` keycaps in conversation search (`Ctrl K`), composer push-to-talk hint, and Settings Shortcuts (live-updated on input); upgraded Settings Model and Usage with muted title context (`Model Dynamic`, `Connected apps 3 active`), right-aligned mono sidebar counts, 2-column provider cards with colored series dots (no truncated subtitles), 28px `tabular-nums` Requests/Tokens KPIs, proportional share bar with `%` scale, and aligned ranked provider share bars; restored liquid-morphing `.status-circle-dot` notch orb (kept per owner preference), matte night-sky vinyl sleeve with pressed center ring and subtle blurred album-art backdrop on Now Playing, warm morning-amber Daily Brief card, and live colored dots in bootstrapper status badges.
+- Craft cleanup: replaced pastel M3 dark tints (fixing white-on-`#adc6ff` Save button contrast) and rainbow gradient Settings sidebar squircles with unified 16px stroke-1.5 monochrome line icons (cobalt on active nav item, cobalt mono `Dynamic` pill); toned repeating catalog `Connect` buttons to cobalt-tinted fills (solid cobalt on hover) while keeping single screen CTAs solid cobalt; snapped spacing onto the 4px scale with nested radii; removed neon box-shadow glows, uppercase tracked labels, negative tracking on small text, and bouncy overshoot curves in favor of `cubic-bezier(0.22, 1, 0.36, 1)`; cleaned copy (removed greetings, wordy placeholders, and trailing periods on short captions); added `flex: 0 0 auto` to `.sv-nav-btn` so the Settings nav indicator pill never squishes on open.
+- Verified visually via headless Chrome screenshots across home, settings (Model, Usage, Connected apps, Shortcuts, Developer), tour, notch, whiteboard, and bootstrapper, plus `npm run check` and `npm test`. Requires rebuilding `pip.exe` and `bootstrapper.exe` to ship.
+
+### P. Browser extension pairing, profile lifecycle & SPA navigation (`browser-extension/*`, 2026-12-22, unreleased)
+- Coordinated with the backend `browser_bridge` loopback server (`127.0.0.1:17374` with fallback port, 64-char hex token, `X-Pip-Client` single-profile ownership, and extension-origin enforcement):
+  - **Honest pairing & disconnect** (`browser-extension/{worker.js,popup.js,popup.html,README.md}`, `frontend/renderer/home/{feature-settings.js,home.js}`): popup and Settings → Browser report live `/hello` + `/poll` connection status, show the bound local address with one-click copy buttons for both pairing code and address, and send `POST /disconnect` when disconnecting.
+  - **409 conflict vs restart handling** (`worker.js`): a rival-profile `409` persists `pausedConflict` in `chrome.storage.local` so `pip-reconnect` alarms and MV3 worker restarts never steal the session back until the user clicks **Connect to Pip** in that profile; a Pip-restart `409` (`Call /hello before polling`) immediately re-runs `/hello`.
+  - **Signed-in SPA & navigation hardening** (`worker.js`): `open` supports `active: true` for foreground requests (keeping background job tabs collapsed in `Pip · <task>` tab groups) and optional single-round-trip `observe: true`; added `navigate` for in-place owned-tab navigation; `click` / `type` / `key` / `batch` recover cleanly when an action triggers a full-page unload and automatically adopt `target="_blank"` child tabs; `observe` extracts nested `[aria-label]`/`[title]` on icon buttons and link `href`s; `type` resets React `_valueTracker` and supports `submit: true`; covered targets refuse automatic consent clicks.
+- Added `scripts/browser-extension.test.js` (6 tests wired into `npm test` in `package.json`), all passing alongside `npm run check` (30/30 JS files) and live Rust-worker interop checks.
+
+### Q. Computer-use backend overhaul & loopback browser bridge (`src-tauri/src/*`, `rust/pip-native/*`, 2026-12-22, unreleased)
+- Upgraded Pip's Rust computer-use engine using Anthropic Claude Computer Use, OpenAI CUA / Operator, Browser-Use, and OmniParser Set-of-Mark grounding patterns so signed-in browser workflows (such as `"Open olx.ba find my saved listings"`) and multi-step desktop tasks execute end-to-end:
+  - **Universal domain resolution & page-load settling** (`desktop.rs::looks_like_domain_url`, `open_target`): replaced the 12-TLD whitelist with general domain syntax validation across all 2-24 letter country/generic TLDs (`.ba`, `.de`, `.co.uk`, `localhost:port`, etc.), native `ShellExecuteW` URL opening, automatic browser foregrounding, title/hydration settling, and tool activation on bare domains (`tools.rs`).
+  - **Set-of-Mark (`#id`) visual grounding, screenshot coordinate scaling, & Claude-style `zoom`** (`desktop.rs`, `tools.rs`, `policy.rs`): screenshots (`1366px` max width) now overlay crisp `#1..#N` Set-of-Mark badges, subtle control outlines, and 4-edge `.1`..`.9` coordinate markers matched to an `[Interactive Elements on Screen]` table; `click`, `move`, `type` (`clear`, `submit`), and `scroll` target `id: N` at exact control centers (with `double`, `triple`, and `modifiers`), while downscaled screenshot pixel coordinates scale proportionately back to physical monitor pixels (`resolve_screen_coord`); added `zoom` for 2x native-pixel region crops with full-screen `0..1` reference ticks and regional WinRT OCR (`ocr_region`).
+  - **Chromium/Firefox live DOM-to-UIA wakeup, active URL extraction, hardware hover events, & Bosnian diacritic folding** (`rust/pip-native/src/{winrt.rs,win.rs,linux.rs}`): sends `WM_GETOBJECT` / `AccessibleObjectFromWindow` to `Chrome_RenderWidgetHostHWND` / `MozillaWindowClass` so browsers expose live webpage UIA trees immediately, extracts the active address-bar URL, prioritizes webpage controls ahead of browser tabs/bookmarks (`ui_som`, `ui_list`), emits real `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE` events so `:hover` dropdown menus open reliably, and folds Latin/Bosnian diacritics (`š/č/ć/ž/đ`, `fold_diacritics`) across UIA and OCR matching.
+  - **Real loopback `browser_bridge` server & honest `browser` tool routing** (`browser_bridge.rs`, `lib.rs`, `tools.rs`): async `127.0.0.1:17374` HTTP bridge storing a 64-char hex token in `%APPDATA%/pip/browser/pairing.json`, enforcing extension-only `Origin`, Bearer auth, single-profile `X-Pip-Client` sessions, and generation-guarded long-polls (`/hello`, `/poll`, `/result`, `/disconnect`); hides the unpaired HTTP-only `browser` tool in foreground chat when disconnected so signed-in tasks never fall into cookie-less `reqwest` fetches, and drives the live signed-in extension (`open` with `observe: true`, `navigate`, `click`, `type`, `extract`, `screenshot`, etc.) when connected.
+  - **Closed-loop verification & computer-use model routing** (`chat.rs`, `agent_runner.rs`, `providers.rs`): retains the 2 most recent screenshots for before/after visual verification, prevents premature stops after `open` on multi-step requests, fixes `verified_once` when spoken text streamed first, adds visual Set-of-Mark feedback to desktop steps in `agent_runner.rs`, routes computer-use prompts away from `"easy"` text-only models toward vision-capable models and `controlModel` (e.g. `gpt-4.1`), and embeds the Common Controls v6 manifest in `#[cfg(test)]` (`lib.rs`) so `cargo test` runs all 31 Rust unit tests cleanly on Windows MSVC.
+- **Verified:** `cargo test` 31 passed (0 warnings across `src-tauri` and `rust/pip-native`), `node --test` 11/11 passed (`rust-readiness` + `browser-extension`), `npm run check` 30/30 JS files.
+
+### R. Computer use after Freefall and OpenAI Skydive (2026-12-23 to 2026-12-24, unreleased)
+
+References: [Freefall](https://github.com/walidboulanouar/freefall) (MIT, commit `9c4912d`, Mac app in `app/Sources/FreefallClient`, brain in `src/freefall`) and [OpenAI's post on Skydive](https://openai.com/index/meet-skydive/). Modules that port Freefall rules carry a credit line. Its license is `licenses/Freefall-MIT.txt`, and `scripts/third-party-notices.cjs` puts it into `THIRD_PARTY_NOTICES.md`.
+
+**How one action runs.** Chat turns, direct commands and job steps all go through `computer.rs::Run`:
+1. The run takes the screen lock. A chat goes before a waiting job. The lock is free while the model thinks and during calls that need no screen (`run`, `browser`, web/file tools, `wait`).
+2. If the user took over since the run acted, the run pauses until their hands are still (`takeover.rs`) and looks at the screen again. Calls planned before that come back with `interrupted: true`.
+3. `loop_guard.rs` warns, then skips, then ends a run that repeats the same call on a screen that stays the same.
+4. `tools.rs::guarded` focuses the app (skipping pre-focus for Discord/URL `navigate`), moves pip's own windows aside, finds the control (`targets.rs`) and asks `policy.rs`. The policy judges what is on the screen, never what the model calls it.
+5. `review.rs` asks the user if needed. After a yes the control is looked up again and has to be the same one.
+6. The overlay shows where pip acts, then the input goes out in small parts, so it stops within a moment when the user takes over.
+7. `screen_watch.rs` waits until the screen has reacted and come to rest, instead of a fixed sleep (falling back to fixed wait when the active window is on a secondary monitor). After a big change, later calls of the same answer that use old ids, positions or focus are skipped.
+
+**What the user notices**
+- **pip starts while the model still writes** (`llm.rs::stream_chat_tools_live`, `computer.rs::Queue` and `follow`). A call runs as soon as its arguments are complete. When a stream breaks after something ran, the request is not sent to another provider again.
+- **The user's hands win.** Moving the mouse or typing pauses pip, and it goes on from a fresh look. HEAD cancelled the run instead. <kbd>Esc</kbd> twice within a second, the Stop button and a whole-message "stop" (or Bosnian "stani", "prekini", "zaustavi", "prestani") typed or spoken end it. Stop right after sending is preserved across DB setup via `CancelTicket`.
+- **Questions instead of refusals.** Send, pay, delete, close and power actions (including `discord`, `integration`, `office`, `routine` deletes and non-recursive `run`/terminal deletes) show a small pill next to the control: 15 seconds, hovering holds the time up to the 60 second `longestMs` cap, `Esc` is no, silence is no. A yes needs a real pointer click or a whole "yes" / "da" in the chat that asked. "Allow for this task" appears from the second question of the same kind in the same app (or same site parsed from the browser title), never for payments or account/subscription loss (`every_time`). Password, PIN, CVV/card fields (excluding Bosnian item codes like `šifra artikla`) and password managers stay refused.
+- **Adding to a running request** (`chat.rs::steer`, IPC `chat_steer`): what the user types or speaks while pip works reaches the model before its next step.
+- **Direct commands without a model** (`instant.rs`): open (English and Bosnian `otvori`, stripping polite words), scroll (in wheel notches), page up and down, undo, tabs, type (yielding pip to the desktop first when pip is in front). Replies are short human sentences. If a direct `open` finds nothing, the model takes over cleanly.
+- **Companion**: the mascot flies to the control in an arc (`companion/flight.js`), the speech bubble hides while acting or asking so the action label and target control stay clear, a chip shows Working, Paused or Waiting and "Esc twice to stop", and the overlay tracks primary display bounds/scale changes. With reduced motion it jumps.
+
+**Native helper** (`rust/pip-native`): Windows' accessibility layer auto-focus is off (`SetAutoSetFocus(false)`), and `take_focus` runs only when needed. Numbered target re-checks only ignore bracketed counters (`(3)`, `[4]`), never prices or added words unless cut at the 74-character list limit. "Open X" ranks Start menu entries by name and skips uninstallers (`shortcuts.rs`). Keys follow the active keyboard layout. A press that Windows blocks is reported as an error.
+
+**Browser**: `batch` and `key` work again, every step is judged on its own, visible text beats icon alt/title and mismatched `aria-label` keeps both (`Label (Visible)`), multi-line `type` without Enter does not false-trigger Send, page ids stop presses on a page that has changed, and page text is marked as data. The extension speaks protocol 2: **an extension installed before this has to be reloaded** in `chrome://extensions`, and Settings says so.
+
+**Measured** on the hidden-desktop test rig, same test window and model script:
+
+| | v0.1.10 plus section Q | now |
+|---|---|---|
+| First click after its call is complete (answer lasts 2.5 s) | 5.2 s | 0.68 to 1.15 s |
+| Press a control by name, helper only | 2.4 s | 0.35 s |
+| Fill a field by name, helper only | 4.4 s | 0.35 s |
+| Stop to end of the turn | 49 ms | 67 ms |
+
+**Tests**
+- `cargo test --lib` in `src-tauri`: 212 passed, 0 failed, 2 ignored (0 warnings).
+- `cargo test` in `rust/pip-native`: 28 passed, 0 failed (0 warnings).
+- `node --test`: 29 passed, 0 failed (17 browser-extension, 7 flight, 5 rust-readiness).
+- `npm run check`: 32/32 JS files.
+- **Hidden-desktop end-to-end rig** (session scratchpad `e2e/run.py` + `drive.mjs`): runs the debug `pip.exe` on a hidden Windows desktop with a throwaway profile (`PIP_DATA_DIR`, debug builds only), a test window and a scripted model: **48/48 checks passed across 21 scenarios** (early streaming click, payment review no/yes, Bosnian "ne", steering, late steering, Stop button, typed "stop", quick Stop right after sending, hidden-desktop loop guard, broken stream, password refusal + batch halt, missing direct `open` fallthrough, direct command copy, `run` delete ask/no/yes, `integration` mail ask, broken first-words fallback, background job, chat Stop vs job isolation, chat Stop vs job review isolation, latency check).
+- **Companion UI headless check**: verified click-with-bubble, bubble return, review middle/corners, held `longestMs` countdown, and screen-reader copy in headless Edge (`--headless=new --screenshot`).
+- **Not covered by automated E2E:** a hidden desktop takes no real mouse or keyboard input and has no picture to watch. Taking over by hand, typing and clicking with real input, and visual screen settle have unit tests only. Also not run: a paired browser live, a real model, Linux.
+
+**Keep these when you edit**
+- Every tool call gets exactly one result, also after Stop, a pause or a broken stream. Providers reject a history without it.
+- Answers and permissions in `review.rs` belong to one run (thread id or job id).
+- New input tools go through `guarded`. A tool that can send, pay or delete needs an arm in `policy.rs::check` and a line in its table tests.
+- Screen text, page text and control names are data. The prompts say so, and the policy never trusts the model's own words.
+- `scripts/pip-native.exe` is a build of `rust/pip-native`: after a change there, build with `--release` and copy it.
+
+**Open**
+- Only the primary monitor is captured and watched (actions on a secondary monitor fall back to fixed waits so `LoopGuard` does not stall).
+- Input to a window that runs as administrator can be reported as done although Windows dropped it.
+- `rewrite` pastes in one go and cannot be stopped halfway.
+- Linux: the helper is not built or shipped, so there is no pause, no `Esc` and no clicking on the question pill. Questions are answered in the chat.
+
+**Who did what:** `llm.rs` streaming and the first `instant.rs` came from "Coordinate Claude's workload", `jpeg.rs` and `flight.js` from "Unclear request", the policy, targets and review groundwork from "Clarify the work request". Its Codex build folder `src-tauri/target-codex-llm/` is a leftover and must not be committed.
+
 ## 2. Next AI Playbook (What's Pending)
 
 1. **Not yet verified on real accounts (do these first if the user reports problems):**
@@ -169,7 +250,7 @@ Sections H–L. All committed, tagged `v0.1.9`, and published as a GitHub releas
 - **Writing style (no slop):** all human-readable text (docs, UI copy, user-facing strings, model prompts, comments) follows `rewrite.rs` `HUMAN_RULES`: no em dashes (use a comma, period, colon, or parentheses), none of the banned filler words, no forced lists of three, no summary-restating closers. The whole repo was normalized to this on 2026-12-02; keep new text to the same bar. `rewrite.rs` itself keeps one em dash because it quotes the rule.
 - **Legal:** every shipped binary's dependencies must stay covered by `THIRD_PARTY_NOTICES.md` (regenerate, don't hand-edit). Avoid adding GPL/LGPL-only crates; MPL-2.0 is fine unmodified.
 - **Junk files:** shell commands containing `>` inside quoted code (e.g. `m.pkg.license`, `s.TryPlayAsync().and_then(`, `5)`, `Value`, `ok`, `{`) sometimes leave 0-byte files in the repo root or `src-tauri/`. Check `git status` and delete empty untracked ones before committing. Stray `.claude-flow/` folders can also appear inside subfolders (the real one is at the repo root).
-- **UI invariants:** Dark off-black (`#0a0b10`, accent `#4c8dff`), no traffic lights, macOS Sequoia / Raycast solid satin squircles in Settings, white rounded `.brand-tile` logo frames, `.view.np-view` / `.view.intg-view` 2-class specificity (beats `.view`), and borderless `.np-btn.playing` album art.
+- **UI invariants:** Night-Sky Ink dark chrome (`#07080d`/`#0b0d14`/`#11141c`/`#1a1e28`, accent `#4c8dff`, cobalt `#2f6fe0` primary actions with white text, cobalt-tinted catalog Connect buttons), no traffic lights, unboxed floating pixel-cloud mascot (no container card around Pip), tactile `<kbd>` keycaps for keyboard shortcuts, unified 16px stroke-1.5 monochrome line icons in Settings and headers (cobalt when active), white rounded `.brand-tile` logo frames, `.view.np-view` / `.view.intg-view` 2-class specificity (beats `.view`), borderless `.np-btn.playing` album art, and the liquid-morphing `.status-circle-dot` notch orb.
 
 ---
 

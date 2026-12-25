@@ -31,7 +31,7 @@ pub fn run() {
                 let _ = io::stdin().read_to_string(&mut buf);
                 buf
             });
-            println!("{}", run_input(&payload));
+            println!("{}", input_reply(&payload));
         }
         "--locate" => println!("{}", locate(args.get(2).map(|s| s.as_str()).unwrap_or(""))),
         "--sysinfo" => println!("{}", sysinfo_json()),
@@ -74,10 +74,10 @@ fn run_daemon() {
                 let q = extract_json_string(trimmed, "query").unwrap_or_default();
                 format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&locate(&q)))
             }
-            "input" => {
-                let _ = run_input(trimmed);
-                format!("{{\"id\":{},\"ok\":true}}", id)
-            }
+            "input" => match run_input(trimmed) {
+                Ok(()) => format!("{{\"id\":{},\"ok\":true}}", id),
+                Err(e) => failure(id, e.code, &e.message),
+            },
             "dictate" => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, dictate(trimmed)),
             "sysinfo" => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, sysinfo_json()),
             "vocab" => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, vocab_json()),
@@ -106,11 +106,22 @@ fn run_daemon() {
                 }
             }
             "ui_list" | "ui_click" => format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&ui_unsupported())),
+            "ui_act" => format!("{{\"id\":{},\"ok\":true,\"data\":{{\"ok\":false,\"code\":\"NO_UIA\",\"error\":\"UIA unsupported on linux\"}}}}", id),
+            "ui_som" | "ui_focused" | "ui_at_point" | "text_at" | "ui_find" | "text_find" | "notepad_focus" => {
+                failure(id, "UNSUPPORTED", &ui_unsupported())
+            }
+            // An empty list would mean that no password manager is on screen.
+            "vault_rects" => failure(id, "UNSUPPORTED", "pip cannot find password manager windows on Linux"),
+            "ocr_region" => failure(id, "UNSUPPORTED", "pip cannot read a part of the screen on Linux"),
             _ => format!("{{\"id\":{},\"ok\":false,\"error\":\"Unknown command\"}}", id),
         };
         let _ = writeln!(stdout, "{}", response);
         let _ = stdout.flush();
     }
+}
+
+fn failure(id: i64, code: &str, message: &str) -> String {
+    format!("{{\"id\":{},\"ok\":false,\"code\":\"{}\",\"error\":\"{}\"}}", id, code, json_escape(message))
 }
 
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
@@ -151,21 +162,29 @@ fn foreground_json() -> String {
     format!("{{\"title\":\"{}\",\"process\":\"{}\",\"pid\":{}}}", json_escape(&title), json_escape(&process), pid_num)
 }
 
+/// Process id and title from a line of `wmctrl -lp`: window, desktop, process,
+/// computer, title. Several spaces can stand between two of them.
+fn window_line(line: &str) -> Option<(&str, &str)> {
+    let mut rest = line;
+    let mut fields = [""; 4];
+    for field in &mut fields {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        (*field, rest) = rest.split_at(end);
+    }
+    let title = rest.trim();
+    (!title.is_empty()).then_some((fields[2], title))
+}
+
 fn list_windows() -> Vec<String> {
     let mut out = Vec::new();
     if let Some(text) = command_output("wmctrl", &["-lp"]) {
         for line in text.lines() {
-            let parts: Vec<&str> = line.splitn(5, char::is_whitespace).filter(|s| !s.is_empty()).collect();
-            if parts.len() < 5 {
+            let Some((pid, title)) = window_line(line) else {
                 continue;
-            }
-            let pid = parts[2];
-            let title = parts[4].trim();
+            };
             let process = process_for_pid(pid);
             let name = if process.is_empty() { "app".to_string() } else { process };
-            if title.is_empty() {
-                continue;
-            }
             out.push(format!("{}: {}", name, title));
         }
     }
@@ -181,13 +200,31 @@ fn focus(query: &str) -> String {
         if let Some(id) = found.lines().next() {
             let id = id.trim();
             if !id.is_empty() {
-                let _ = Command::new("xdotool").args(["windowactivate", id]).status();
+                if let Err(e) = xdotool(&["windowactivate", id]) {
+                    return format!("error: {}", e.message);
+                }
                 let title = command_output("xdotool", &["getwindowname", id]).unwrap_or_default().trim().to_string();
                 return format!("focused {}", if title.is_empty() { q.to_string() } else { title });
             }
         }
     }
     format!("error: no window matching '{}'", q)
+}
+
+/// Runs a launcher. It says by its exit code whether it found something to
+/// start, so one that ended with an error did not open anything.
+fn started(program: &str, arg: &str) -> bool {
+    let Ok(mut child) = Command::new(program).arg(arg).spawn() else {
+        return false;
+    };
+    for _ in 0..30 {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 fn open_target(target: &str) -> String {
@@ -197,25 +234,25 @@ fn open_target(target: &str) -> String {
     }
     let looks_like_uri = t.contains("://") || t.starts_with('/') || t.starts_with('~') || t.starts_with("www.");
     if looks_like_uri {
-        if Command::new("xdg-open").arg(t).spawn().is_ok() {
+        if started("xdg-open", t) {
             return format!("opened {}", t);
         }
     }
     let slug = t.to_lowercase().replace(' ', "-");
     for candidate in [slug.clone(), format!("org.{}.desktop", slug)] {
-        if Command::new("gtk-launch").arg(&candidate).spawn().is_ok() {
+        if started("gtk-launch", &candidate) {
             return format!("launched {}", t);
         }
     }
     if let Some(desktop) = find_desktop_file(t) {
-        if Command::new("gtk-launch").arg(&desktop).spawn().is_ok() {
+        if started("gtk-launch", &desktop) {
             return format!("launched {}", t);
         }
     }
     if Command::new(t).spawn().is_ok() {
         return format!("launched {}", t);
     }
-    if Command::new("xdg-open").arg(t).spawn().is_ok() {
+    if started("xdg-open", t) {
         return format!("opened {}", t);
     }
     format!("error: couldn't open '{}'", t)
@@ -254,73 +291,200 @@ fn find_desktop_file(name: &str) -> Option<String> {
     None
 }
 
-fn run_input(raw: &str) -> String {
+/// Why an input was not carried out. The app decides by the code.
+#[derive(Debug, PartialEq, Eq)]
+struct InputError {
+    code: &'static str,
+    message: String,
+}
+
+fn input_error(code: &'static str, message: &str) -> InputError {
+    InputError { code, message: message.to_string() }
+}
+
+/// Runs xdotool and believes only its exit code.
+fn xdotool(args: &[&str]) -> Result<(), InputError> {
+    match Command::new("xdotool").args(args).status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err(input_error("INPUT_BLOCKED", "xdotool could not send the input")),
+        Err(_) => Err(input_error("UNSUPPORTED", "Mouse and keyboard control needs xdotool, which is not installed")),
+    }
+}
+
+/// xdotool reports success under Wayland although other windows never see it.
+fn can_send_input() -> Result<(), InputError> {
+    let wayland = env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland"))
+        || env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty());
+    if wayland {
+        return Err(input_error("UNSUPPORTED", "Mouse and keyboard control does not work under Wayland, only under X11"));
+    }
+    Ok(())
+}
+
+fn input_reply(raw: &str) -> String {
+    match run_input(raw) {
+        Ok(()) => "{\"ok\":true}".to_string(),
+        Err(e) => format!("{{\"ok\":false,\"code\":\"{}\",\"error\":\"{}\"}}", e.code, json_escape(&e.message)),
+    }
+}
+
+fn move_pointer(x: i64, y: i64) -> Result<(), InputError> {
+    xdotool(&["mousemove", "--", &x.to_string(), &y.to_string()])
+}
+
+/// Button number and number of clicks.
+fn click_kind(button: &str) -> (&'static str, &'static str) {
+    match button {
+        "right" => ("3", "1"),
+        "middle" => ("2", "1"),
+        "double" => ("1", "2"),
+        "triple" => ("1", "3"),
+        _ => ("1", "1"),
+    }
+}
+
+fn click(x: i64, y: i64, button: &str, mods: &[String]) -> Result<(), InputError> {
+    let (code, times) = click_kind(button);
+    move_pointer(x, y)?;
+    let mut result = Ok(());
+    for key in mods {
+        result = result.and_then(|_| xdotool(&["keydown", key]));
+    }
+    result = result.and_then(|_| xdotool(&["click", "--repeat", times, "--delay", "60", code]));
+    // Also after a failure: a key left down would change what the user types.
+    for key in mods.iter().rev() {
+        result = result.and(xdotool(&["keyup", key]));
+    }
+    result
+}
+
+fn drag(from: (i64, i64), to: (i64, i64)) -> Result<(), InputError> {
+    move_pointer(from.0, from.1)?;
+    let mut result = xdotool(&["mousedown", "1"]);
+    for step in 1..=14 {
+        thread::sleep(Duration::from_millis(12));
+        let at = (from.0 + (to.0 - from.0) * step / 14, from.1 + (to.1 - from.1) * step / 14);
+        result = result.and_then(|_| move_pointer(at.0, at.1));
+    }
+    result.and(xdotool(&["mouseup", "1"]))
+}
+
+fn run_input(raw: &str) -> Result<(), InputError> {
     let action = extract_json_string(raw, "action").unwrap_or_default();
     let x = extract_json_i64(raw, "x").unwrap_or(0);
     let y = extract_json_i64(raw, "y").unwrap_or(0);
+    let text = |key: &str| extract_json_string(raw, key).unwrap_or_default();
     match action.as_str() {
         "move" => {
-            let _ = Command::new("xdotool").args(["mousemove", &x.to_string(), &y.to_string()]).status();
+            can_send_input()?;
+            move_pointer(x, y)
         }
         "click" => {
-            let button = extract_json_string(raw, "button").unwrap_or_else(|| "left".to_string());
-            let _ = Command::new("xdotool").args(["mousemove", &x.to_string(), &y.to_string()]).status();
-            let code = match button.as_str() {
-                "right" => "3",
-                _ => "1",
-            };
-            if button == "double" {
-                let _ = Command::new("xdotool").args(["click", "--repeat", "2", code]).status();
-            } else {
-                let _ = Command::new("xdotool").args(["click", code]).status();
-            }
+            let mods = click_modifiers(&text("modifiers"))?;
+            can_send_input()?;
+            click(x, y, &text("button"), &mods)
         }
         "scroll" => {
             let delta = extract_json_i64(raw, "delta").unwrap_or(-3);
-            let _ = Command::new("xdotool").args(["mousemove", &x.to_string(), &y.to_string()]).status();
             let code = if delta < 0 { "5" } else { "4" };
-            let times = delta.unsigned_abs().min(20).to_string();
-            let _ = Command::new("xdotool").args(["click", "--repeat", &times, code]).status();
+            let times = delta.unsigned_abs().min(20);
+            can_send_input()?;
+            move_pointer(x, y)?;
+            if times == 0 {
+                return Ok(());
+            }
+            xdotool(&["click", "--repeat", &times.to_string(), code])
+        }
+        "drag" => {
+            let at = |key: &str, or: i64| extract_json_i64(raw, key).unwrap_or(or);
+            can_send_input()?;
+            drag((at("fromX", x), at("fromY", y)), (at("toX", x), at("toY", y)))
         }
         "type" => {
-            let text = extract_json_string(raw, "text").unwrap_or_default();
-            let _ = Command::new("xdotool").args(["type", "--clearmodifiers", "--", &text]).status();
+            can_send_input()?;
+            xdotool(&["type", "--clearmodifiers", "--", &text("text")])
         }
         "key" => {
-            let key = extract_json_string(raw, "key").unwrap_or_default();
-            let combo = translate_key(&key);
-            let _ = Command::new("xdotool").args(["key", "--clearmodifiers", &combo]).status();
+            let combo = translate_key(&text("key"))?;
+            can_send_input()?;
+            xdotool(&["key", "--clearmodifiers", &combo])
         }
-        _ => {}
+        other => Err(input_error("BAD_ACTION", &format!("\"{}\" is not an input action", other))),
     }
-    "{\"ok\":true}".to_string()
 }
 
-fn translate_key(key: &str) -> String {
-    key.split('+')
-        .map(|part| match part.to_lowercase().as_str() {
-            "ctrl" | "control" => "ctrl".to_string(),
-            "alt" => "alt".to_string(),
-            "shift" => "shift".to_string(),
-            "win" | "super" | "meta" => "super".to_string(),
-            "esc" | "escape" => "Escape".to_string(),
-            "enter" | "return" => "Return".to_string(),
-            "tab" => "Tab".to_string(),
-            "space" => "space".to_string(),
-            "backspace" => "BackSpace".to_string(),
-            "delete" | "del" => "Delete".to_string(),
-            "up" => "Up".to_string(),
-            "down" => "Down".to_string(),
-            "left" => "Left".to_string(),
-            "right" => "Right".to_string(),
-            "home" => "Home".to_string(),
-            "end" => "End".to_string(),
-            "pageup" | "pgup" => "Prior".to_string(),
-            "pagedown" | "pgdn" => "Next".to_string(),
-            other => other.to_string(),
+/// The name X11 has for a key.
+fn key_name(part: &str) -> Option<String> {
+    let lower = part.trim().to_lowercase();
+    let known = match lower.as_str() {
+        "ctrl" | "control" => "ctrl",
+        "alt" => "alt",
+        "shift" => "shift",
+        "win" | "super" | "meta" => "super",
+        "esc" | "escape" => "Escape",
+        "enter" | "return" => "Return",
+        "tab" => "Tab",
+        "space" => "space",
+        "backspace" => "BackSpace",
+        "delete" | "del" => "Delete",
+        "insert" | "ins" => "Insert",
+        "up" => "Up",
+        "down" => "Down",
+        "left" => "Left",
+        "right" => "Right",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "pgup" => "Prior",
+        "pagedown" | "pgdn" => "Next",
+        "plus" => "plus",
+        "minus" | "-" => "minus",
+        "=" => "equal",
+        "[" => "bracketleft",
+        "]" => "bracketright",
+        "'" => "apostrophe",
+        ";" => "semicolon",
+        "\\" => "backslash",
+        "," => "comma",
+        "/" => "slash",
+        "." => "period",
+        "`" => "grave",
+        "?" => "question",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return Some(known.to_string());
+    }
+    let function_key = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n));
+    if function_key {
+        return Some(lower.to_uppercase());
+    }
+    (lower.len() == 1 && lower.as_bytes()[0].is_ascii_alphanumeric()).then_some(lower)
+}
+
+fn translate_key(key: &str) -> Result<String, InputError> {
+    let raw = key.trim();
+    // "ctrl++" is Ctrl and the plus key.
+    let spelled = match raw.strip_suffix('+') {
+        Some("") => "plus".to_string(),
+        Some(rest) if rest.ends_with('+') => format!("{}plus", rest),
+        _ => raw.to_string(),
+    };
+    let names: Option<Vec<String>> = spelled.split('+').map(key_name).collect();
+    names
+        .map(|n| n.join("+"))
+        .ok_or_else(|| input_error("BAD_KEY", &format!("\"{}\" is not a key pip can press", raw)))
+}
+
+/// The modifiers of a click, such as "ctrl" or "ctrl, shift".
+fn click_modifiers(raw: &str) -> Result<Vec<String>, InputError> {
+    raw.split([',', ' ', '|', '+'])
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            key_name(p)
+                .filter(|n| matches!(n.as_str(), "ctrl" | "alt" | "shift" | "super"))
+                .ok_or_else(|| input_error("BAD_KEY", &format!("\"{}\" is not a modifier key", p)))
         })
-        .collect::<Vec<_>>()
-        .join("+")
+        .collect()
 }
 
 fn dictate(raw: &str) -> String {
@@ -328,10 +492,13 @@ fn dictate(raw: &str) -> String {
     if text.is_empty() {
         return "{\"ok\":false,\"message\":\"nothing to type\"}".to_string();
     }
-    let status = Command::new("xdotool").args(["type", "--clearmodifiers", "--", &text]).status();
-    match status {
-        Ok(s) if s.success() => format!("{{\"ok\":true,\"characters\":{}}}", text.chars().count()),
-        _ => "{\"ok\":false,\"message\":\"xdotool not available\",\"error\":\"xdotool\"}".to_string(),
+    match can_send_input().and_then(|_| xdotool(&["type", "--clearmodifiers", "--", &text])) {
+        Ok(()) => format!("{{\"ok\":true,\"characters\":{}}}", text.chars().count()),
+        Err(e) => format!(
+            "{{\"ok\":false,\"code\":\"{}\",\"message\":\"{m}\",\"error\":\"{m}\"}}",
+            e.code,
+            m = json_escape(&e.message)
+        ),
     }
 }
 
@@ -665,12 +832,10 @@ fn click_text(text: &str, nth: i64, button: &str, double: bool) -> Option<String
     let pool: Vec<&Hit> = hits.iter().filter(|h| h.s == best).collect();
     let n = (nth.max(1) as usize).min(pool.len());
     let hit = pool[n - 1];
-    let _ = Command::new("xdotool").args(["mousemove", &(hit.x.round() as i64).to_string(), &(hit.y.round() as i64).to_string()]).status();
-    let code = if button == "right" { "3" } else { "1" };
-    if double {
-        let _ = Command::new("xdotool").args(["click", "--repeat", "2", code]).status();
-    } else {
-        let _ = Command::new("xdotool").args(["click", code]).status();
+    let button = if double { "double" } else { button };
+    let clicked = can_send_input().and_then(|_| click(hit.x.round() as i64, hit.y.round() as i64, button, &[]));
+    if let Err(e) = clicked {
+        return Some(format!("error: {}", e.message));
     }
     let kind = ["exact", "starts with", "contains"][hit.s.min(2) as usize];
     let mut msg = format!("clicked '{}' ({} match) at ({:.3}, {:.3})", hit.t, kind, hit.x / w as f64, hit.y / h as f64);
@@ -696,12 +861,20 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn extract_json_string(raw: &str, key: &str) -> Option<String> {
+/// The text right after `"key":`. Looks at keys only, so a value that happens
+/// to read "text" is not mistaken for the key.
+fn json_after_key<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("\"{}\"", key);
-    let start = raw.find(&needle)? + needle.len();
-    let rest = &raw[start..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    raw.match_indices(&needle).find_map(|(at, _)| {
+        raw[at + needle.len()..]
+            .trim_start()
+            .strip_prefix(':')
+            .map(str::trim_start)
+    })
+}
+
+fn extract_json_string(raw: &str, key: &str) -> Option<String> {
+    let after = json_after_key(raw, key)?;
     if !after.starts_with('"') {
         return None;
     }
@@ -728,11 +901,49 @@ fn extract_json_string(raw: &str, key: &str) -> Option<String> {
 }
 
 fn extract_json_i64(raw: &str, key: &str) -> Option<i64> {
-    let needle = format!("\"{}\"", key);
-    let start = raw.find(&needle)? + needle.len();
-    let rest = &raw[start..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
+    let after = json_after_key(raw, key)?;
     let end = after.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(after.len());
     after[..end].parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_lines_survive_padding_and_spaces_in_titles() {
+        assert_eq!(window_line("0x02c00003  0 1234   host Some  Title - App"), Some(("1234", "Some  Title - App")));
+        assert_eq!(window_line("0x02c00003 -1 7      my-pc Panel"), Some(("7", "Panel")));
+        assert_eq!(window_line("0x02c00003  0 1234   host "), None);
+        assert_eq!(window_line("0x02c00003  0 1234   host"), None);
+        assert_eq!(window_line(""), None);
+    }
+
+    #[test]
+    fn keys_get_their_x11_names_or_an_error() {
+        assert_eq!(translate_key("Ctrl+Shift+T").as_deref(), Ok("ctrl+shift+t"));
+        assert_eq!(translate_key("ctrl++").as_deref(), Ok("ctrl+plus"));
+        assert_eq!(translate_key("+").as_deref(), Ok("plus"));
+        assert_eq!(translate_key("alt+f4").as_deref(), Ok("alt+F4"));
+        assert_eq!(translate_key("/").as_deref(), Ok("slash"));
+        for bad in ["win+printscreen", "", "ctrl+", "f99"] {
+            assert_eq!(translate_key(bad).map_err(|e| e.code), Err("BAD_KEY"), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn clicks_keep_their_button_count_and_modifiers() {
+        assert_eq!(click_kind("triple"), ("1", "3"));
+        assert_eq!(click_kind("middle"), ("2", "1"));
+        assert_eq!(click_modifiers("ctrl, shift"), Ok(vec!["ctrl".into(), "shift".into()]));
+        assert_eq!(click_modifiers(""), Ok(vec![]));
+        assert_eq!(click_modifiers("ctrl+a").map_err(|e| e.code), Err("BAD_KEY"));
+    }
+
+    #[test]
+    fn what_cannot_be_done_is_not_reported_as_done() {
+        assert!(input_reply(r#"{"action":"teleport"}"#).contains("\"code\":\"BAD_ACTION\""));
+        assert!(input_reply(r#"{"action":"key","key":"banana"}"#).contains("\"code\":\"BAD_KEY\""));
+        assert_eq!(failure(3, "UNSUPPORTED", "a \"b\""), r#"{"id":3,"ok":false,"code":"UNSUPPORTED","error":"a \"b\""}"#);
+    }
 }

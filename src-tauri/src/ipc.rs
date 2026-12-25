@@ -1681,6 +1681,47 @@ pub fn chat_cancel(payload: Value, app: AppHandle) -> R {
     Ok(json!(true))
 }
 
+/// Adds to the request pip is working on. False when that thread is not running.
+#[tauri::command]
+pub fn chat_steer(payload: Value) -> R {
+    let get = |k: &str| payload.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    Ok(json!(crate::chat::steer(get("threadId"), get("text"))))
+}
+
+/// The answer to the open question: `{id, yes, all}`.
+#[tauri::command]
+pub fn review_answer(payload: Value) -> R {
+    let on = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let id = payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+    Ok(json!(crate::review::answer(id, on("yes"), on("all"))))
+}
+
+/// Where the question is drawn, in CSS pixels of the overlay, or null.
+#[tauri::command]
+pub fn review_area(payload: Value, app: AppHandle) -> R {
+    let get = |k: &str| payload.get(k).and_then(|v| v.as_f64());
+    let area = match (get("x"), get("y"), get("w"), get("h")) {
+        (Some(x), Some(y), Some(w), Some(h)) => Some((x, y, w, h)),
+        _ => None,
+    };
+    crate::review::set_area(&app, area);
+    Ok(Value::Null)
+}
+
+/// The pointer is on the question or has left it: `{id, on}`. Answers with the
+/// question and the time it has left.
+#[tauri::command]
+pub fn review_hover(payload: Value) -> R {
+    let id = payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+    let on = payload.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+    Ok(crate::review::hover(id, on).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub fn review_current() -> R {
+    Ok(crate::review::current().unwrap_or(Value::Null))
+}
+
 #[tauri::command]
 pub async fn stt_transcribe(payload: Value, state: State<'_, AppState>) -> R {
     let cfg = state.config.lock().raw();

@@ -4,29 +4,41 @@ mod attachments;
 mod audio;
 mod body;
 mod browser_bridge;
+mod browser_tool;
 mod chat;
+mod computer;
 mod db;
 mod debug_log;
 mod dev;
 mod desktop;
 mod game;
 mod game_knowledge;
+mod geo;
+mod geo_map;
+mod instant;
 mod integrations;
 mod ipc;
+mod jpeg;
 mod llm;
+mod loop_guard;
 mod office;
 mod rewrite;
 mod ollama;
+mod pointer;
 mod policy;
 mod presence;
 mod providers;
+mod review;
 mod routines;
 mod runtime;
+mod screen_watch;
 mod skills;
 mod spotify;
 mod spotify_headless;
 mod state;
 mod store;
+mod takeover;
+mod targets;
 mod tools;
 mod tts;
 mod voice_input;
@@ -34,6 +46,11 @@ mod windows;
 
 use state::AppState;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[used]
+#[link_section = ".drectve"]
+static TEST_COMMON_CONTROLS_MANIFEST: [u8; 168] = *b" \"/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\" ";
 
 const SHIM: &str = include_str!("../shim/pip-shim.js");
 
@@ -44,11 +61,21 @@ pub fn elapsed_ms() -> u128 {
     BOOT_START.elapsed().as_millis()
 }
 
-fn user_data_dir() -> std::path::PathBuf {
+/// A separate profile for test runs, so they never touch the user's settings,
+/// browser pairing or voice runtime. Debug builds only.
+fn test_profile() -> Option<std::path::PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var_os("PIP_DATA_DIR").filter(|dir| !dir.is_empty()).map(Into::into)
+}
 
-    let dir = dirs::config_dir()
-        .map(|p| p.join("pip"))
-        .unwrap_or_else(|| std::env::temp_dir().join("pip"));
+fn user_data_dir() -> std::path::PathBuf {
+    let dir = test_profile().unwrap_or_else(|| {
+        dirs::config_dir()
+            .map(|p| p.join("pip"))
+            .unwrap_or_else(|| std::env::temp_dir().join("pip"))
+    });
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -69,6 +96,8 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
         .maximizable(false)
         .visible(false)
         .focused(false)
+        // A click on the question must leave the keyboard with the app pip works in.
+        .focusable(label != "companion")
         .additional_browser_args("--renderer-process-limit=1 --process-per-site --js-flags=--max-old-space-size=64 --enable-features=TrimOnMemoryPressure,QuickIntensiveWakeUpThrottlingAfterLoading --disable-features=msSmartScreenProtection,Translate,MediaRouter,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-breakpad --disk-cache-size=10485760")
         .initialization_script(SHIM);
     if let Some(ic) = app.default_window_icon() {
@@ -92,7 +121,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
-    {
+    if test_profile().is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             crate::windows::open_island(app);
         }));
@@ -129,7 +158,8 @@ pub fn run() {
             }
 
             runtime::start(&handle);
-            if !smoke_mode {
+            if !smoke_mode && test_profile().is_none() {
+                browser_bridge::start(handle.clone(), user_data_dir());
                 spotify::warm_up(&handle);
             }
 
@@ -173,7 +203,9 @@ pub fn run() {
                 });
             }
 
-            audio::start_sidecars(handle.clone());
+            if test_profile().is_none() {
+                audio::start_sidecars(handle.clone());
+            }
 
             routines::start_scheduler(handle.clone());
 
@@ -303,6 +335,11 @@ pub fn run() {
             ipc::voice_level,
             ipc::chat_send,
             ipc::chat_cancel,
+            ipc::chat_steer,
+            ipc::review_answer,
+            ipc::review_area,
+            ipc::review_hover,
+            ipc::review_current,
 
             ipc::body_get,
             ipc::audio_status,

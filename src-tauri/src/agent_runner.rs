@@ -1,11 +1,11 @@
 use crate::body;
+use crate::computer::{self, Answer, Due, End, OnScreen, Queue, Run};
 use crate::db::{now, uid};
 use crate::desktop;
 use crate::llm;
 use crate::providers;
 use crate::state::AppState;
 use crate::tools;
-use crate::windows;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -112,6 +112,15 @@ pub fn list_agents() -> Value {
         })
         .collect();
     Value::Array(list)
+}
+
+/// A job that was stopped is off the list at once, while its last call still runs.
+pub fn is_cancelled(id: &str) -> bool {
+    ACTIVE_TASKS
+        .lock()
+        .get(id)
+        .map(|task| task.cancel.load(Ordering::Relaxed))
+        .unwrap_or(true)
 }
 
 fn update_active_say(app: &AppHandle, id: &str, state: &str, say: &str) {
@@ -275,6 +284,8 @@ pub async fn start_job(
             json!({ "id": task_id, "thread_id": tid, "prompt": prompt_clean, "status": "running", "details": details }),
         );
 
+        let kit = tools::Kit::new(&prompt_clean, true);
+        let need = if crate::geo::is_place_game(&prompt_clean) { providers::Need::Places } else { providers::Need::Screen };
         let mut active_prov = prov_id.clone();
         let mut active_model = prov_model.clone();
         let mut active_prov_name = prov_name.clone();
@@ -340,6 +351,8 @@ pub async fn start_job(
         let mut notes: Vec<Value> = Vec::new();
         let mut artifacts: Vec<Value> = Vec::new();
         let mut tool_count: usize = 0;
+        // Set when the job ends before its plan is done. The last note says why.
+        let mut gave_up = false;
 
         for (step_idx, step_title) in plan.iter().enumerate() {
             while paused.load(Ordering::Relaxed) {
@@ -395,6 +408,10 @@ pub async fn start_job(
                 tools::EXTRA_TOOLS,
                 desktop::sysinfo_prompt_block(&cfg)
             );
+            if crate::geo::is_place_game(&prompt_clean) {
+                sys_native.push_str(crate::geo::PLAY_PROMPT);
+                sys_fenced.push_str(crate::geo::PLAY_PROMPT);
+            }
             sys_native.push_str(&crate::skills::prompt());
             sys_fenced.push_str(&crate::skills::prompt());
             let intg_block = crate::integrations::prompt_block(&app_handle);
@@ -416,14 +433,33 @@ pub async fn start_job(
             ];
             let mut step_final = String::new();
             let mut nudges = 0;
-            let mut seen_step_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut broken_answers = 0;
+            let mut computer_run = Run::job(cancel.clone());
+            let announce = |action: &str, provider: &str| {
+                update_active_say(&app_handle, &task_id, "working", action);
+                let _ = app_handle.emit_to(
+                    "companion",
+                    "agent:step",
+                    json!({
+                        "taskId": task_id,
+                        "usingComputer": tools::is_desktop_tool(action),
+                        "name": title,
+                        "mascotName": mascot_name,
+                        "providerName": provider,
+                        "blobColor": blob_color,
+                        "color": hex,
+                        "say": action,
+                        "x": zx,
+                        "y": zy
+                    }),
+                );
+            };
 
-            for _round in 0..8 {
+            for _round in 0..14 {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let mut text = String::new();
-                let mut native_calls: Vec<llm::ToolCall> = Vec::new();
+                computer::forget_old_looks(&mut step_msgs);
 
                 let mut try_cands: Vec<(String, Option<String>)> = vec![(active_prov.clone(), active_model.clone())];
                 for cand in &job_cands {
@@ -432,44 +468,78 @@ pub async fn start_job(
                     }
                 }
 
+                let mut answer: Option<Answer> = None;
                 if use_native {
-                    let mut got_turn = false;
+                    let has_images = step_msgs.iter().any(computer::has_image);
+                    if has_images {
+                        try_cands = providers::order_for_pictures(&cfg, try_cands, need);
+                    }
                     let mut all_no_tools = true;
                     let mut last_err = String::new();
-                    for (cid, cmodel) in &try_cands {
-                        match llm::stream_chat_tools(
-                            &cfg,
-                            &step_msgs,
-                            cmodel.as_deref(),
-                            Some(cid.as_str()),
-                            true,
-                            &cancel,
-                            &mut |_| {},
-                        )
-                        .await
-                        {
-                            Ok(turn) => {
-                                active_prov = cid.clone();
-                                active_model = cmodel.clone();
-                                active_prov_name = providers::by_id(&active_prov).map(|p| p.name.to_string()).unwrap_or_else(|| active_prov.clone());
-                                details["activeProviderName"] = json!(&active_prov_name);
-                                text = turn.text;
-                                native_calls = turn.calls;
-                                got_turn = true;
-                                break;
+                    'tries: for text_only in [false, true] {
+                        if text_only && !has_images {
+                            break;
+                        }
+                        let plain = text_only.then(|| computer::without_images(&step_msgs));
+                        for (cid, cmodel) in &try_cands {
+                            if cancel.load(Ordering::Relaxed) {
+                                break 'tries;
                             }
-                            Err(e) => {
-                                if !e.starts_with("NO_TOOLS:") {
-                                    all_no_tools = false;
+                            let provider = providers::by_id(cid).map(|p| p.name.to_string()).unwrap_or_else(|| cid.clone());
+                            // A job has no tools that only its loop can run.
+                            let queue = Queue::new(&[]);
+                            let said = Mutex::new(String::new());
+                            computer_run.begin();
+                            let result = {
+                                let mut on_delta = |d: &str| said.lock().push_str(d);
+                                let mut on_call = |call: &llm::ToolCall| queue.offer(call);
+                                let stream = llm::stream_chat_tools_live(
+                                    &cfg,
+                                    plain.as_deref().unwrap_or(&step_msgs),
+                                    cmodel.as_deref(),
+                                    Some(cid.as_str()),
+                                    &kit,
+                                    &cancel,
+                                    &mut on_delta,
+                                    &mut on_call,
+                                );
+                                let mut starting = |call: &llm::ToolCall| announce(&call.name, &provider);
+                                let mut hands = OnScreen {
+                                    run: &mut computer_run,
+                                    app: &app_handle,
+                                    thread_id: Some(&tid),
+                                    task_id: Some(&task_id),
+                                    starting: &mut starting,
+                                };
+                                computer::follow(&queue, stream, &said, &mut hands).await
+                            };
+                            match result {
+                                Ok(got) => {
+                                    active_prov = cid.clone();
+                                    active_model = cmodel.clone();
+                                    active_prov_name = provider;
+                                    details["activeProviderName"] = json!(&active_prov_name);
+                                    answer = Some(got);
+                                    break 'tries;
                                 }
-                                last_err = e;
+                                Err(e) => {
+                                    if !e.starts_with("NO_TOOLS:") {
+                                        all_no_tools = false;
+                                    }
+                                    last_err = e;
+                                }
                             }
                         }
                     }
-                    if !got_turn {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if answer.is_none() {
                         if all_no_tools || last_err.starts_with("NO_TOOLS:") {
                             use_native = false;
-                            step_msgs = vec![json!({ "role": "system", "content": &sys_fenced }), user_init.clone()];
+                            // What ran so far stays known, or it would run again.
+                            step_msgs[0] = json!({ "role": "system", "content": &sys_fenced });
+                            step_msgs = computer::plain_talk(&step_msgs);
                         } else {
                             step_final = format!("Error: {}", last_err);
                             break;
@@ -477,39 +547,42 @@ pub async fn start_job(
                     }
                 }
 
-                let calls_val: Vec<Value> = if use_native {
-                    native_calls
-                        .iter()
-                        .take(8)
-                        .map(|c| {
-                            let mut obj = c.args.as_object().cloned().unwrap_or_default();
-                            obj.insert("tool".into(), json!(c.name));
-                            Value::Object(obj)
-                        })
-                        .collect()
-                } else {
+                let mut fenced_calls: Vec<Value> = Vec::new();
+                let mut fenced_text = String::new();
+                if !use_native {
+                    let mut last_err: Option<String> = None;
                     for (cid, cmodel) in &try_cands {
-                        text.clear();
-                        if llm::stream_chat(
+                        fenced_text.clear();
+                        last_err = llm::stream_chat(
                             &cfg,
                             &step_msgs,
                             cmodel.as_deref(),
                             Some(cid.as_str()),
                             &cancel,
-                            &mut |d| text.push_str(d),
+                            &mut |d| fenced_text.push_str(d),
                         )
                         .await
-                        .is_ok()
-                        {
+                        .err();
+                        if last_err.is_none() {
                             active_prov = cid.clone();
                             active_model = cmodel.clone();
                             break;
                         }
                     }
-                    tools::parse_pc(&text).1
-                };
+                    // Half an answer may hold half a call.
+                    if let Some(e) = last_err {
+                        step_final = format!("Error: {}", e);
+                        break;
+                    }
+                    fenced_calls = tools::parse_pc(&fenced_text).1;
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
 
-                if calls_val.is_empty() {
+                let no_calls = answer.as_ref().map(|a| a.turn.calls.is_empty()).unwrap_or(fenced_calls.is_empty());
+                if no_calls {
+                    let text = answer.map(|a| a.turn.text).unwrap_or(fenced_text);
                     let needs_t = details.get("requiresTools").and_then(|v| v.as_bool()).unwrap_or(false);
                     if needs_t && tool_count == 0 && nudges < 2 {
                         nudges += 1;
@@ -524,90 +597,111 @@ pub async fn start_job(
                     break;
                 }
 
-                if cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-
-                let action_sum = calls_val
-                    .first()
-                    .and_then(|c| c.get("tool").and_then(|v| v.as_str()))
-                    .unwrap_or("working");
-                update_active_say(&app_handle, &task_id, "working", action_sum);
-                let _ = app_handle.emit_to(
-                    "companion",
-                    "agent:step",
-                    json!({
-                        "taskId": task_id,
-                        "usingComputer": tools::is_desktop_tool(action_sum),
-                        "name": title,
-                        "mascotName": mascot_name,
-                        "providerName": active_prov_name,
-                        "blobColor": blob_color,
-                        "color": hex,
-                        "say": action_sum,
-                        "x": zx,
-                        "y": zy
-                    }),
-                );
-
-                let dup_flags: Vec<bool> = calls_val
-                    .iter()
-                    .take(8)
-                    .map(|c| {
-                        let tname = c.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-                        !matches!(tname, "screen" | "wait") && !seen_step_calls.insert(c.to_string())
-                    })
-                    .collect();
-
-                let batch = tools::execute_calls(&app_handle, &calls_val, Some(&tid), Some(&task_id)).await;
-                tool_count += batch
-                    .results
-                    .iter()
-                    .filter(|r| r.get("ok").and_then(|v| v.as_bool()) == Some(true))
-                    .count();
-                for a in batch.artifacts {
-                    artifacts.push(a);
-                }
-
-                if use_native {
-                    step_msgs.push(llm::assistant_tool_message(&text, &native_calls));
-                    for (idx, nc) in native_calls.iter().take(8).enumerate() {
-                        let r = batch.results.get(idx).cloned().unwrap_or(json!({ "ok": false }));
-                        let mut msg = r.to_string();
-                        if dup_flags.get(idx).copied().unwrap_or(false) {
-                            msg.push_str("\n[Hint: Identical tool call already ran in this step. Do not repeat it, try click_text, ui_click, screen, open, or move to the next step.]");
-                        }
-                        step_msgs.push(llm::tool_result_message(&nc.id, &msg));
-                    }
-                } else {
-                    let annotated: Vec<Value> = batch
-                        .results
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, r)| {
-                            if dup_flags.get(idx).copied().unwrap_or(false) {
-                                let mut obj = r.as_object().cloned().unwrap_or_default();
-                                obj.insert(
-                                    "hint".into(),
-                                    json!("Identical tool call already ran in this step. Do not repeat it; try click_text, ui_click, screen, open, or move on."),
-                                );
-                                Value::Object(obj)
-                            } else {
-                                r.clone()
+                let mut images: Vec<String> = Vec::new();
+                let mut broke = false;
+                if let Some(Answer { turn, ran, broke: error }) = answer {
+                    broke = error.is_some();
+                    let plan = computer::due(&turn.calls, &ran, broke, &["windows", "ui_list", "screen_text", "screen"]);
+                    let mut ran: Vec<Option<computer::Done>> = ran.into_iter().map(|r| Some(r.done)).collect();
+                    let mut results: Vec<Option<String>> = vec![None; turn.calls.len()];
+                    for (index, call) in turn.calls.iter().enumerate() {
+                        let done = match plan[index] {
+                            Due::Never(reason) => {
+                                results[index] = Some(computer::not_run(&call.name, reason).to_string());
+                                continue;
                             }
-                        })
-                        .collect();
-                    step_msgs.push(json!({ "role": "assistant", "content": text }));
+                            Due::Ran(at) => ran[at].take(),
+                            Due::Now => None,
+                        };
+                        let done = match done {
+                            Some(done) => done,
+                            None => {
+                                announce(&call.name, &active_prov_name);
+                                let last = || !turn.calls[index + 1..].iter().any(computer::is_action);
+                                computer_run.act(&app_handle, &computer::as_value(call), Some(&tid), Some(&task_id), &last).await
+                            }
+                        };
+                        tool_count += done.ok() as usize;
+                        results[index] = Some(done.receipt.to_string());
+                        artifacts.extend(done.artifacts);
+                        images.extend(done.images);
+                    }
+                    step_msgs.extend(computer::answer_messages(&turn, results));
+                } else {
+                    announce(fenced_calls[0].get("tool").and_then(|v| v.as_str()).unwrap_or("working"), &active_prov_name);
+                    let batch = computer_run.execute(&app_handle, &fenced_calls, Some(&tid), Some(&task_id)).await;
+                    tool_count += batch.results.iter().filter(|r| r.get("ok").and_then(|v| v.as_bool()) == Some(true)).count();
+                    artifacts.extend(batch.artifacts);
+                    step_msgs.push(json!({ "role": "assistant", "content": fenced_text }));
                     step_msgs.push(json!({
                         "role": "user",
-                        "content": format!("[Verified tool receipts]\n{}\nChoose next action or summarize the verified result.", serde_json::to_string(&annotated).unwrap_or_default())
+                        "content": format!("[Verified tool receipts]\n{}\nChoose next action or summarize the verified result.", serde_json::to_string(&batch.results).unwrap_or_default())
+                    }));
+                    images = batch.images;
+                }
+
+                match computer_run.ended().cloned() {
+                    None => {}
+                    Some(End::Cancelled) => break,
+                    Some(End::StillBusy) => {
+                        step_final = computer::STILL_BUSY_REPLY.to_string();
+                        gave_up = true;
+                        break;
+                    }
+                    Some(End::Stuck(why)) => {
+                        computer_run.close().await;
+                        let request = computer::last_request(&step_msgs, &why);
+                        for (cid, cmodel) in &try_cands {
+                            let mut told = String::new();
+                            let sent = llm::stream_chat(&cfg, &request, cmodel.as_deref(), Some(cid.as_str()), &cancel, &mut |d| told.push_str(d)).await;
+                            step_final = body::visible_text(&told, true).trim().to_string();
+                            if cancel.load(Ordering::Relaxed) || (sent.is_ok() && !step_final.is_empty()) {
+                                break;
+                            }
+                        }
+                        if step_final.is_empty() {
+                            step_final = format!("I got stuck at \"{}\": the same action kept having no effect.", step_title);
+                        }
+                        gave_up = true;
+                        break;
+                    }
+                }
+                if broke {
+                    broken_answers += 1;
+                    if broken_answers > 2 {
+                        step_final = format!("The model stopped answering during \"{}\".", step_title);
+                        gave_up = true;
+                        break;
+                    }
+                    step_msgs.push(json!({
+                        "role": "user",
+                        "content": "[Your last answer broke off because the connection failed. The results above are what ran. Go on from there and do not repeat what worked.]"
                     }));
                 }
-                if !batch.images.is_empty() {
-                    crate::chat::prune_images(&mut step_msgs, 0);
-                    step_msgs.push(crate::game::image_message(&batch.images, "[Images for the preceding verified tool receipts.]"));
+
+                if !images.is_empty() && use_native {
+                    step_msgs.push(crate::game::image_message(&images, "[Images for the preceding verified tool receipts.]"));
+                }
+                if computer_run.wants_look() {
+                    if let Some(look) = computer_run.look(&app_handle, false).await {
+                        let intro = "The screen after your actions. Check that they worked and go on with the remaining steps.";
+                        step_msgs.push(if use_native {
+                            computer::look_message(intro, &look)
+                        } else {
+                            // Without pictures: this path is for models that take text only.
+                            json!({ "role": "user", "content": computer::look_text(intro, &look) })
+                        });
+                    } else if matches!(computer_run.ended(), Some(End::StillBusy)) {
+                        step_final = computer::STILL_BUSY_REPLY.to_string();
+                        gave_up = true;
+                        break;
+                    }
+                } else {
+                    computer_run.close().await;
                 }
             }
+            drop(computer_run);
+            computer::calm(&app_handle);
 
             notes.push(json!({ "step": step_title, "result": step_final }));
             details["notes"] = json!(notes);
@@ -618,10 +712,14 @@ pub async fn start_job(
             if !cancel.load(Ordering::Relaxed) {
                 let _ = st.db.update_task_details(&task_id, &details.to_string(), "running");
             }
+            if gave_up {
+                break;
+            }
         }
 
         ACTIVE_TASKS.lock().remove(&task_id);
-        windows::set_control_border(&app_handle, false, "", "");
+        crate::review::new_request(&task_id);
+        computer::calm(&app_handle);
         let _ = app_handle.emit_to("companion", "agent:step", json!({ "taskId": task_id, "done": true, "usingComputer": false }));
 
         if cancel.load(Ordering::Relaxed) {
@@ -655,6 +753,10 @@ pub async fn start_job(
                 sum_cands.push(cand.clone());
             }
         }
+        if gave_up {
+            summary = notes.last().and_then(|n| n["result"].as_str()).unwrap_or("").to_string();
+            sum_cands.clear();
+        }
         for (cid, cmodel) in &sum_cands {
             summary.clear();
             if llm::stream_chat(
@@ -673,7 +775,7 @@ pub async fn start_job(
             }
         }
         let mut final_result = if summary.trim().is_empty() {
-            format!("Completed task: {}", prompt_clean)
+            format!("{}: {}", if gave_up { "Not finished" } else { "Completed task" }, prompt_clean)
         } else {
             body::visible_text(&summary, true).trim().to_string()
         };
@@ -685,18 +787,19 @@ pub async fn start_job(
             final_result.push_str(&format!("\n\n**Saved:** {}", saved_names.join(", ")));
         }
 
-        details["phase"] = json!("done");
+        let status = if gave_up { "failed" } else { "done" };
+        details["phase"] = json!(status);
         details["currentAction"] = json!("");
-        details["mood"] = json!("done");
+        details["mood"] = json!(status);
         details["message"] = json!(&final_result);
 
         let _ = st.db.add_message(&tid, "assistant", &final_result);
-        let _ = st.db.finish_task(&task_id, "done", &final_result, &details.to_string());
+        let _ = st.db.finish_task(&task_id, status, &final_result, &details.to_string());
 
         let final_record = json!({
             "id": task_id,
             "thread_id": tid,
-            "status": "done",
+            "status": status,
             "result": final_result,
             "details": details
         });
@@ -715,10 +818,14 @@ pub fn stop_all_jobs(state: &AppState, app: &AppHandle) {
 }
 
 pub fn stop_job(id: &str, state: &AppState, app: &AppHandle) -> Result<(), String> {
-    if let Some(t) = ACTIVE_TASKS.lock().remove(id) {
+    // Deleting an old job comes through here too and must not disturb a run.
+    let running = ACTIVE_TASKS.lock().remove(id);
+    if let Some(t) = running {
         t.cancel.store(true, Ordering::Relaxed);
+        crate::takeover::interrupt();
+        crate::review::new_request(id);
     }
-    windows::set_control_border(app, false, "", "");
+    computer::calm(app);
     let _ = app.emit_to("companion", "agent:step", json!({ "taskId": id, "done": true, "usingComputer": false }));
 
     let mut details = state

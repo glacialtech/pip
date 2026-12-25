@@ -153,6 +153,7 @@
     },
     precaptureScreen: function () { return inv('screen_precapture'); },
     onChatReset: function (cb) { return on('chat:reset', cb); },
+    steerChat: function (threadId, text) { return inv('chat_steer', { threadId: threadId, text: text }); },
     cancelChat: function (threadId) { return inv('chat_cancel', threadId); },
     onChatDelta: function (cb) { return on('chat:delta', cb); },
     onChatDone: function (cb) { return on('chat:done', cb); },
@@ -226,6 +227,25 @@
     onDrawCommands: function (cb) { return on('draw:commands', cb); },
     boardIdle: function () { return inv('board_idle'); },
     onControlState: function (cb) { return on('control:state', cb); },
+    onControlAct: function (cb) { return on('control:act', cb); },
+    onControlPhase: function (cb) { return on('control:phase', cb); },
+    answerReview: function (id, yes, all) { return inv('review_answer', { id: id, yes: yes, all: all }); },
+    setReviewArea: function (area) { return inv('review_area', area); },
+    hoverReview: function (id, on) { return inv('review_hover', { id: id, on: on }); },
+    getReview: function () { return inv('review_current'); },
+    onReviewState: function (cb) {
+      var disposed = false, unlisten = null, revision = 0;
+      T().event.listen('review:state', function (e) { revision++; if (!disposed) cb(e.payload); })
+        .then(function (fn) {
+          unlisten = fn;
+          if (disposed) { fn(); return; }
+          var before = revision;
+          return inv('review_current').then(function (value) {
+            if (!disposed && revision === before) cb(value);
+          });
+        }).catch(function (err) { console.error(err); });
+      return function () { disposed = true; if (unlisten) unlisten(); };
+    },
     onAgentStep: function (cb) { return on('agent:step', cb); },
 
     focusHome: function () { return inv('win_focusHome'); },

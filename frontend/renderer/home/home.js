@@ -2,11 +2,11 @@
 const $ = (id) => document.getElementById(id);
 const g = window.pip, M = window.Mascot;
 const ICON = {
-  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>',
-  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>',
+  send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
-  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg>',
-  voice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="m11 5-5 4H3v6h3l5 4zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg>'
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg>',
+  voice: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="m11 5-5 4H3v6h3l5 4zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg>'
 };
 let settings = null, currentThreadId = null, threads = [], pending = null, submitting = false;
 let listening = false, navigationVersion = 0, composerVersion = 0;
@@ -58,10 +58,54 @@ function renderMarkdown(el, text) {
 function nearBottom() { return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 120; }
 function scrollBottom(force = false) { if (force || nearBottom()) transcript.scrollTop = transcript.scrollHeight; $('scrollLatest').hidden = nearBottom(); }
 function updateHeading() { $('conversationTitle').textContent = threads.find((t) => t.id === currentThreadId)?.title || 'New conversation'; }
+function formatHotkeyTokens(accel) {
+  const isMac = /mac/i.test(navigator.platform || '');
+  return String(accel || '').split('+').map((p) => p.trim()).filter(Boolean).map((p) => {
+    const low = p.toLowerCase();
+    if (low === 'commandorcontrol' || low === 'cmdorctrl') return isMac ? '⌘' : 'Ctrl';
+    if (low === 'control' || low === 'ctrl') return isMac ? '⌃' : 'Ctrl';
+    if (low === 'command' || low === 'cmd' || low === 'meta' || low === 'super') return isMac ? '⌘' : 'Win';
+    if (low === 'shift') return isMac ? '⇧' : 'Shift';
+    if (low === 'alt' || low === 'option') return isMac ? '⌥' : 'Alt';
+    if (low === 'space' || low === ' ') return 'Space';
+    return p.length === 1 ? p.toUpperCase() : p;
+  });
+}
+function renderKbdInto(el, accel) {
+  if (!el) return;
+  el.replaceChildren();
+  for (const tok of formatHotkeyTokens(accel)) {
+    const k = document.createElement('kbd');
+    k.textContent = tok;
+    el.appendChild(k);
+  }
+}
+function renderAllShortcutCaps() {
+  for (const id of ['hotkey', 'askHotkey', 'dictationHotkey', 'textHotkey']) {
+    const inp = $(id);
+    const host = document.querySelector(`[data-kbd-for="${id}"]`);
+    if (inp && host) renderKbdInto(host, inp.value || inp.placeholder);
+  }
+}
 function showEmpty() {
   transcript.replaceChildren(); transcript.classList.add('is-empty'); const empty = document.createElement('div'); empty.className = 'empty'; empty.id = 'emptyHint';
-  empty.innerHTML = '<h2>Ask pip</h2><p>Ask about what’s on your screen, or give pip a task to run.</p><div class="suggestions"></div>';
-  for (const [label, prompt] of [['Look at my screen', 'Look at my screen and tell me what you see.'], ['Help me think', 'Help me think through an idea.'], ['What can you do?', 'What can you do on my computer, and how does your mascot body work?']]) { const b = document.createElement('button'); b.className = 'suggestion'; b.textContent = label; b.onclick = () => { composerVersion++; discardCapture(); $('input').value = prompt; autoGrow($('input')); updateComposer(); $('input').focus(); }; empty.querySelector('.suggestions').appendChild(b); }
+  const hr = new Date().getHours();
+  const dayCls = hr >= 7 && hr < 19 ? ' is-day' : '';
+  empty.innerHTML = `<div class="empty-hero"><div class="empty-horizon${dayCls}" aria-hidden="true"></div><button type="button" class="empty-mascot-stage" aria-label="Say hi to pip"><img class="empty-mascot-img" alt="" width="64" height="64" /></button></div><h2>Say it, pip does it</h2><p>Talk, share your screen, or hand off a task</p><div class="suggestions"></div>`;
+  const stage = empty.querySelector('.empty-mascot-stage'), stageImg = empty.querySelector('.empty-mascot-img');
+  const stagePet = window.PixelMascot ? window.PixelMascot.mount(stageImg, { px: 64 }) : null;
+  if (stagePet) stagePet.apply(M.STATE.idle); else stageImg.src = M.STATE.idle.src;
+  stage.onclick = () => {
+    if (!stagePet) return;
+    stagePet.setExpression('happy');
+    setTimeout(() => { if (stageImg.isConnected) stagePet.setExpression('neutral'); }, 900);
+  };
+  const SUGGEST_ICONS = [
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2z"/></svg>',
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 8 5 4-5 4"/><path d="M13 16h5"/></svg>'
+  ];
+  [['Look at my screen', 'Look at my screen and tell me what you see.'], ['Help me think', 'Help me think through an idea.'], ['What can you do?', 'What can you do on my computer, and how does your mascot body work?']].forEach(([label, prompt], idx) => { const b = document.createElement('button'); b.className = 'suggestion'; b.innerHTML = `${SUGGEST_ICONS[idx]}<span>${label}</span>`; b.onclick = () => { composerVersion++; discardCapture(); $('input').value = prompt; autoGrow($('input')); updateComposer(); $('input').focus(); }; empty.querySelector('.suggestions').appendChild(b); });
   transcript.appendChild(empty); $('scrollLatest').hidden = true; updateHeading();
 }
 function addMsg(role, text, { streaming = false } = {}) {
@@ -319,7 +363,7 @@ function updateComposer() {
   $('sendBtn').classList.toggle('is-queue', queueMode);
   $('sendBtn').innerHTML = stopMode ? ICON.stop : ICON.send;
   $('sendBtn').title = queueMode
-    ? 'Queue message (sends when pip finishes)'
+    ? 'Send now (pip reads it while it works, or right after this reply)'
     : pending ? 'Stop response (Esc)' : jobStopMode ? 'Stop background task (Esc)' : 'Send message';
   $('sendBtn').setAttribute('aria-label', $('sendBtn').title);
   transcript.setAttribute('aria-busy', String((Boolean(pending) && pending.threadId === currentThreadId) || threadJobs.length > 0));
@@ -334,14 +378,43 @@ function updateComposer() {
     }
   }
 }
+// Hands text to the turn that is running. True: that turn took it, and it is saved as
+// a user message, so it is only shown. Anything else waits in the queue. One at a time,
+// so messages keep the order they were typed in.
+let steering = Promise.resolve();
+function steerOrQueue(turn, text, extra) {
+  const attempt = steering.then(() => steerNow(turn, text, extra));
+  steering = attempt.catch(() => {});
+  return attempt;
+}
+async function steerNow(turn, text, extra) {
+  const version = selectVersion;
+  // Something typed earlier still waits, so this one goes behind it.
+  let taken = false;
+  if (pending === turn && !getQueue(turn.threadId).length) {
+    try { taken = (await g.steerChat(turn.threadId, text)) === true; } catch {}
+  }
+  if (!taken) {
+    enqueueMessage(text, extra, turn.threadId);
+    // The turn ended in the meantime, so nothing else would send this.
+    if (turn.completed) drainQueue(turn.threadId);
+    return;
+  }
+  if (turn.threadId !== currentThreadId) return;
+  // The conversation was opened again meanwhile and may already show it.
+  if (version !== selectVersion) { await selectThread(turn.threadId); return; }
+  const el = addMsg('user', text);
+  if (turn.element?.isConnected) transcript.insertBefore(el, turn.element);
+  scrollBottom(true);
+}
 async function send(text, extra = {}) {
   const typedText = String(text ?? $('input').value).trim();
-  const hasAtt = !extra._fromQueue && Boolean(window.Features?.hasAttachments());
+  const hasAtt = text == null && !extra._fromQueue && Boolean(window.Features?.hasAttachments());
   if (submitting || pending) {
-    // While busy, typed text is queued; an empty send (the Stop button) cancels the reply.
+    // While busy, typed or spoken text goes to the running reply or waits; an empty send (the Stop button) cancels the reply.
     if (typedText || hasAtt) {
       const queuedText = typedText || 'Help me with these attached files.';
-      const queuedExtra = { ...(window.Features?.sendOptions() || {}), ...extra };
+      const queuedExtra = { ...(text == null && !extra._fromQueue ? (window.Features?.sendOptions() || {}) : {}), ...extra };
       delete queuedExtra._fromQueue;
       delete queuedExtra._targetThread;
       if (text == null) {
@@ -350,7 +423,17 @@ async function send(text, extra = {}) {
         closeSlashMenu();
       }
       if (hasAtt) window.Features?.sent(queuedExtra.attachmentIds || []);
-      enqueueMessage(queuedText, queuedExtra, extra._targetThread ?? currentThreadId);
+      const target = extra._targetThread ?? currentThreadId;
+      if (pending && queuedText.toLowerCase() === '/stop') {
+        await g.cancelChat(target);
+        return;
+      }
+      if (pending && pending.threadId === target && !extra._fromQueue && !hasAtt && !queuedText.startsWith('/')) {
+        updateComposer();
+        await steerOrQueue(pending, queuedText, queuedExtra);
+        return;
+      }
+      enqueueMessage(queuedText, queuedExtra, target);
       return;
     }
     if (pending && text == null) {
@@ -451,7 +534,7 @@ let lastRoutedInfo = null;
 function completeResponse({ threadId, text, routed }) {
   if (routed) { lastRoutedInfo = routed; updateModeBadge(); }
   if (!pending || (threadId && pending.threadId !== threadId)) return;
-  const item = pending; pending = null; stopThinking(item);
+  const item = pending; pending = null; item.completed = true; stopThinking(item);
   if (item.threadId === currentThreadId && item.element?.isConnected) {
     item.element.classList.remove('streaming');
     item.element.dataset.raw = text || '';
@@ -472,7 +555,10 @@ g.onChatRouting?.(({ threadId, providerName, model, dynamic }) => { if (!pending
 async function reloadMessages(id) { if (id && id === currentThreadId && pending?.threadId !== id) await selectThread(id); }
 async function renderJobs() { try { cachedJobs = (await g.listJobs()).filter((j) => (j.details?.phase || j.status) !== 'done'); } catch { cachedJobs = []; } updateComposer(); if (window.Features?.renderJobs) return window.Features.renderJobs(); const jobs = cachedJobs.filter((job) => job.status === 'running' || job.status === 'queued').slice(0, 6), el = $('jobs'); $('jobsWrap').hidden = !jobs.length; el.replaceChildren(); for (const job of jobs) { const row = document.createElement('div'); row.className = 'job ' + job.status; const b = document.createElement('button'); b.className = 'job-open'; const dot = document.createElement('span'); dot.className = 'jdot'; const title = document.createElement('span'); title.className = 'jname'; title.textContent = job.prompt || 'Background task'; b.append(dot, title); b.onclick = () => job.thread_id && selectThread(job.thread_id); row.append(b); el.appendChild(row); } }
 
-const voice = window.createVoiceController({ g, settings: () => settings, pending: () => Boolean(pending || submitting), context: () => ({ threadId: currentThreadId, navigation: navigationVersion, composer: composerVersion }), listening: (value) => { listening = value; }, status: composerStatus, announce, send: (t) => send(t, { trigger: 'voice' }), cancelPending: () => finishPending('Stopped.') });
+// Spoken words during a running turn go through send() -> steerOrQueue() like typed ones,
+// so keep the voice controller able to listen while keeping the thinking state intact.
+const voiceG = Object.assign(Object.create(g), { setState: (next) => g.setState(next === 'idle' && (pending || submitting) ? 'thinking' : next) });
+const voice = window.createVoiceController({ g: voiceG, settings: () => settings, pending: () => false, context: () => ({ threadId: currentThreadId, navigation: navigationVersion, composer: composerVersion }), listening: (value) => { listening = value; }, status: composerStatus, announce, send: (t) => send(t, { trigger: 'voice' }), cancelPending: () => {} });
 function stopSpeak() { voice.stopSpeech(); }
 function speak(text, force) { return voice.speak(text, force); }
 function discardCapture() { voice.discard(); }
@@ -493,39 +579,47 @@ const isOllamaInstalled = () => settings?.ollamaInstalled !== false && settings?
 const isProviderDisabled = (p) => (typeof p === 'string' ? p : p?.id) === 'local' && !isOllamaInstalled();
 
 function updateModeBadge() {
-  const id = settings.api.provider || 'local', cfg = settings.api[id] || {}, p = providers.find((v) => v.id === id) || { name: id };
+  const id = settings.api.provider || 'local', cfg = settings.api[id] || {}, p = providers.find((v) => v.id === id) || { name: id, hue: '#4c8dff' };
   const dyn = isDynamicRouting();
   const ready = readyProviderList();
   const btn = $('modeBadge');
-  const setBadgeContent = (labelText) => {
+  renderKbdInto($('pttHint'), settings.hotkey || 'CommandOrControl+Shift+Space');
+  const setBadgeContent = (labelText, dotHue) => {
     btn.replaceChildren();
+    const dot = document.createElement('span');
+    dot.className = 'mode-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    dot.style.setProperty('--mode-c', dotHue || '#4c8dff');
     const span = document.createElement('span');
     span.textContent = labelText;
-    btn.appendChild(span);
+    btn.append(dot, span);
     btn.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
   };
   if (dyn) {
     const count = ready.filter((pr) => !pr.keyless).length || ready.length;
     const lastPart = lastRoutedInfo?.dynamic && lastRoutedInfo?.name ? ` · ${lastRoutedInfo.name}` : ` · ${count} model${count === 1 ? '' : 's'}`;
-    setBadgeContent(`Dynamic${lastPart}`);
+    setBadgeContent(`Dynamic${lastPart}`, '#4c8dff');
     btn.title = 'Dynamic mode: picks lighter models for easy tasks and stronger models for hard tasks';
     $('navModel').textContent = 'Dynamic';
     updateVoiceToggle();
+    updateSvCatSub();
     return;
   }
   if (id === 'local' && !isOllamaInstalled()) {
-    setBadgeContent('Ollama (not installed)');
+    setBadgeContent('Ollama (not installed)', '#848ca2');
     $('modeBadge').title = 'Ollama is not installed, pick another provider in Settings';
     $('navModel').textContent = 'Choose model';
     updateVoiceToggle();
+    updateSvCatSub();
     return;
   }
   const live = id === 'local' || Boolean(cfg.hasApiKey || (p.keyOptional && cfg.baseUrl));
   const model = cfg.model || p.model || '';
-  setBadgeContent(!live ? `Demo · add a ${p.name} key` : id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model} · ${p.name}`);
+  setBadgeContent(!live ? `Demo · add a ${p.name} key` : id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model} · ${p.name}`, live ? p.hue : '#f0b44c');
   $('modeBadge').title = id === 'local' ? 'Your local Ollama model' : `${p.name} model`;
   $('navModel').textContent = p.name;
   updateVoiceToggle();
+  updateSvCatSub();
 }
 
 function isDynamicRouting() {
@@ -656,27 +750,37 @@ async function refreshUsage() {
   svRenderUsage();
 }
 function svRenderUsage() {
-  const totalLabel = $('usageTotalLabel'), totalSub = $('usageTotalSub'), bar = $('usageBar'), list = $('usageList');
-  if (!totalLabel || !bar || !list) return;
+  const totalLabel = $('usageTotalLabel'), totalSub = $('usageTotalSub'), ioSub = $('usageIoSub'), reqVal = $('usageReqVal'), tokVal = $('usageTokVal'), bar = $('usageBar'), list = $('usageList');
+  if (!bar || !list) return;
   const tot = providerUsage?.totals || { requests: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   const pMap = providerUsage?.providers || {};
   const usedIds = Object.keys(pMap).filter((id) => (pMap[id]?.requests || 0) > 0);
-  totalLabel.textContent = `${tot.requests} request${tot.requests === 1 ? '' : 's'} · ${fmtTokens(tot.totalTokens)} tokens`;
-  totalSub.textContent = usedIds.length
-    ? `Across ${usedIds.length} active AI${usedIds.length === 1 ? '' : 's'} (${fmtTokens(tot.inputTokens)} in · ${fmtTokens(tot.outputTokens)} out)`
-    : 'Across all configured AI models';
+  if (totalLabel) totalLabel.textContent = `${tot.requests} request${tot.requests === 1 ? '' : 's'} · ${fmtTokens(tot.totalTokens)} tokens`;
+  if (reqVal) reqVal.textContent = String(tot.requests || 0);
+  if (tokVal) tokVal.textContent = fmtTokens(tot.totalTokens || 0);
+  if (totalSub) totalSub.textContent = usedIds.length
+    ? `Across ${usedIds.length} active model${usedIds.length === 1 ? '' : 's'}`
+    : 'No active models yet';
+  if (ioSub) {
+    const ioDenom = (tot.inputTokens || 0) + (tot.outputTokens || 0);
+    const inPct = ioDenom > 0 ? Math.round(((tot.inputTokens || 0) / ioDenom) * 100) : 0;
+    ioSub.textContent = ioDenom > 0
+      ? `${fmtTokens(tot.inputTokens)} in (${inPct}%) · ${fmtTokens(tot.outputTokens)} out`
+      : '0 in · 0 out';
+  }
   bar.replaceChildren();
   const denom = tot.totalTokens > 0 ? tot.totalTokens : tot.requests;
+  const sortedUsed = [...usedIds].sort((a, b) => (pMap[b]?.totalTokens || 0) - (pMap[a]?.totalTokens || 0) || (pMap[b]?.requests || 0) - (pMap[a]?.requests || 0));
   if (denom > 0) {
-    for (const id of usedIds) {
+    for (const id of sortedUsed) {
       const u = pMap[id], p = provInfo(id);
       const val = tot.totalTokens > 0 ? u.totalTokens : u.requests;
       const pct = Math.max(3, Math.round((val / denom) * 100));
       const seg = document.createElement('div');
       seg.className = 'usage-seg';
       seg.style.width = `${pct}%`;
-      seg.style.background = p.hue || '#8b8d93';
-      seg.title = `${p.name}: ${u.requests} req · ${fmtTokens(u.totalTokens)} tok`;
+      seg.style.background = p.hue || '#848ca2';
+      seg.title = `${p.name}: ${u.requests} req · ${fmtTokens(u.totalTokens)} tok (${pct}%)`;
       bar.appendChild(seg);
     }
   }
@@ -685,26 +789,39 @@ function svRenderUsage() {
   if (!displayProviders.length) {
     const empty = document.createElement('div');
     empty.className = 'usage-empty';
-    empty.textContent = 'No AI usage recorded yet.';
+    empty.textContent = 'No AI usage recorded yet';
     list.appendChild(empty);
     return;
   }
   displayProviders.sort((a, b) => (pMap[b.id]?.totalTokens || 0) - (pMap[a.id]?.totalTokens || 0) || (pMap[b.id]?.requests || 0) - (pMap[a.id]?.requests || 0));
   for (const p of displayProviders) {
     const u = pMap[p.id] || { requests: 0, totalTokens: 0, lastModel: '' };
+    const valNum = tot.totalTokens > 0 ? u.totalTokens : u.requests;
+    const share = denom > 0 ? Math.round((valNum / denom) * 100) : 0;
     const row = document.createElement('div');
     row.className = 'usage-row';
     const dot = document.createElement('span');
     dot.className = 'usage-dot';
-    dot.style.setProperty('--dot-c', p.hue || '#8b8d93');
+    dot.style.setProperty('--dot-c', p.hue || '#848ca2');
     const name = document.createElement('span');
     name.className = 'usage-name';
     name.textContent = p.name;
     name.title = u.lastModel ? `${p.name} (${u.lastModel})` : p.name;
+    const track = document.createElement('span');
+    track.className = 'usage-bar-track';
+    track.setAttribute('aria-hidden', 'true');
+    const fill = document.createElement('span');
+    fill.className = 'usage-bar-fill';
+    fill.style.width = `${share}%`;
+    fill.style.setProperty('--dot-c', p.hue || '#848ca2');
+    track.appendChild(fill);
+    const pct = document.createElement('span');
+    pct.className = 'usage-pct';
+    pct.textContent = `${share}%`;
     const val = document.createElement('span');
     val.className = 'usage-val';
     val.textContent = u.requests > 0 ? `${u.requests} req · ${fmtTokens(u.totalTokens)}` : '0 req';
-    row.append(dot, name, val);
+    row.append(dot, name, track, pct, val);
     list.appendChild(row);
   }
 }
@@ -724,15 +841,36 @@ function showUsageInChat() {
   addMsg('assistant', lines.join('\n'));
 }
 const SV_META = {
-  model: ['Model', 'Where pip thinks. Ollama runs only while it is selected.'],
-  computer: ['Computer', 'What pip is allowed to do on this PC.'],
-  memory: ['Memory', 'Things pip keeps in mind across chats.'],
-  voice: ['Voice', 'How pip sounds when it replies.'],
-  transcription: ['Microphone', 'How pip hears you. Click the mic once to record, again to send.'],
-  presence: ['Notch & cursor', 'How pip shows up on your desktop.'],
-  behavior: ['Shortcuts', 'Hotkeys and the personality pip talks with.'],
-  developer: ['Developer', 'Tools for testing pip, replay the tour, preview the mascot, simulate states.']
+  model: ['Model', 'Choose where pip runs; Ollama starts only while selected'],
+  computer: ['Computer', 'Control what pip can see and do on this PC'],
+  memory: ['Memory', 'Facts pip keeps across conversations'],
+  voice: ['Voice', 'Spoken reply engine and speaking rate'],
+  transcription: ['Microphone', 'Speech input engine and device'],
+  presence: ['Notch & cursor', 'Desktop notch, cursor companion, and startup'],
+  behavior: ['Shortcuts', 'Global hotkeys and system prompt'],
+  developer: ['Developer', 'Tour replay, mascot preview, live logs, and diagnostics']
 };
+function updateSvCatSub(cat) {
+  const sub = $('svCatSub');
+  if (!sub) return;
+  const activeCat = cat || $('settingsView')?.dataset.activeCat || 'model';
+  if (activeCat === 'model') {
+    sub.textContent = $('navModel')?.textContent || '';
+  } else if (activeCat === 'connections') {
+    const n = $('navCount_connections')?.textContent;
+    sub.textContent = n ? `${n} active` : '';
+  } else if (activeCat === 'memory') {
+    const n = $('navMemoryCount')?.textContent;
+    sub.textContent = n ? `${n} saved` : '';
+  } else if (activeCat === 'tasks') {
+    const n = $('navCount_tasks')?.textContent;
+    sub.textContent = n ? `${n} active` : '';
+  } else if (activeCat === 'browser') {
+    sub.textContent = $('navCount_browser')?.textContent === 'Live' ? 'Connected' : '';
+  } else {
+    sub.textContent = '';
+  }
+}
 function svMoveNavPill() {
   const nav = document.querySelector('.sv-nav');
   if (!nav) return;
@@ -763,7 +901,14 @@ function openSettingsView(opts) {
   requestAnimationFrame(svMoveNavPill);
   document.querySelector('.sv-nav-btn.active')?.focus();
 }
-function closeSettingsView() { $('settingsView').classList.add('hidden'); $('settingsView').classList.remove('sv-opening'); $('openSettings').classList.remove('on'); islandLayout(); $('input').focus(); }
+function closeSettingsView() {
+  window.FeatureSettings?.hideBrowserPairing();
+  $('settingsView').classList.add('hidden');
+  $('settingsView').classList.remove('sv-opening');
+  $('openSettings').classList.remove('on');
+  islandLayout();
+  $('input').focus();
+}
 const settingsOpen = () => !$('settingsView').classList.contains('hidden');
 function svSelectCat(cat) {
   const sv = $('settingsView');
@@ -777,8 +922,9 @@ function svSelectCat(cat) {
     if (on) activePanel = p;
   }
   const [title, desc] = SV_META[cat] || ['Settings', ''];
-  const headEl = $('svCatTitle')?.parentElement;
+  const headEl = $('svCatTitle')?.closest('.sv-top')?.firstElementChild;
   $('svCatTitle').textContent = title; $('svCatDesc').textContent = desc;
+  updateSvCatSub(cat);
   if (headEl) { headEl.classList.remove('sv-head-in'); void headEl.offsetWidth; headEl.classList.add('sv-head-in'); }
   if (activePanel) { void activePanel.offsetWidth; activePanel.classList.add('sv-enter'); }
   requestAnimationFrame(svMoveNavPill);
@@ -812,15 +958,16 @@ function svRenderProviders() {
       b.setAttribute('aria-checked', 'false');
       b.title = 'Ollama (ollama not installed)';
     }
+    const dot = document.createElement('span'); dot.className = 'prov-dot'; dot.setAttribute('aria-hidden', 'true');
+    dot.style.setProperty('--prov-c', disabled ? '#525866' : (p.hue || '#4c8dff'));
     const txt = document.createElement('span'); txt.className = 'txt';
     const name = document.createElement('b'); name.textContent = p.name;
-    const u = providerUsage?.providers?.[p.id];
     const tag = document.createElement('small');
-    tag.textContent = disabled ? '(ollama not installed)' : (u && u.requests > 0 ? `${p.tag} · ${u.requests} req · ${fmtTokens(u.totalTokens)} tok` : p.tag);
+    tag.textContent = disabled ? '(ollama not installed)' : p.tag;
     txt.append(name, tag);
     const st = document.createElement('span'); st.className = 'state' + (!disabled && provReady(p) ? ' ok' : '');
     st.textContent = disabled ? '' : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
-    b.append(txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
+    b.append(dot, txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
     if (!disabled) b.onclick = () => svSelectProvider(p.id);
     grid.append(b);
   }
@@ -884,7 +1031,7 @@ function svRenderModels(list) {
 }
 function svMarkChips() { const v = $('pv_model').value.trim(); for (const c of document.querySelectorAll('#pvChips .chip')) c.classList.toggle('on', c.textContent === v); }
 async function svFetchModels() {
-  const btn = $('pvFetch'); btn.disabled = true; btn.textContent = '…';
+  const btn = $('pvFetch'); btn.disabled = true; btn.textContent = 'Fetching…';
   try {
     const ids = await g.listProviderModels(svProvider, { baseUrl: $('pv_base').value.trim(), apiKey: $('pv_key').value });
     if (ids.length) { svRenderModels(ids); announce(`Found ${ids.length} models on ${provInfo(svProvider).name}`); }
@@ -936,7 +1083,7 @@ function svFill() {
   if ($('companion_shake')) $('companion_shake').checked = s.companion?.shakeToDetach !== false;
   if ($('companion_sounds')) $('companion_sounds').checked = s.companion?.sounds !== false;
   $('launchAtLogin').checked = !!s.launchAtLogin; $('greetOnLaunch').checked = !!s.greetOnLaunch;
-  $('hotkey').value = s.hotkey || ''; $('askHotkey').value = s.askHotkey || ''; if ($('dictationHotkey')) $('dictationHotkey').value = s.dictationHotkey || 'Control+Shift+D'; if ($('textHotkey')) $('textHotkey').value = s.textHotkey || 'CommandOrControl+Shift+K'; voice.devices();
+  $('hotkey').value = s.hotkey || ''; $('askHotkey').value = s.askHotkey || ''; if ($('dictationHotkey')) $('dictationHotkey').value = s.dictationHotkey || 'Control+Shift+D'; if ($('textHotkey')) $('textHotkey').value = s.textHotkey || 'CommandOrControl+Shift+K'; renderAllShortcutCaps(); voice.devices();
   $('persona').value = s.systemPrompt || '';
   svPopulateVoices();
 }
@@ -990,6 +1137,8 @@ async function svSave() {
 async function renderMemories() { if (window.Features?.renderMemories) return window.Features.renderMemories();
   const el = $('memoryList'); if (!el) return;
   let mem = []; try { mem = await g.listMemories(); } catch (error) { el.textContent = 'Could not load memories. ' + error.message; return; }
+  if ($('navMemoryCount')) $('navMemoryCount').textContent = mem.length ? String(mem.length) : '';
+  updateSvCatSub();
   el.innerHTML = '';
   if (!mem.length) { el.innerHTML = '<div class="mem-empty">Nothing yet. Tell me "remember that…" in chat, or add one above.</div>'; return; }
   for (const m of mem) {
@@ -1172,6 +1321,7 @@ async function init() {
   $('voiceToggle').onclick = async () => { const enabled = settings.voice.enabled === false; if (!enabled) stopSpeak(); try { settings = await g.setSettings({ voice: { enabled } }); updateVoiceToggle(); } catch (error) { announce(error.message, true); } };
   $('scrollLatest').onclick = () => scrollBottom(true); transcript.addEventListener('scroll', () => { $('scrollLatest').hidden = nearBottom() || transcript.classList.contains('is-empty'); }, { passive: true });
   $('pvFetch').onclick = svFetchModels; $('pvCheck').onclick = svCheckProvider; $('pv_model').addEventListener('input', svMarkChips);
+  for (const id of ['hotkey', 'askHotkey', 'dictationHotkey', 'textHotkey']) $(id)?.addEventListener('input', renderAllShortcutCaps);
   for (const b of document.querySelectorAll('.sv-nav-btn')) b.onclick = () => svSelectCat(b.dataset.cat);
   $('tts_mode').addEventListener('change', svToggleTtsFields);
   $('memoryAdd').onclick = addMemoryFromInput; $('memoryInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemoryFromInput(); } });
@@ -1222,7 +1372,7 @@ async function init() {
   if (g.onAudioStatus) g.onAudioStatus(updateAudioStatus); if (g.getAudioStatus) g.getAudioStatus().then(updateAudioStatus).catch(() => {});
   await window.Features?.init(); await renderJobs(); updateComposer(); voice.devices(); input.focus();
 }
-window.PipHome = { g, getSettings: () => settings, getThreadId: () => currentThreadId, getThreads: () => threads, selectThread, send, announce, updateComposer, renderThreads, openSettings: openSettingsView, selectCategory: svSelectCat, registerCategory: (id, meta) => { SV_META[id] = meta; } };
+window.PipHome = { g, getSettings: () => settings, getThreadId: () => currentThreadId, getThreads: () => threads, selectThread, send, announce, updateComposer, renderThreads, openSettings: openSettingsView, selectCategory: svSelectCat, updateCatSub: updateSvCatSub, registerCategory: (id, meta) => { SV_META[id] = meta; } };
 g.onChatReset?.(({threadId}) => { if (pending?.threadId === threadId) { pending.text = ''; voice.beginTurn(); } });
 window.addEventListener('beforeunload', () => { stopSpeak(); discardCapture(); });
 const homeInitialized = init().catch((error) => { addMsg('error', 'Could not open conversations: ' + (error.message || 'unknown error') + '. Restart pip to try again.'); });

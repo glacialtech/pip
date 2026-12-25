@@ -1,10 +1,13 @@
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
 #[cfg(windows)]
+mod shortcuts;
+#[cfg(windows)]
 mod winrt;
 #[cfg(windows)]
 mod win;
-#[cfg(target_os = "linux")]
+// Also built for tests, so its text handling is checked on Windows too.
+#[cfg(any(target_os = "linux", test))]
 mod linux;
 
 fn main() {

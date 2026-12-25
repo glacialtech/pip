@@ -63,7 +63,7 @@ pub fn ensure_companion(app: &AppHandle) -> bool {
     true
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Bounds {
     pub x: f64,
     pub y: f64,
@@ -168,14 +168,17 @@ pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
     let _ = win.set_ignore_cursor_events(ignore);
 }
 
-pub fn capture_preferred(cfg: &Value) -> bool {
+/// Whether pip's windows stay out of screenshots and recordings. The screen watch
+/// has to know as well: it hides them while pip acts.
+fn follow_capture_settings(cfg: &Value) -> bool {
     let hide = cfg.pointer("/awareness/hideFromCapture").and_then(|v| v.as_bool()).unwrap_or(false);
     let show_in_rec = cfg.pointer("/overlay/showInScreenRecordings").and_then(|v| v.as_bool()).unwrap_or(false);
+    crate::screen_watch::show_in_recordings(show_in_rec);
     hide && !show_in_rec
 }
 
 pub fn apply_capture_protection(app: &AppHandle, cfg: &Value) {
-    let protect = capture_preferred(cfg);
+    let protect = follow_capture_settings(cfg);
     for label in ["home", "notch", "companion", "board"] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_content_protected(protect);
@@ -185,7 +188,7 @@ pub fn apply_capture_protection(app: &AppHandle, cfg: &Value) {
 
 pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
     let b = primary_bounds(app);
-    let protect = capture_preferred(cfg);
+    let protect = follow_capture_settings(cfg);
     let overlay_on = cfg.pointer("/overlay/enabled").and_then(|v| v.as_bool()).unwrap_or(true);
 
     match label {
@@ -245,13 +248,6 @@ pub fn configure_window(app: &AppHandle, cfg: &Value, label: &str) {
             }
         }
         _ => {}
-    }
-}
-
-#[allow(dead_code)]
-pub fn configure_all(app: &AppHandle, cfg: &Value) {
-    for label in ["home", "notch", "companion", "board"] {
-        configure_window(app, cfg, label);
     }
 }
 
@@ -362,6 +358,235 @@ pub fn draw_board(app: &AppHandle, commands: &Value) {
     }
 }
 
+/// Puts the companion's overlay on top, click-through and without focus. True
+/// when the window was built just now, so events sent at once may be missed.
+pub fn show_overlay(app: &AppHandle) -> bool {
+    let created_now = ensure_companion(app);
+    if let Some(comp) = app.get_webview_window("companion") {
+        place(&comp, primary_bounds(app));
+        show_inactive(&comp);
+        set_click_through(&comp, true);
+        move_top(&comp);
+    }
+    if let Some(notch) = app.get_webview_window("notch") {
+        if notch.is_visible().unwrap_or(false) {
+            move_top(&notch);
+        }
+    }
+    created_now
+}
+
+/// Resizes an open companion overlay after a display scale or dock change.
+pub fn fit_companion(app: &AppHandle, b: Bounds) {
+    if let Some(comp) = app.get_webview_window("companion") {
+        if comp.is_visible().unwrap_or(false) {
+            place(&comp, b);
+        }
+    }
+}
+
+/// pip's pointer on its way. The press waits for it, so the user sees it land.
+#[must_use]
+pub struct Landing {
+    pub at: (i32, i32),
+    when: std::time::Instant,
+}
+
+impl Landing {
+    pub async fn wait(&self) {
+        tokio::time::sleep(self.when.saturating_duration_since(std::time::Instant::now())).await;
+    }
+}
+
+/// Sends pip's pointer to the pixel `x`, `y`. `to` is where a drag ends. `kind`
+/// is click, type, scroll, key, drag or look.
+pub fn fly_to(app: &AppHandle, x: i32, y: i32, to: Option<(i32, i32)>, kind: &str) -> Landing {
+    let ms = crate::pointer::flight_ms((x, y));
+    show_act(app, x, y, to, ms, kind);
+    crate::pointer::note(x, y);
+    Landing { at: (x, y), when: std::time::Instant::now() + std::time::Duration::from_millis(ms) }
+}
+
+/// Tells the overlay what pip does next. `ms` is the time until the press.
+pub fn show_act(app: &AppHandle, x: i32, y: i32, to: Option<(i32, i32)>, ms: u64, kind: &str) {
+    let Ok(Some(mon)) = app.primary_monitor() else {
+        return;
+    };
+    let (pos, size) = (mon.position(), mon.size());
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let part = |(x, y): (i32, i32)| ((x - pos.x) as f64 / size.width as f64, (y - pos.y) as f64 / size.height as f64);
+    let (fx, fy) = part((x, y));
+    if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy) {
+        return;
+    }
+    let mut act = serde_json::json!({ "x": fx, "y": fy, "ms": ms, "kind": kind });
+    if let Some((tx, ty)) = to.map(part) {
+        act["toX"] = serde_json::json!(tx.clamp(0.0, 1.0));
+        act["toY"] = serde_json::json!(ty.clamp(0.0, 1.0));
+    }
+    let _ = app.emit_to("companion", "control:act", act);
+}
+
+/// Tells the overlay how the run is doing: "working", "paused" while the user
+/// has the mouse, or "waiting" for an answer.
+pub fn set_control_phase(app: &AppHandle, phase: &str, label: &str) {
+    let _ = app.emit_to("companion", "control:phase", serde_json::json!({ "phase": phase, "label": label }));
+}
+
+/// True while one of pip's own windows has the keyboard.
+#[cfg(windows)]
+pub fn pip_in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { is_own_window(GetForegroundWindow()) }
+}
+#[cfg(not(windows))]
+pub fn pip_in_front() -> bool {
+    false
+}
+
+/// The window that has the keyboard, to give it back with `focus_again`.
+#[cfg(windows)]
+pub fn front_window() -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { GetForegroundWindow().0 as isize }
+}
+#[cfg(not(windows))]
+pub fn front_window() -> isize {
+    0
+}
+
+/// Answering a question can leave pip's own window in front. The app that had
+/// the keyboard before gets it back.
+#[cfg(windows)]
+pub async fn focus_again(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    unsafe {
+        let window = HWND(hwnd as *mut core::ffi::c_void);
+        if hwnd == 0 || !pip_in_front() || is_own_window(window) {
+            return;
+        }
+        let _ = SetForegroundWindow(window);
+    }
+    for _ in 0..25 {
+        if !pip_in_front() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+#[cfg(not(windows))]
+pub async fn focus_again(_hwnd: isize) {}
+
+#[cfg(windows)]
+unsafe fn is_own_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    pid == std::process::id()
+}
+
+/// True when a click at this pixel would land on one of pip's own windows.
+/// Click-through windows do not count, because Windows skips them as well.
+#[cfg(windows)]
+pub fn own_window_at(x: i32, y: i32) -> bool {
+    own_root_at(x, y).is_some()
+}
+#[cfg(not(windows))]
+pub fn own_window_at(_x: i32, _y: i32) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn own_root_at(x: i32, y: i32) -> Option<isize> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    unsafe {
+        let hit = WindowFromPoint(POINT { x, y });
+        if hit.is_invalid() {
+            return None;
+        }
+        let root = GetAncestor(hit, GA_ROOT);
+        is_own_window(root).then_some(root.0 as isize)
+    }
+}
+#[cfg(windows)]
+fn covers(win: &WebviewWindow, x: i32, y: i32) -> bool {
+    own_root_at(x, y).is_some_and(|root| hwnd_of(win).is_some_and(|h| h.0 as isize == root))
+}
+#[cfg(not(windows))]
+fn covers(_win: &WebviewWindow, _x: i32, _y: i32) -> bool {
+    false
+}
+
+/// Pip's own windows that let clicks through while pip acts on what is below.
+/// They catch the mouse again when this is dropped.
+pub struct Aside {
+    app: AppHandle,
+    labels: Vec<&'static str>,
+}
+
+/// Moves pip's windows out of the way at this pixel. Err when one of them stays
+/// in front, because a click there would press pip's own buttons.
+pub async fn step_aside(app: &AppHandle, x: i32, y: i32) -> Result<Aside, String> {
+    let mut aside = Aside { app: app.clone(), labels: Vec::new() };
+    // Several of them can lie on top of each other.
+    while own_window_at(x, y) {
+        let found = ["home", "notch", "companion", "board"]
+            .into_iter()
+            .filter(|label| !aside.labels.contains(label))
+            .find_map(|label| Some((label, app.get_webview_window(label).filter(|win| covers(win, x, y))?)));
+        let Some((label, win)) = found else {
+            return Err("One of pip's own windows covers that spot, so nothing was pressed there.".into());
+        };
+        set_click_through(&win, true);
+        aside.labels.push(label);
+        // The window's own thread applies the change.
+        for _ in 0..30 {
+            if !covers(&win, x, y) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    Ok(aside)
+}
+
+/// Whether this window should catch the mouse once pip is done. The companion
+/// covers the whole screen and `review::cursor` opens it for a question itself.
+/// The notch closes by itself once pip has taken the pointer elsewhere.
+fn catches_mouse_again(label: &str, island_open: bool, pip_has_pointer: bool) -> bool {
+    match label {
+        "home" => island_open,
+        "notch" => !pip_has_pointer,
+        "companion" => false,
+        _ => true,
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let island_open = self
+            .app
+            .try_state::<crate::state::AppState>()
+            .map(|s| s.runtime.lock().island_open)
+            .unwrap_or(false);
+        for label in &self.labels {
+            if !catches_mouse_again(label, island_open, crate::takeover::pip_has_pointer()) {
+                continue;
+            }
+            if let Some(win) = self.app.get_webview_window(label) {
+                set_click_through(&win, false);
+            }
+        }
+    }
+}
+
 pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     if let Some(s) = app.try_state::<crate::state::AppState>() {
         s.runtime.lock().control_on = on;
@@ -371,22 +596,7 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     } else {
         crate::runtime::stop_esc_watch();
     }
-    let created_now = if on {
-        let c = ensure_companion(app);
-        if let Some(comp) = app.get_webview_window("companion") {
-            show_inactive(&comp);
-            set_click_through(&comp, true);
-            move_top(&comp);
-        }
-        if let Some(notch) = app.get_webview_window("notch") {
-            if notch.is_visible().unwrap_or(false) {
-                move_top(&notch);
-            }
-        }
-        c
-    } else {
-        false
-    };
+    let created_now = on && show_overlay(app);
     let payload = serde_json::json!({ "on": on, "label": label, "color": color });
     let _ = app.emit_to("companion", "control:state", payload.clone());
     if created_now {
@@ -513,3 +723,17 @@ pub fn move_top(win: &WebviewWindow) {
 }
 #[cfg(not(windows))]
 pub fn move_top(_win: &WebviewWindow) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_screen_overlay_never_catches_the_mouse_after_an_action() {
+        assert!(!catches_mouse_again("companion", true, false));
+        assert!(!catches_mouse_again("home", false, false));
+        assert!(catches_mouse_again("home", true, true));
+        assert!(catches_mouse_again("notch", false, false));
+        assert!(!catches_mouse_again("notch", false, true));
+    }
+}

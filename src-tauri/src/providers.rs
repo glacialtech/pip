@@ -71,18 +71,7 @@ pub fn normalize_model_id(provider_id: &str, model: &str) -> String {
     } else {
         raw.to_string()
     };
-    match (provider_id, m.to_ascii_lowercase().as_str()) {
-        ("anthropic", "claude-sonnet-5-5" | "claude-5-5-sonnet") => "claude-sonnet-4-5".into(),
-        ("anthropic", "claude-opus-5-5" | "claude-5-5-opus") => "claude-opus-4-1".into(),
-        ("anthropic", "claude-haiku-5-5" | "claude-5-5-haiku") => "claude-3-5-haiku-latest".into(),
-        ("gemini", "gemini-3.5-flash" | "gemini-3.8-flash" | "gemini-3-flash") => "gemini-2.5-flash".into(),
-        ("gemini", "gemini-3.5-flash-lite" | "gemini-3.1-flash-lite") => "gemini-2.5-flash-lite".into(),
-        ("gemini", "gemini-3.5-pro") => "gemini-2.5-pro".into(),
-        ("deepseek", "deepseek-v4-pro" | "deepseek-v4") => "deepseek-chat".into(),
-        ("kimi", "kimi-k3.1-pro" | "kimi-k3") => "kimi-k2-0905-preview".into(),
-        ("xai", "grok-4.5" | "grok-4.7") => "grok-3-mini".into(),
-        _ => m,
-    }
+    m
 }
 
 pub fn provider_defaults() -> Value {
@@ -202,6 +191,22 @@ pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, 
     Ok(norm)
 }
 
+/// What a request with pictures is for. It decides which model looks at them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Finding and pressing things on the screen.
+    Screen,
+    /// Telling from a street view where in the world it is.
+    Places,
+}
+
+/// The providers of a request with pictures, the best eyes first. A model of
+/// None stands for the provider's own choice.
+pub fn order_for_pictures(cfg: &Value, mut list: Vec<(String, Option<String>)>, _need: Need) -> Vec<(String, Option<String>)> {
+    list.sort_by_key(|(id, model)| vision_model_for(cfg, id, model.as_deref().unwrap_or("")).is_err());
+    list
+}
+
 pub fn configured_providers(cfg: &Value) -> Vec<Value> {
     let api = cfg.get("api").cloned().unwrap_or(json!({}));
     let ollama_ok = crate::ollama::is_available(cfg);
@@ -302,6 +307,17 @@ static MEDIUM: Lazy<Vec<Pat>> = Lazy::new(|| pats(&[
     (r"(?i)\b(compare|research|analyze|script|python|powershell|bash|csv|json|regex|debug|fix\s*bug|open\s+notepad|open\s+calculator|click|type)\b", 14, "analysis / automation"),
 ]));
 
+pub fn is_computer_use_task(text: &str) -> bool {
+    if crate::geo::is_place_game(text) { return true; }
+    static CU_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"(?i)(?:\b(?:open|launch|go\s+to|visit|navigate|browse|switch\s+to|focus)\b[\s\S]{1,80}\b(?:and|then|find|check|look|search|click|saved|listings?|bookmarks?|favorites?|profile|account|orders?|cart|messages?|inbox|notifications?|settings|tab|menu|button|type|write|fill|play|download)\b)|(?:\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}\b[\s\S]{0,60}\b(?:find|saved|listings?|check|click|login|sign\s+in|profile|account|search|open)\b)|(?:\b(?:check|find|show|read|view|saved|listings?|bookmarks?|favorites?|profile|account|orders?|cart|login|sign\s+in)\b[\s\S]{1,70}\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}\b)|(?:\b(?:click|double[- ]click|right[- ]click|hover|drag|scroll)\b[\s\S]{1,40}\b(?:on|the|button|icon|link|menu|tab|field|bar|screen)\b)"
+        )
+        .unwrap()
+    });
+    CU_RE.is_match(text.trim())
+}
+
 pub struct Complexity {
     pub tier: String,
     pub score: i32,
@@ -336,10 +352,15 @@ pub fn evaluate_task_complexity(text: &str, step_title: &str, plan_len: usize) -
             reasons.push(p.label.to_string());
         }
     }
+    let cu_task = is_computer_use_task(&combined);
+    if cu_task {
+        score += 34;
+        reasons.insert(0, "interactive computer / browser control".to_string());
+    }
 
     if raw.len() > 500 {
         score += 15;
-    } else if raw.len() < 75 && !matched_hard {
+    } else if raw.len() < 75 && !matched_hard && !cu_task {
         score -= 10;
     }
     if plan_len >= 4 && !EASY[0].re.is_match(&combined) {
@@ -444,15 +465,63 @@ pub fn rank_providers_for_tier(cfg: &Value, tier: &str, exclude: &[String]) -> V
 
 pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
     let complexity = evaluate_task_complexity(text, "", 0);
+    let cu_task = is_computer_use_task(text);
     let dynamic = is_dynamic_mode(cfg);
-    let ranked = rank_providers_for_tier(cfg, &complexity.tier, &[]);
+    let mut ranked = rank_providers_for_tier(cfg, &complexity.tier, &[]);
+    if cu_task && ranked.len() > 1 {
+        // Computer-use loops attach post-action screenshots, so keep vision-capable providers ahead of text-only ones.
+        let mut vis_capable = Vec::new();
+        let mut text_only = Vec::new();
+        for p in ranked {
+            let pid = p.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let pmod = p.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            if vision_model_for(cfg, pid, pmod).is_ok() {
+                vis_capable.push(p);
+            } else {
+                text_only.push(p);
+            }
+        }
+        if !vis_capable.is_empty() {
+            vis_capable.extend(text_only);
+            ranked = vis_capable;
+        } else {
+            ranked = text_only;
+        }
+    }
     let provider = cfg.pointer("/api/provider").and_then(|v| v.as_str()).unwrap_or("");
+
+    let pick_control_override = |chosen: &Value| -> Option<String> {
+        if !cu_task {
+            return None;
+        }
+        let id = chosen.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let ctrl = chosen
+            .get("controlModel")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())?;
+        let cur_m = chosen.get("model").and_then(|v| v.as_str()).unwrap_or("");
+        let default_m = by_id(id).map(|p| p.model).unwrap_or("");
+        let explicit_ctrl = cfg
+            .pointer(&format!("/api/{}/controlModel", id))
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        if explicit_ctrl || cur_m.is_empty() || cur_m == default_m {
+            Some(normalize_model_id(id, ctrl))
+        } else {
+            None
+        }
+    };
 
     let build = |chosen: Value, dynamic: bool, model_override: Option<String>| {
         let id = chosen.get("id").and_then(|v| v.as_str()).unwrap_or("local").to_string();
+        let ctrl_override = pick_control_override(&chosen);
         let mut out = chosen.clone();
-        if let Some(m) = model_override {
-            out["model"] = json!(m);
+        if let Some(m) = ctrl_override.or(model_override) {
+            if !m.is_empty() {
+                out["model"] = json!(m);
+            }
         }
         out["dynamic"] = json!(dynamic);
         out["tier"] = json!(complexity.tier);
@@ -636,12 +705,48 @@ mod provider_tests {
 
     #[test]
     fn normalizes_legacy_model_ids_and_rejects_text_only_vision_overrides() {
-        assert_eq!(normalize_model_id("anthropic", "claude-sonnet-5-5"), "claude-sonnet-4-5");
-        assert_eq!(normalize_model_id("gemini", "models/gemini-3.5-flash"), "gemini-2.5-flash");
-        assert_eq!(normalize_model_id("deepseek", "deepseek-v4-pro"), "deepseek-chat");
-        assert_eq!(normalize_model_id("xai", "grok-4.5"), "grok-3-mini");
+        assert_eq!(normalize_model_id("anthropic", "claude-sonnet-5-5"), "claude-sonnet-5-5");
+        assert_eq!(normalize_model_id("gemini", "models/gemini-3.5-flash"), "gemini-3.5-flash");
+        assert_eq!(normalize_model_id("deepseek", "deepseek-v4-pro"), "deepseek-v4-pro");
+        assert_eq!(normalize_model_id("xai", "grok-4.5"), "grok-4.5");
 
         let bad_groq_cfg = json!({ "api": { "groq": { "visionModel": "openai/gpt-oss-120b" } } });
         assert!(vision_model_for(&bad_groq_cfg, "groq", "openai/gpt-oss-120b").is_err());
+    }
+
+    #[test]
+    fn computer_use_tasks_upgrade_to_control_model_and_prefer_vision_providers() {
+        assert!(is_computer_use_task("Open olx.ba find my saved listings"));
+        assert!(is_computer_use_task("Check my saved listings on olx.ba"));
+        let comp = evaluate_task_complexity("Open olx.ba find my saved listings", "", 0);
+        assert_ne!(comp.tier, "easy");
+        assert!(comp.score >= 60);
+
+        let openai_cfg = json!({
+            "api": {
+                "provider": "openai",
+                "routingMode": "manual",
+                "openai": { "apiKey": "sk-test", "model": "gpt-4o-mini", "controlModel": "gpt-4.1" }
+            }
+        });
+        let route = select_provider_for_task(&openai_cfg, "Open olx.ba find my saved listings");
+        assert_eq!(route["id"], "openai");
+        assert_eq!(route["model"], "gpt-4.1");
+        assert!(is_computer_use_task("Play a GeoGuessr game"));
+        let game_route = select_provider_for_task(&openai_cfg, "Play a GeoGuessr game");
+        assert_eq!(game_route["model"], "gpt-4.1");
+
+        let dyn_cfg = json!({
+            "api": {
+                "provider": "dynamic",
+                "routingMode": "dynamic",
+                "groq": { "apiKey": "gsk-test", "model": "openai/gpt-oss-120b" },
+                "deepseek": { "apiKey": "sk-ds", "model": "deepseek-chat" },
+                "openai": { "apiKey": "sk-oa", "model": "gpt-4o-mini", "controlModel": "gpt-4.1" }
+            }
+        });
+        let dyn_route = select_provider_for_task(&dyn_cfg, "Open olx.ba find my saved listings");
+        assert_eq!(dyn_route["id"], "openai");
+        assert_eq!(dyn_route["model"], "gpt-4.1");
     }
 }

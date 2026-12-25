@@ -2,9 +2,44 @@
 const $ = (id) => document.getElementById(id);
 const g = window.pip, M = window.Mascot, Cards = window.PipCards, Earcons = window.PipEarcons;
 const buddy = $('buddy'), mascotEl = $('mascot'), bubble = $('bubble'), canvas = $('draw');
-const mascotView = window.PixelMascot ? window.PixelMascot.mount(mascotEl, { px: 46 }) : (window.PipBlob ? window.PipBlob.mountMascot(mascotEl, { size: 46 }) : null);
+const MASCOT = 46;
+// The mascot redraws itself all the time, so it only exists while it is on screen.
+let mascotView = null, mascotArt = null, mascotTint = null;
+function mountMascot() {
+  if (mascotView) return;
+  mascotView = window.PixelMascot ? window.PixelMascot.mount(mascotEl, { px: MASCOT }) : (window.PipBlob ? window.PipBlob.mountMascot(mascotEl, { size: MASCOT }) : null);
+  if (mascotTint) mascotView?.setColors?.(mascotTint);
+  if (mascotArt) mascotView?.apply(mascotArt);
+}
+function unmountMascot() {
+  mascotView?.destroy?.();
+  mascotView = null;
+}
 const ctx = canvas.getContext('2d');
 const penTip = $('screenPenTip');
+const pipPointer = $('pipPointer');
+const pointerFlight = { fromX: 0, fromY: 0, x: 0, y: 0, toX: 0, toY: 0, start: 0, ms: 0, active: false };
+function movePipPointer(x, y, ms) {
+  if (!pipPointer) return;
+  pointerFlight.fromX = pointerFlight.active ? pointerFlight.x : x;
+  pointerFlight.fromY = pointerFlight.active ? pointerFlight.y : y;
+  pointerFlight.toX = x; pointerFlight.toY = y;
+  pointerFlight.start = performance.now();
+  pointerFlight.ms = motionPreference.matches ? 0 : Math.max(0, Math.min(1000, Number(ms) || 0));
+  pointerFlight.active = true;
+  pipPointer.hidden = false;
+  wake();
+}
+function updatePipPointer(t) {
+  if (!pointerFlight.active || !pipPointer) return false;
+  const p = pointerFlight.ms ? clamp((t - pointerFlight.start) / pointerFlight.ms, 0, 1) : 1;
+  const curved = ease(p);
+  pointerFlight.x = pointerFlight.fromX + (pointerFlight.toX - pointerFlight.fromX) * curved;
+  pointerFlight.y = pointerFlight.fromY + (pointerFlight.toY - pointerFlight.fromY) * curved;
+  const angle = motionPreference.matches ? 0 : 360 * curved;
+  pipPointer.style.transform = `translate3d(${(pointerFlight.x - 2).toFixed(1)}px, ${(pointerFlight.y - 2).toFixed(1)}px, 0) rotate(${angle.toFixed(1)}deg)`;
+  return p < 1;
+}
 const FONT_FAMILY = '"Shantell Sans", "Comic Neue", "Patrick Hand", "Comic Sans MS", cursive, sans-serif';
 
 const screenPen = { x: 0, y: 0, angle: -15, active: false };
@@ -34,6 +69,292 @@ function updateScreenPenTip(x, y, active, dt = 16) {
   penTip.style.transform = `translate3d(${(screenPen.x - 3).toFixed(2)}px, ${(screenPen.y - 27).toFixed(2)}px, 0) rotate(${screenPen.angle.toFixed(2)}deg)`;
 }
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+// The question before a risky action. The core keeps the real deadline and every
+// rule about what counts as an answer; this only draws it and passes clicks on.
+const YES_LABEL = { send: 'Send', pay: 'Pay', delete: 'Delete', close: 'Close', confirm: 'Do it' };
+// The core ignores a yes in the first half second. The button waits a little longer.
+const SETTLE_MS = 600;
+const EDGE = 12, TASKBAR = 52, BESIDE = 36, BESIDE_WIDE = 110;
+const reviewCard = $('review'), reviewTime = $('reviewTime'), reviewRing = $('reviewRing');
+let activeReview = null, latestReviewId = 0, closedReviewId = 0;
+let reviewEnds = 0, reviewLast = 0, reviewTick = null, reviewArm = null, reviewNoteUntil = 0, hovering = false;
+
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// Below the control, else above or beside it, always whole on the screen. `keepOff`
+// holds what pip already draws. Without a place that fits it goes bottom centre.
+function placePill(w, h, at, keepOff) {
+  const chip = keepOff.find((r) => r.chip);
+  const maxX = Math.max(EDGE, innerWidth - w - EDGE), maxY = Math.max(EDGE, innerHeight - h - TASKBAR);
+  const spots = !at ? [] : [
+    { x: clamp(at.x - w / 2, EDGE, maxX), y: at.y + BESIDE },
+    { x: clamp(at.x - w / 2, EDGE, maxX), y: at.y - BESIDE - h },
+    { x: at.x + BESIDE_WIDE, y: clamp(at.y - h / 2, EDGE, maxY) },
+    { x: at.x - BESIDE_WIDE - w, y: clamp(at.y - h / 2, EDGE, maxY) }
+  ];
+  if (at && chip && at.y > chip.y) spots.push({ x: spots[0].x, y: chip.y - EDGE - h });
+  const free = (p) => p.x >= EDGE && p.x <= maxX && p.y >= EDGE && p.y <= maxY && !keepOff.some((r) => overlaps({ ...p, w, h }, r));
+  return spots.find(free) || { x: clamp((innerWidth - w) / 2, EDGE, maxX), y: Math.max(EDGE, Math.min(maxY, chip ? chip.y - EDGE - h : maxY)) };
+}
+
+function pillKeepOff() {
+  // The closed notch sits in its own window above this one.
+  const taken = [{ x: innerWidth / 2 - 65, y: 0, w: 130, h: 14 }];
+  const chip = document.querySelector('.control-chip').getBoundingClientRect();
+  if (chip.width) taken.push({ x: chip.x - 8, y: chip.y - 8, w: chip.width + 16, h: chip.height + 16, chip: true });
+  return taken;
+}
+
+function placeReview() {
+  if (!activeReview) return;
+  const at = Number.isFinite(activeReview.x) && Number.isFinite(activeReview.y)
+    ? { x: activeReview.x * innerWidth, y: activeReview.y * innerHeight } : null;
+  const w = reviewCard.offsetWidth, h = reviewCard.offsetHeight;
+  const spot = placePill(w, h, at, pillKeepOff());
+  reviewCard.style.left = `${Math.round(spot.x)}px`;
+  reviewCard.style.top = `${Math.round(spot.y)}px`;
+  reportReviewArea();
+  const left = spot.x - MASCOT - 8;
+  const x = left >= EDGE ? left : spot.x + w + 8, y = spot.y + (h - MASCOT) / 2;
+  if (act?.x !== x || act?.y !== y) flyMascot(x, y);
+}
+
+function reportReviewArea() {
+  const rect = reviewCard.getBoundingClientRect();
+  g?.setReviewArea?.(activeReview ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null)?.catch?.(() => {});
+}
+
+function drawReviewTime() {
+  const question = activeReview;
+  if (!question) return;
+  const left = question.held
+    ? Math.max(0, Math.min(Number.isFinite(question.timeoutMs) ? question.timeoutMs : 15000, reviewLast - now()))
+    : Math.max(0, reviewEnds - now());
+  reviewRing.style.strokeDashoffset = String(100 - 100 * clamp(left / (question.totalMs || 15000), 0, 1));
+  if (now() >= reviewNoteUntil) reviewTime.textContent = `${Math.ceil(left / 1000)} s`;
+  // The core closes the question itself. This only catches a missed event.
+  const hardEnd = question.held ? reviewLast : reviewEnds;
+  if (now() > hardEnd + 1500) {
+    if (question.held) reviewLast = now(); else reviewEnds = now();
+    g?.getReview?.().then((current) => applyReview(current || { id: question.id, open: false })).catch(() => {});
+  }
+}
+
+function applyReview(question) {
+  if (question && (!Number.isSafeInteger(question.id) || question.id < latestReviewId)) return;
+  if (question?.open && question.id <= closedReviewId) return;
+  if (question) latestReviewId = question.id;
+  if (!question?.open) {
+    if (!activeReview) { closedReviewId = Math.max(closedReviewId, question?.id || 0); return; }
+    closedReviewId = Math.max(closedReviewId, activeReview.id);
+    clearInterval(reviewTick); clearTimeout(reviewArm);
+    reviewTick = reviewArm = null; activeReview = null; hovering = false;
+    reviewCard.hidden = true;
+    $('reviewSay').textContent = '';
+    reportReviewArea();
+    setPhase({ phase: 'working' });
+    endAct();
+    return;
+  }
+  const isNew = activeReview?.id !== question.id;
+  activeReview = question;
+  reviewEnds = now() + (Number.isFinite(question.timeoutMs) ? question.timeoutMs : 15000);
+  if (Number.isFinite(question.longestMs)) reviewLast = now() + question.longestMs;
+  else if (isNew) reviewLast = now() + 60000;
+  reviewCard.classList.toggle('held', Boolean(question.held));
+  if (isNew) {
+    const summary = String(question.summary || 'Do this'), yes = YES_LABEL[question.kind] || YES_LABEL.confirm;
+    reviewNoteUntil = 0; hovering = false;
+    $('reviewSummary').textContent = $('reviewSummary').title = summary;
+    $('reviewYes').textContent = yes;
+    $('reviewAll').hidden = !question.allowAll;
+    $('reviewAll').title = question.app ? `pip stops asking about this in ${question.app} until this task is done` : '';
+    $('reviewNo').disabled = false;
+    armReview(false);
+    clearTimeout(reviewArm);
+    reviewArm = setTimeout(() => armReview(true), SETTLE_MS);
+    reviewCard.hidden = false;
+    setPhase({ phase: 'waiting' });
+    $('reviewSay').textContent = `pip asks: ${summary}? Press ${yes} or Cancel with the mouse. Escape cancels. If a chat asked, you can answer yes or no there. ${Math.ceil((reviewEnds - now()) / 1000)} seconds left.`;
+    clearInterval(reviewTick);
+    reviewTick = setInterval(drawReviewTime, 250);
+  }
+  drawReviewTime();
+  if (isNew) placeReview();
+}
+
+function armReview(on) { $('reviewYes').disabled = $('reviewAll').disabled = !on; }
+
+async function replyReview(yes, all = false) {
+  const question = activeReview;
+  if (!question) return;
+  armReview(false);
+  $('reviewNo').disabled = yes === false;
+  try {
+    const accepted = await g.answerReview(question.id, yes, all);
+    if (accepted) { applyReview({ id: question.id, open: false }); return; }
+    const current = await g.getReview();
+    if (activeReview?.id !== question.id) return;
+    if (!current) { applyReview({ id: question.id, open: false }); return; }
+    applyReview(current);
+    noteReview('Press again');
+  } catch {
+    if (activeReview?.id === question.id) noteReview('Not sent, press again');
+  }
+  if (activeReview?.id === question.id) { armReview(true); $('reviewNo').disabled = false; }
+}
+function noteReview(text) { reviewNoteUntil = now() + 2000; reviewTime.textContent = text; }
+
+// Only a pointer says yes. Return on its way from pip's own typing, or a press that
+// comes through UI Automation, arrives as a click without a pointer.
+const byHand = (event) => event.isTrusted && event.detail > 0 && Boolean(event.pointerType);
+$('reviewNo').addEventListener('click', () => replyReview(false));
+$('reviewYes').addEventListener('click', (event) => { if (byHand(event)) replyReview(true); });
+$('reviewAll').addEventListener('click', (event) => { if (byHand(event)) replyReview(true, true); });
+document.addEventListener('keydown', (event) => {
+  if (activeReview && event.key === 'Escape') { event.preventDefault(); replyReview(false); }
+});
+
+function hoverReview(on) {
+  if (on === hovering || !activeReview) return;
+  hovering = on;
+  g?.hoverReview?.(activeReview.id, on).then((current) => { if (current && hovering === on) applyReview(current); }).catch(() => {});
+}
+reviewCard.addEventListener('pointerenter', () => hoverReview(true));
+reviewCard.addEventListener('pointerleave', () => hoverReview(false));
+// The overlay stops getting the mouse once the pointer is off the pill, so the
+// pointer position from the core decides as well.
+function hoverAt(x, y) {
+  if (!activeReview) return;
+  const rect = reviewCard.getBoundingClientRect();
+  hoverReview(x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
+}
+new ResizeObserver(() => { if (activeReview) placeReview(); }).observe(reviewCard);
+window.addEventListener('resize', placeReview);
+
+// How the run is doing. The chip and the mascot's face follow it.
+const PHASES = { working: 'pip is using your computer', paused: 'Paused', waiting: 'Waiting for you' };
+let phase = 'working', runLabel = '';
+function setPhase(event) {
+  phase = PHASES[event?.phase] ? event.phase : 'working';
+  const text = PHASES[phase], extra = phase === 'working' ? runLabel : String(event?.label || '');
+  $('control').dataset.phase = phase;
+  if ($('controlState').textContent !== text) $('controlState').textContent = text;
+  $('controlLabel').textContent = extra === text ? '' : extra;
+  // While pip waits, Escape answers the question, and the pill says so.
+  $('controlStop').hidden = phase === 'waiting';
+  showFace();
+}
+
+// Where pip acts: the mascot flies there, a click leaves a ripple.
+const HOLD_MS = 1800, RIPPLE_MS = 520, LABEL_MAX = 28;
+const actLabel = $('actLabel');
+let act = null, ripple = null, actTimer = null;
+
+function shortLabel(text) {
+  const chars = [...String(text || '').replace(/\s+/g, ' ').trim()];
+  return chars.length > LABEL_MAX ? chars.slice(0, LABEL_MAX - 1).join('').trimEnd() + '…' : chars.join('');
+}
+
+// Top left of the mascot itself. The buddy box also holds the label and the bubble.
+function mascotAt() {
+  if (act) return act.flight ? window.PipFlight.poseAt(act.flight, now() / 1000).point : { x: act.x, y: act.y };
+  if (hiddenNow) {
+    return mascot.cursor.x > 0 ? { x: mascot.cursor.x + 16, y: mascot.cursor.y + 6 } : { x: innerWidth / 2 - MASCOT / 2, y: 6 };
+  }
+  return { x: flipped ? mascot.x + bw - MASCOT : mascot.x, y: mascot.y + (bh - MASCOT) / 2 };
+}
+
+function flyMascot(x, y, { label = '', click = null, hold = 0 } = {}) {
+  const from = mascotAt();
+  buddy.classList.add('acting');
+  // The next action came before the mascot arrived. Its click still happened.
+  if (act?.click) startRipple(act.click);
+  clearTimeout(actTimer); actTimer = null;
+  clearTimeout(dockTimer); dockTimer = null;
+  actLabel.textContent = shortLabel(label);
+  actLabel.hidden = !actLabel.textContent;
+  const flies = !motionPreference.matches && window.PipFlight && Math.hypot(x - from.x, y - from.y) > 2;
+  act = { x, y, click, hold, landed: false, flight: flies ? window.PipFlight.planFlight(from, { x, y }, now() / 1000, 'fast') : null };
+  if (mascot.dockedNotified) { mascot.dockedNotified = false; g?.notifyDocked?.(false); }
+  wake();
+}
+
+function startRipple(spot) { ripple = { ...spot, start: now() }; }
+
+function showControlAct(event) {
+  const { x, y, kind, label, ms } = event || {};
+  if (![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) || kind === 'review' || activeReview) return;
+  const px = x * innerWidth, py = y * innerHeight;
+  movePipPointer(px, py, ms);
+  // Above the spot, so the face does not cover what pip works on.
+  const above = py - MASCOT - 18;
+  flyMascot(clamp(px - MASCOT / 2, EDGE, innerWidth - MASCOT - EDGE), above >= EDGE ? above : py + 28,
+    { label, click: kind === 'click' ? { x: px, y: py } : null, hold: HOLD_MS });
+}
+
+function endAct() {
+  clearTimeout(actTimer); actTimer = null;
+  if (act) {
+    const at = mascotAt();
+    buddy.classList.remove('acting');
+    act = null;
+    actLabel.hidden = true;
+    mascotEl.style.rotate = mascotEl.style.scale = '';
+    mascot.x = flipped ? at.x + MASCOT - bw : at.x;
+    mascot.y = at.y;
+    mascot.mode = 'cursor';
+  }
+  syncCursorPresence();
+  wake();
+}
+
+function moveAct(t) {
+  const flying = act.flight && !motionPreference.matches && !window.PipFlight.finishedAt(act.flight, t / 1000);
+  const pose = flying ? window.PipFlight.poseAt(act.flight, t / 1000) : { point: { x: act.x, y: act.y }, tilt: 0, scale: 1 };
+  if (flying) drawTrail(window.PipFlight.trailAt(act.flight, t / 1000));
+  else act.flight = null;
+  if (!flying && !act.landed) {
+    act.landed = true;
+    if (act.click) { startRipple(act.click); act.click = null; }
+    if (act.hold) actTimer = setTimeout(endAct, act.hold);
+  }
+  setHidden(false);
+  const flip = act.x > innerWidth * 0.65;
+  if (flip !== flipped) { flipped = flip; buddy.classList.toggle('flip', flip); }
+  mascot.x = flip ? pose.point.x + MASCOT - bw : pose.point.x;
+  mascot.y = pose.point.y - (bh - MASCOT) / 2;
+  lastTransform = `translate3d(${mascot.x.toFixed(1)}px, ${mascot.y.toFixed(1)}px, 0)`;
+  buddy.style.transform = lastTransform;
+  // Only the mascot tilts, so the label beside it stays readable.
+  mascotEl.style.rotate = `${pose.tilt.toFixed(2)}deg`;
+  mascotEl.style.scale = pose.scale.toFixed(3);
+  return Boolean(flying);
+}
+
+function drawTrail(dots) {
+  ctx.fillStyle = '#8fb6ff';
+  for (const dot of dots) {
+    ctx.globalAlpha = dot.alpha;
+    ctx.beginPath(); ctx.arc(dot.point.x + MASCOT / 2, dot.point.y + MASCOT / 2, dot.size, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRipple(t) {
+  if (!ripple) return false;
+  const p = (t - ripple.start) / RIPPLE_MS;
+  if (p >= 1) { ripple = null; return false; }
+  const still = motionPreference.matches;
+  ctx.globalAlpha = still ? 1 : 1 - Math.max(0, p);
+  ctx.beginPath(); ctx.arc(ripple.x, ripple.y, still ? 18 : 8 + 24 * ease(p), 0, Math.PI * 2);
+  ctx.strokeStyle = CASING; ctx.lineWidth = 5; ctx.stroke();
+  ctx.strokeStyle = '#8fb6ff'; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.globalAlpha = 1;
+  return true;
+}
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
@@ -91,7 +412,8 @@ function applySettings(s) {
   const squad = M?.getSquad ? M.getSquad(squadId) : null;
   if (squad && mascotEl) {
     mascotEl.style.filter = squad.filter !== 'none' ? `${squad.filter} drop-shadow(0 4px 10px rgba(0,0,0,.45))` : 'drop-shadow(0 4px 10px rgba(0,0,0,.45))';
-    if (mascotView) mascotView.setColors?.(squad.filter === 'none' ? '#4c8dff' : (squad.accent || '#4c8dff'));
+    mascotTint = squad.filter === 'none' ? '#4c8dff' : (squad.accent || '#4c8dff');
+    mascotView?.setColors?.(mascotTint);
   }
   syncCursorPresence();
 }
@@ -112,7 +434,7 @@ function countActiveTasks() {
 }
 
 function shouldShowByCursor() {
-  return state !== 'idle'
+  return Boolean(activeReview) || Boolean(act) || state !== 'idle'
     || Boolean(bodyState?.state && bodyState.state !== 'idle')
     || bubble.classList.contains('show')
     || Boolean($('control')?.classList.contains('on'))
@@ -141,13 +463,20 @@ function refreshActiveTasks() {
   }).catch(() => {});
 }
 
+// A run that waits or steps back shows on the face too.
+function showFace() {
+  if (phase === 'waiting') showAsset(M.forState('needs'));
+  else if (phase === 'paused') showAsset(M.forBody({ expression: 'sleepy' }));
+  else showAsset(bodyState ? M.forBody(bodyState) : M.forState(state));
+}
 function showAsset(art) {
+  mascotArt = art;
   if (mascotView) mascotView.apply(art);
-  else if (art.src !== assetSrc) { mascotEl.src = art.src; assetSrc = art.src; }
+  else if (!window.PixelMascot && !window.PipBlob && art.src !== assetSrc) { mascotEl.src = art.src; assetSrc = art.src; }
   mascotEl.classList.toggle('animated', art.anim);
   mascotEl.classList.toggle('speaking', state === 'speaking' && !art.anim);
 }
-try { if (mascotView) mascotView.apply(M.forState('idle')); else mascotEl.src = M.forState('idle').src; } catch {}
+try { showAsset(M.forState('idle')); } catch {}
 
 function canDock() {
   return !shouldShowByCursor();
@@ -182,11 +511,15 @@ function pulseControlGlow(xFrac, yFrac, colorHex) {
 }
 
 if (g) {
+  g.onReviewState?.(applyReview);
+  g.onControlAct?.(showControlAct);
+  g.onControlPhase?.(setPhase);
   g.getSettings?.().then(applySettings).catch(() => {});
   g.onSettingsChanged?.(applySettings);
   g.onCursorPos((p) => {
     mascot.cursor.x = p.x; mascot.cursor.y = p.y; observeCursorShake(p.x);
-    if (mascot.mode === 'cursor') wake();
+    hoverAt(p.x, p.y);
+    if (mascot.mode === 'cursor' && !act) wake();
   });
   g.onState(applyState); g.getState().then(applyState).catch(() => {});
   g.onBodyState?.(applyBody);
@@ -199,6 +532,15 @@ if (g) {
   g.onControlState?.(({ on, label, color }) => {
     const ctrlEl = $('control');
     ctrlEl.classList.toggle('on', Boolean(on));
+    runLabel = on && label != null ? String(label) : on ? runLabel : '';
+    if (!on) {
+      pointerFlight.active = false;
+      if (pipPointer) pipPointer.hidden = true;
+      if (!activeReview) { setPhase({ phase: 'working' }); endAct(); }
+    }
+    else if (phase === 'working') setPhase({ phase });
+    // The chip came or went, and the pill keeps clear of it.
+    placeReview();
     if (color) ctrlEl.style.setProperty('--ctrl-color', color);
     else if (!on) {
       ctrlEl.style.removeProperty('--ctrl-color');
@@ -209,7 +551,6 @@ if (g) {
       pulseControlGlow(mascot.cursor.x > 0 ? mascot.cursor.x : 0.5, mascot.cursor.y > 0 ? mascot.cursor.y : 0.5, color);
       syncCursorPresence();
     }
-    if (label != null) $('controlLabel').textContent = on ? String(label) : '';
   });
   g.onAgentStep?.(handleAgentStep);
   g.onAgentsChanged?.((list) => { activeAgentList = Array.isArray(list) ? list : []; syncCursorPresence(); });
@@ -223,13 +564,13 @@ function applyState(s) {
   const prev = state;
   state = (s && s.state) || 'idle';
   if (state === 'listening' && prev !== 'listening') Earcons?.play('listen');
-  if (!bodyState) showAsset(M.forState(state));
+  if (!bodyState) showFace();
   mascotEl.classList.toggle('speaking', state === 'speaking' && !M.forBody(bodyState).anim);
   syncCursorPresence();
 }
 function applyBody(body) {
   bodyState = body || null;
-  showAsset(M.forBody(bodyState));
+  showFace();
   syncCursorPresence();
 }
 function setMode(mode, target) {
@@ -730,7 +1071,7 @@ function draw() {
   raf = 0;
   const t = now(), dt = lastFrame ? Math.min(64, t - lastFrame) : 16;
   lastFrame = t;
-  if (shapes.length) {
+  if (shapes.length || ripple || act?.flight) {
     if (!canvasDirty) resize();
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     canvasDirty = true;
@@ -869,10 +1210,12 @@ function draw() {
 
   ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   const moving = moveMascot(t, dt);
+  const pointerMoving = updatePipPointer(t);
+  const rippling = drawRipple(t);
   const crewMoving = moveCrew(t, dt);
   // Under reduced motion the shapes are a static frame, so they need no per-frame redraw.
   const shapesAnimating = shapes.length > 0 && !motionPreference.matches;
-  if (moving || crewMoving || shapesAnimating || (canvasDirty && !shapes.length)) {
+  if (moving || pointerMoving || rippling || crewMoving || shapesAnimating || (canvasDirty && !shapes.length)) {
     raf = requestAnimationFrame(draw);
     return;
   }
@@ -893,9 +1236,16 @@ function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcT
 
 let bw = 46, bh = 46, flipped = false, hiddenNow = buddy.classList.contains('hidden'), lastTransform = '';
 new ResizeObserver(() => { bw = buddy.offsetWidth; bh = buddy.offsetHeight; wake(); }).observe(buddy);
+function setHidden(hide) {
+  if (hide === hiddenNow) return;
+  hiddenNow = hide;
+  buddy.classList.toggle('hidden', hide);
+  if (hide) unmountMascot(); else mountMascot();
+}
 function moveMascot(t, dt) {
+  if (act) return moveAct(t);
   if (mascot.mode === 'hidden') {
-    if (!hiddenNow) { hiddenNow = true; buddy.classList.add('hidden'); }
+    setHidden(true);
     return false;
   }
   if (mascot.mode === 'docked') {
@@ -914,11 +1264,11 @@ function moveMascot(t, dt) {
   if (settled) { mascot.x = mascot.tx; mascot.y = mascot.ty; }
 
   if (mascot.mode === 'docked' && settled) {
-    if (!hiddenNow) { hiddenNow = true; buddy.classList.add('hidden'); }
+    setHidden(true);
     if (!mascot.dockedNotified) { mascot.dockedNotified = true; g?.notifyDocked?.(true); }
     return false;
   }
-  if (hiddenNow) { hiddenNow = false; buddy.classList.remove('hidden'); }
+  setHidden(false);
 
   const reducedMotion = motionPreference.matches;
   const bobbing = !reducedMotion && mascot.mode === 'point';

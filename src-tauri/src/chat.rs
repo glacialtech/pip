@@ -1,11 +1,13 @@
 use crate::body;
+use crate::computer::{self, Answer, Due, End, OnScreen, Queue, Run};
 use crate::desktop;
 use crate::llm;
 use crate::providers;
 use crate::state::AppState;
+use crate::takeover;
 use crate::tools;
 use crate::windows;
-use once_cell::sync::Lazy;
+use once_cell::sync::{Lazy, OnceCell};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -13,28 +15,475 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
-static INFLIGHT: Lazy<Mutex<HashMap<String, Arc<AtomicBool>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+/// Calls the turn loop handles itself. They need the whole answer, so nothing
+/// from the first of them on starts early.
+const LOOP_CALLS: &[&str] = &["draw", "board", "point", "guide", "job", "screen", "game_observe"];
+/// Calls that may still run after ones that were written behind them.
+const LATE_OK: &[&str] = &["draw", "board", "point", "guide", "job", "screen", "game_observe", "windows", "ui_list", "screen_text"];
 
-pub fn cancel(app: &AppHandle, thread_id: &str) {
-    let map = INFLIGHT.lock();
-    if thread_id.is_empty() {
-        for flag in map.values() {
-            flag.store(true, Ordering::Relaxed);
-        }
-    } else if let Some(flag) = map.get(thread_id) {
-        flag.store(true, Ordering::Relaxed);
+/// What the user writes while their turn is running.
+#[derive(Default)]
+struct Added(Mutex<Notes>);
+
+#[derive(Default)]
+struct Notes {
+    texts: Vec<String>,
+    closed: bool,
+}
+
+impl Added {
+    /// For work that is over before anything could be added.
+    #[cfg(test)]
+    fn none() -> Self {
+        Added(Mutex::new(Notes { texts: Vec::new(), closed: true }))
     }
-    windows::set_control_border(app, false, "", "");
+
+    /// `save` runs before the turn can see the text, so the saved messages keep
+    /// their order.
+    fn put(&self, text: &str, save: impl FnOnce()) -> bool {
+        let mut notes = self.0.lock();
+        if notes.closed {
+            return false;
+        }
+        save();
+        notes.texts.push(text.to_string());
+        true
+    }
+
+    fn waiting(&self) -> bool {
+        !self.0.lock().texts.is_empty()
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().texts)
+    }
+
+    /// Ends the turn for good, unless something came in while the last answer
+    /// was written. Then it hands that over and stays open.
+    fn close(&self) -> Vec<String> {
+        let mut notes = self.0.lock();
+        notes.closed = notes.texts.is_empty();
+        std::mem::take(&mut notes.texts)
+    }
+
+    fn shut(&self) {
+        self.0.lock().closed = true;
+    }
+
+    /// Closes additions only when nothing is waiting yet.
+    fn try_shut(&self) -> bool {
+        let mut notes = self.0.lock();
+        if !notes.texts.is_empty() {
+            return false;
+        }
+        notes.closed = true;
+        true
+    }
+
+    fn reopen(&self) {
+        self.0.lock().closed = false;
+    }
+}
+
+#[derive(Clone)]
+struct Turn {
+    cancel: Arc<AtomicBool>,
+    added: Arc<Added>,
+}
+
+#[derive(Default)]
+struct Inflight {
+    runs: HashMap<String, Turn>,
+    cancel_all: u64,
+    cancel_thread: HashMap<String, u64>,
+}
+
+struct CancelTicket {
+    all: u64,
+    thread: u64,
+    requested_tid: String,
+}
+
+impl Inflight {
+    fn ticket(&self, tid: &str) -> CancelTicket {
+        CancelTicket {
+            all: self.cancel_all,
+            thread: if tid.is_empty() {
+                0
+            } else {
+                self.cancel_thread.get(tid).copied().unwrap_or(0)
+            },
+            requested_tid: tid.to_string(),
+        }
+    }
+
+    fn was_cancelled(&self, thread_id: &str, ticket: &CancelTicket) -> bool {
+        self.cancel_all != ticket.all
+            || (!ticket.requested_tid.is_empty()
+                && self.cancel_thread.get(&ticket.requested_tid).copied().unwrap_or(0) != ticket.thread)
+            || (ticket.requested_tid.is_empty()
+                && self.cancel_thread.get(thread_id).copied().unwrap_or(0) > 0)
+    }
+
+    fn note_cancel(&mut self, thread_id: &str) {
+        if thread_id.is_empty() {
+            self.cancel_all = self.cancel_all.wrapping_add(1);
+        } else {
+            if self.cancel_thread.len() > 256 && !self.cancel_thread.contains_key(thread_id) {
+                let live = &self.runs;
+                self.cancel_thread.retain(|k, _| live.contains_key(k));
+            }
+            let entry = self.cancel_thread.entry(thread_id.to_string()).or_insert(0);
+            *entry = entry.wrapping_add(1);
+        }
+    }
+}
+
+static INFLIGHT: Lazy<Mutex<Inflight>> = Lazy::new(|| Mutex::new(Inflight::default()));
+static LAST_SCROLL: Lazy<Mutex<HashMap<String, crate::instant::LastScroll>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+static APP: OnceCell<AppHandle> = OnceCell::new();
+
+/// Takes the turn off the list when it ends, however it ends.
+struct TurnGuard {
+    thread_id: String,
+    turn: Turn,
+}
+
+impl TurnGuard {
+    /// A new turn replaces the one that still runs in the thread.
+    #[cfg(test)]
+    fn new(thread_id: &str, added: Added) -> Self {
+        Self::new_with_ticket(thread_id, added, None)
+    }
+
+    fn new_with_ticket(thread_id: &str, added: Added, ticket: Option<&CancelTicket>) -> Self {
+        let mut state = INFLIGHT.lock();
+        let pre_cancelled = ticket.is_some_and(|t| state.was_cancelled(thread_id, t));
+        let turn = Turn {
+            cancel: Arc::new(AtomicBool::new(pre_cancelled)),
+            added: Arc::new(added),
+        };
+        if let Some(old) = state.runs.insert(thread_id.to_string(), turn.clone()) {
+            old.cancel.store(true, Ordering::Relaxed);
+            takeover::interrupt();
+        }
+        TurnGuard { thread_id: thread_id.to_string(), turn }
+    }
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        remove_inflight(&mut INFLIGHT.lock().runs, &self.thread_id, &self.turn);
+    }
+}
+
+fn is_stop(text: &str) -> bool {
+    let clean: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'š' => 's',
+            'ž' => 'z',
+            'č' | 'ć' => 'c',
+            'đ' => 'd',
+            '.' | '!' | '?' | ',' => ' ',
+            c => c,
+        })
+        .collect();
+    let phrase = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        phrase.as_str(),
+        "stop"
+            | "stop it"
+            | "stop now"
+            | "stop please"
+            | "please stop"
+            | "cancel"
+            | "cancel it"
+            | "cancel please"
+            | "abort"
+            | "stani"
+            | "stani molim te"
+            | "molim te stani"
+            | "prekini"
+            | "prekini molim te"
+            | "zaustavi"
+            | "zaustavi to"
+            | "zaustavi molim te"
+            | "prestani"
+            | "prestani molim te"
+    )
+}
+
+fn mark_cancelled_with(runs: &mut HashMap<String, Turn>, thread_id: &str, mut on_close: impl FnMut(&str)) -> bool {
+    let mut found = thread_id.is_empty();
+    let mut ids = Vec::new();
+    for (id, turn) in runs.iter() {
+        if thread_id.is_empty() || id == thread_id {
+            turn.cancel.store(true, Ordering::Relaxed);
+            ids.push(id.clone());
+            found = true;
+        }
+    }
+    for id in ids {
+        on_close(&id);
+    }
+    found
+}
+
+fn mark_cancelled(thread_id: &str) -> bool {
+    let mut ids = Vec::new();
+    let found = {
+        let mut state = INFLIGHT.lock();
+        state.note_cancel(thread_id);
+        mark_cancelled_with(&mut state.runs, thread_id, |id| ids.push(id.to_string()))
+    };
+    for id in ids {
+        crate::review::new_request(&id);
+    }
+    if found {
+        takeover::interrupt();
+    }
+    found
+}
+
+/// Stops the turn of a thread, or every turn for an empty id.
+pub fn cancel(app: &AppHandle, thread_id: &str) {
+    mark_cancelled(thread_id);
+    computer::calm(app);
     let _ = app.emit_to("companion", "bubble:cancel", json!({}));
+}
+
+/// Hands a message to the turn that is running in this thread. False when none is.
+pub fn steer(thread_id: &str, text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let save = || {
+        if let Some(app) = APP.get() {
+            let _ = app.state::<AppState>().db.add_message(thread_id, "user", text);
+        }
+    };
+    let answered = crate::review::answer_in_words(thread_id, text);
+    if is_stop(text) {
+        let active = INFLIGHT
+            .lock()
+            .runs
+            .get(thread_id)
+            .is_some_and(|t| !t.cancel.load(Ordering::Relaxed));
+        if answered.is_some() || active {
+            save();
+            if let Some(app) = APP.get() {
+                cancel(app, thread_id);
+            } else {
+                mark_cancelled(thread_id);
+            }
+            return true;
+        }
+        return false;
+    }
+    if answered.is_some() {
+        save();
+        return true;
+    }
+    let Some(turn) = INFLIGHT.lock().runs.get(thread_id).cloned() else {
+        return false;
+    };
+    if turn.cancel.load(Ordering::Relaxed) {
+        return false;
+    }
+    let taken = turn.added.put(text, save);
+    if taken {
+        crate::review::new_words(thread_id);
+        takeover::let_go();
+    }
+    taken
 }
 
 pub fn is_cancelled(thread_id: &str) -> bool {
     INFLIGHT
         .lock()
+        .runs
         .get(thread_id)
-        .map(|flag| flag.load(Ordering::Relaxed))
+        .map(|turn| turn.cancel.load(Ordering::Relaxed))
         .unwrap_or(false)
+}
+
+fn remove_inflight(runs: &mut HashMap<String, Turn>, thread_id: &str, completed: &Turn) {
+    if runs.get(thread_id).is_some_and(|current| Arc::ptr_eq(&current.cancel, &completed.cancel)) {
+        runs.remove(thread_id);
+    }
+}
+
+/// The tools of a request are picked by the words of the last user message, so
+/// messages from the loop repeat what the work is about.
+fn belongs_to(request: &str) -> String {
+    format!(
+        "[This belongs to the request \"{}\". Go on with the tools you need: open, click, type, look at the screen, search the web, read files.]",
+        request.chars().take(400).collect::<String>()
+    )
+}
+
+fn added_message(text: &str, request: &str) -> Value {
+    json!({ "role": "user", "content": format!("[The user added while you were working: {}]\n{}", text, belongs_to(request)) })
+}
+
+fn broken_answer_message(request: &str) -> Value {
+    json!({ "role": "user", "content": format!(
+        "[Your last answer broke off because the connection failed. The results above are what ran. Go on from there and do not repeat what worked.]\n{}",
+        belongs_to(request)
+    )})
+}
+
+fn tool_images_note(request: &str) -> String {
+    format!(
+        "[Images from the preceding tool calls. Use these visual observations and full-screen coordinates to continue or answer.]\n{}",
+        belongs_to(request)
+    )
+}
+
+fn after_look_note(acted: bool, request: &str) -> String {
+    let lead = if acted {
+        "The screen after your actions (Pip excluded; .1...9 edge ticks; red ring marks cursor). Check that they worked, do the remaining steps, or answer clearly once the whole task is complete."
+    } else {
+        "The current screen (Pip excluded; .1...9 edge ticks; red ring marks cursor)."
+    };
+    format!("{}\n{}", lead, belongs_to(request))
+}
+
+fn final_check_note(request: &str) -> String {
+    format!(
+        "Final check: confirm the user's entire request is actually done in one concise response, or finish any remaining steps now with tool calls.\n{}",
+        belongs_to(request)
+    )
+}
+
+fn premature_open_message(request: &str) -> Value {
+    json!({
+        "role": "user",
+        "content": format!(
+            "[System: Opening the app or website was only step 1 of the user's request. Inspect the current screen and `[Interactive Elements on Screen]` (or call `zoom` on header/menu icons if unlabeled), and carry out the rest of their request now before replying.]\n{}",
+            belongs_to(request)
+        )
+    })
+}
+
+fn stall_nudge_message(request: &str) -> Value {
+    json!({
+        "role": "user",
+        "content": format!(
+            "[System: Don't stop or ask, finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]\n{}",
+            belongs_to(request)
+        )
+    })
+}
+
+fn switch_to_fenced_prompt(convo: &mut [Value], pc_on: bool, prompt: impl FnOnce() -> String) {
+    if pc_on {
+        if let Some(first) = convo.first_mut() {
+            *first = json!({ "role": "system", "content": prompt() });
+        }
+    }
+}
+
+fn unique(lines: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in lines {
+        if !out.contains(line) {
+            out.push(line.clone());
+        }
+    }
+    out
+}
+
+fn so_far(done: &[String]) -> String {
+    if done.is_empty() {
+        String::new()
+    } else {
+        format!(" Done so far:\n\n{}", unique(done).join("\n\n"))
+    }
+}
+
+fn model_gone_reply(done: &[String]) -> String {
+    format!("The model stopped answering before I was finished.{}", so_far(done))
+}
+
+fn stuck_reply(done: &[String]) -> String {
+    format!("I got stuck: the same action kept having no effect, so I stopped.{}", so_far(done))
+}
+
+/// What a finished call means to the user, for a turn in which the model says
+/// nothing itself.
+fn summary_of(tool: &str, receipt: &Value) -> Option<String> {
+    let result = receipt.get("result")?;
+    match tool {
+        "windows" => {
+            let lines: Vec<String> = result.as_str()?.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("- {}", l)).collect();
+            (!lines.is_empty()).then(|| format!("Here are your open windows:\n{}", lines.join("\n")))
+        }
+        "screen" | "ui_list" | "screen_text" => None,
+        "memory" if result.is_array() => {
+            let found = result.as_array()?;
+            if found.is_empty() {
+                return Some("No matching saved memories found.".into());
+            }
+            let lines: Vec<String> = found.iter().filter_map(|m| m.get("content").and_then(|v| v.as_str())).map(|s| format!("- {}", s)).collect();
+            (!lines.is_empty()).then(|| format!("From memory:\n{}", lines.join("\n")))
+        }
+        "memory" if result.is_object() => result.get("saved").and_then(|v| v.as_str()).map(|fact| format!("Saved to memory: **{}**", fact)),
+        "routine" if result.is_object() => {
+            let name = result.get("name").and_then(|v| v.as_str())?;
+            let schedule = result.get("schedule").and_then(|v| v.as_str()).unwrap_or("scheduled");
+            Some(format!("::status[Routine scheduled]{{state=ok note=\"{}\"}} **{}**", schedule, name))
+        }
+        _ => {
+            let text = result.as_str()?.trim();
+            (!text.is_empty()).then(|| text.chars().take(600).collect())
+        }
+    }
+}
+
+/// The reply as it comes in, shown to the user piece by piece.
+struct Reply<'a> {
+    app: &'a AppHandle,
+    thread_id: &'a str,
+    cancel: &'a AtomicBool,
+    raw: String,
+    shown: String,
+    /// How many body actions in `raw` have been carried out.
+    actions: usize,
+    /// The next words start a new paragraph.
+    gap: bool,
+    muted: bool,
+}
+
+impl<'a> Reply<'a> {
+    fn new(app: &'a AppHandle, thread_id: &'a str, cancel: &'a AtomicBool) -> Self {
+        Reply { app, thread_id, cancel, raw: String::new(), shown: String::new(), actions: 0, gap: false, muted: false }
+    }
+
+    fn say(&mut self, words: &str) {
+        if self.muted || self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if self.gap && !words.trim().is_empty() && !self.raw.is_empty() {
+            self.raw.push_str("\n\n");
+            self.gap = false;
+        }
+        self.raw.push_str(words);
+        let parsed = body::parse_body(&self.raw);
+        while self.actions < parsed.len() {
+            body::apply_action(self.app, &parsed[self.actions]);
+            self.actions += 1;
+        }
+        let visible = body::visible_text(&self.raw, false);
+        if let Some(delta) = next_vis_delta(&mut self.shown, &visible) {
+            let _ = self.app.emit("chat:delta", json!({ "threadId": self.thread_id, "delta": delta }));
+            let _ = self.app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
+        }
+    }
 }
 
 fn candidates(cfg: &Value, route: &Value) -> Vec<(String, Option<String>)> {
@@ -155,15 +604,6 @@ fn compact_old_tool_results(convo: &mut [Value]) {
     }
 }
 
-fn convo_has_images(convo: &[Value]) -> bool {
-    convo.iter().any(|m| {
-        m.get("content")
-            .and_then(|v| v.as_array())
-            .map(|parts| parts.iter().any(|p| p.get("type").and_then(|v| v.as_str()) == Some("image_url")))
-            .unwrap_or(false)
-    })
-}
-
 fn next_vis_delta(prev: &mut String, cur: &str) -> Option<String> {
     if cur.len() <= prev.len() {
         return None;
@@ -185,56 +625,175 @@ fn next_vis_delta(prev: &mut String, cur: &str) -> Option<String> {
     }
 }
 
-async fn try_direct_pc_shortcut(app: &AppHandle, state: &AppState, tid: &str, clean: &str) -> Option<Value> {
-    let multi_re = regex::Regex::new(r"(?i)\b(and|then|type|write|paste|save|click|calculate|search|find|walk|guide|show\s+me|point|explain|summarize|research|compare|read|list|in\s+it|into)\b").unwrap();
-    if multi_re.is_match(clean) {
-        return None;
+fn strip_error_prefix(s: &str) -> &str {
+    let mut out = s.trim();
+    while let Some(rest) = out
+        .get(..6)
+        .filter(|p| p.eq_ignore_ascii_case("error:"))
+        .map(|_| &out[6..])
+    {
+        out = rest.trim_start();
     }
-    let open_re = regex::Regex::new(r"(?i)^(?:please\s+|can\s+you\s+|could\s+you\s+|hey\s+pip\s*,?\s*)?(?:open|launch|start)(?:\s+up)?\s+(?:the\s+|my\s+)?([a-z0-9._:/\-\s]{2,48}?)(?:\s+app|\s+application|\s+window|\s+for\s+me|\s+please|\s+now)?[.!?\s]*$").unwrap();
-    let caps = open_re.captures(clean)?;
-    let target = caps[1].trim().to_string();
-    if target.is_empty() {
-        return None;
-    }
-    windows::set_control_border(app, true, &format!("opening {}", target), "#4c8dff");
-    let _ = app.emit_to("home", "island:close", json!({}));
-    let tgt_clone = target.clone();
-    let out = tokio::task::spawn_blocking(move || desktop::open_target(&tgt_clone))
-        .await
-        .unwrap_or_else(|e| format!("error: {}", e));
-    windows::set_control_border(app, false, "", "");
-    if out.starts_with("error:") {
-        return None;
-    }
-    let reply = format!("Opened **{}** for you.", target);
-    body::notice(app, "success");
-    let _ = state.db.add_message(tid, "assistant", &reply);
-    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": reply }));
-    let _ = app.emit("chat:done", json!({ "threadId": tid, "text": reply }));
-    let _ = app.emit_to("companion", "bubble:done", json!({ "text": reply }));
-    Some(json!({ "threadId": tid, "text": reply }))
+    out
 }
 
-pub(crate) fn prune_images(convo: &mut [Value], keep: usize) {
-    let mut seen = 0usize;
-    for msg in convo.iter_mut().rev() {
-        if let Some(Value::Array(parts)) = msg.get_mut("content") {
-            if parts
-                .iter()
-                .any(|p| p.get("type").and_then(|v| v.as_str()) == Some("image_url"))
-            {
-                seen += 1;
-                if seen > keep {
-                    for p in parts.iter_mut() {
-                        if p.get("type").and_then(|v| v.as_str()) == Some("image_url") {
-                            *p = json!({ "type": "text", "text": "[earlier screenshot removed]" });
-                        }
-                    }
-                }
+/// What the user reads after a direct command.
+fn direct_reply(results: &[Value], end: Option<&End>, label: &str) -> (bool, String) {
+    let on = |r: &Value, key: &str| r.get(key).and_then(Value::as_bool) == Some(true);
+    if end == Some(&End::StillBusy) {
+        return (false, computer::STILL_BUSY_REPLY.to_string());
+    }
+    if results.iter().any(|r| on(r, "interrupted")) {
+        return (false, "You were using the computer, so I did not finish that. Say it again when I should do it.".into());
+    }
+    let success = !results.is_empty() && results.iter().all(|r| on(r, "ok"));
+    if success {
+        let raw = results
+            .iter()
+            .filter_map(|r| r.get("result").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let reply = if let Some(what) = label.strip_prefix("Open ") {
+            if raw.to_lowercase().contains("switched to it") {
+                format!("Switched to **{}**.", what)
+            } else {
+                format!("Opened **{}**.", what)
             }
+        } else {
+            match label {
+                "Scroll down" => "Scrolled down.".into(),
+                "Scroll up" => "Scrolled up.".into(),
+                "Page down" => "Scrolled down a page.".into(),
+                "Page up" => "Scrolled up a page.".into(),
+                "Scroll again" => "Scrolled again.".into(),
+                "Type text" => "Typed it.".into(),
+                "Undo" => "Undone.".into(),
+                "Switch tab" => "Switched tabs.".into(),
+                "Next tab" => "Switched to the next tab.".into(),
+                "Previous tab" => "Switched to the previous tab.".into(),
+                "New tab" => "Opened a new tab.".into(),
+                "Find on page" => "Opened find on page.".into(),
+                "Go back" => "Went back.".into(),
+                "Go forward" => "Went forward.".into(),
+                "Reload page" => "Reloaded the page.".into(),
+                "Zoom in" => "Zoomed in.".into(),
+                "Zoom out" => "Zoomed out.".into(),
+                other => format!("{} done.", other),
+            }
+        };
+        return (true, reply);
+    }
+    let text = results
+        .iter()
+        .filter_map(|r| r.get("error").and_then(Value::as_str))
+        .map(strip_error_prefix)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = if text.is_empty() {
+        "The action did not complete.".into()
+    } else {
+        text
+    };
+    (false, text)
+}
+
+fn should_fall_through_open(
+    matched: &crate::instant::Matched,
+    results: &[Value],
+    end: Option<&End>,
+) -> bool {
+    let success = !results.is_empty() && results.iter().all(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
+    !success
+        && end.is_none()
+        && matched.calls.first().and_then(|c| c.get("tool")).and_then(Value::as_str) == Some("open")
+        && !results.is_empty()
+        && results.iter().all(|r| {
+            r["refused"].is_null()
+                && r["interrupted"].is_null()
+                && r["error"].as_str().is_some_and(|e| e.starts_with("error:"))
+        })
+}
+
+async fn try_direct_pc_shortcut(
+    app: &AppHandle,
+    tid: &str,
+    clean: &str,
+    turn_guard: &TurnGuard,
+) -> Option<(bool, String)> {
+    let previous = LAST_SCROLL.lock().remove(tid);
+    if turn_guard.turn.cancel.load(Ordering::Relaxed) || turn_guard.turn.added.waiting() {
+        return None;
+    }
+    // Browser-only shortcuts require the actual foreground process.
+    let foreground = tokio::task::spawn_blocking(desktop::get_foreground_info).await.ok()?;
+    if turn_guard.turn.cancel.load(Ordering::Relaxed) || turn_guard.turn.added.waiting() {
+        return None;
+    }
+    let process = foreground.get("process").and_then(Value::as_str).unwrap_or("");
+    let matched = crate::instant::match_command(clean, previous.as_ref(), std::time::Instant::now(), process)?;
+    // Typing or pressing keys while pip's island still holds focus fails until it finishes folding.
+    if matches!(matched.calls[0]["tool"].as_str(), Some("type" | "key")) && foreground["isPip"] == true {
+        windows::yield_to_desktop(app);
+        for _ in 0..40 {
+            if turn_guard.turn.cancel.load(Ordering::Relaxed) || turn_guard.turn.added.waiting() {
+                return None;
+            }
+            if !windows::pip_in_front() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        if windows::pip_in_front() {
+            return None;
         }
     }
+    if turn_guard.turn.cancel.load(Ordering::Relaxed) || !turn_guard.turn.added.try_shut() {
+        return None;
+    }
+    let mut run = Run::chat(turn_guard.turn.cancel.clone());
+    let batch = run.execute(app, &matched.calls, Some(tid), None).await;
+    run.close().await;
+    let run_end = run.ended().cloned();
+    drop(run);
+    computer::calm(app);
+    if run_end == Some(End::Cancelled) || turn_guard.turn.cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    if should_fall_through_open(&matched, &batch.results, run_end.as_ref()) {
+        turn_guard.turn.added.reopen();
+        return None;
+    }
+    let (success, reply) = direct_reply(&batch.results, run_end.as_ref(), &matched.label);
+    if success {
+        if let Some(scroll) = matched.scroll {
+            let mut recent = LAST_SCROLL.lock();
+            recent.retain(|_, s| s.at.elapsed() < std::time::Duration::from_secs(15));
+            recent.insert(tid.to_string(), scroll);
+        }
+    }
+    Some((success, reply))
 }
+
+fn finish_stopped(app: &AppHandle, state: &AppState, tid: &str, turn_guard: TurnGuard) -> Result<Value, String> {
+    turn_guard.turn.added.shut();
+    drop(turn_guard);
+    computer::calm(app);
+    if INFLIGHT.lock().runs.contains_key(tid) {
+        return Ok(json!({ "threadId": tid, "text": "" }));
+    }
+    {
+        let mut rt = state.runtime.lock();
+        rt.state = "idle".into();
+    }
+    let _ = app.emit("state:changed", state.state_payload());
+    let text = "Stopped.";
+    state.db.add_message(tid, "assistant", text)?;
+    let _ = app.emit("chat:done", json!({ "threadId": tid, "text": text }));
+    let _ = app.emit_to("companion", "bubble:done", json!({ "text": text }));
+    Ok(json!({ "threadId": tid, "text": text }))
+}
+
 
 fn point_at_text(app: &AppHandle, target: &str, label: &str, fx_opt: Option<f64>, fy_opt: Option<f64>) -> bool {
     let t = target.trim();
@@ -371,6 +930,17 @@ fn try_nl_task_control(app: &AppHandle, state: &AppState, tid: &str, clean: &str
     None
 }
 
+/// How to take on any task, also ones nobody planned for. Nothing here is tied
+/// to one app or site: the screen shows what to do next.
+const ANY_TASK_PROMPT: &str = "\n\nANY TASK:\n\
+You can do whatever the user asks on this PC, also things no tool is named for. Work it out from the screen.\n\
+1. Look first: which app or page is in front, and what state it is in.\n\
+2. Make a short plan, do one step at a time, and look again after each step that changes the screen.\n\
+3. An unknown app, game or site: explore it like a person would. Read labels, hover, open menus, try the obvious control, zoom in on small text. Use search_web when you do not know how something works.\n\
+4. Games and visual tasks: study the picture closely, look around, zoom in on details, reason from what you see, and act yourself. Do not hand the task back.\n\
+5. When something did not work, say what you saw and try another way. Stop only when the task is really done or the user must decide (paying, deleting, sending, passwords).\n\
+Finish the whole task, not only the first part.\n";
+
 async fn stream_fenced_fallback(
     cfg: &Value,
     cands: &[(String, Option<String>)],
@@ -427,6 +997,19 @@ pub async fn send(
     }
 
     let mut tid = thread_id.unwrap_or_default();
+    if let Some(approved) = crate::review::answer_in_words(&tid, &clean) {
+        state.db.add_message(&tid, "user", &clean)?;
+        if is_stop(&clean) {
+            cancel(&app, &tid);
+        }
+        return Ok(json!({"threadId":tid,"text":if approved {"Approved."} else {"Declined."},"reviewAnswered":true}));
+    }
+    let cancel_ticket = INFLIGHT.lock().ticket(&tid);
+    crate::review::new_request(&tid);
+    // The user is done with pip's window, so a paused run need not wait longer.
+    takeover::let_go();
+    let _ = APP.set(app.clone());
+
     let exists = !tid.is_empty() && !state.db.get_thread(&tid)?.is_null();
     if !exists {
         let title: String = clean.chars().take(40).collect();
@@ -444,15 +1027,32 @@ pub async fn send(
         return Ok(ctrl_reply);
     }
 
+    let turn_guard = TurnGuard::new_with_ticket(&tid, Added::default(), Some(&cancel_ticket));
+    let cancel_flag = turn_guard.turn.cancel.clone();
+    let added = turn_guard.turn.added.clone();
+    if cancel_flag.load(Ordering::Relaxed) {
+        return finish_stopped(&app, &state, &tid, turn_guard);
+    }
+
     let cfg = state.config.lock().raw();
     let pc_on = cfg
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     if pc_on {
-        if let Some(open_reply) = try_direct_pc_shortcut(&app, &state, &tid, &clean).await {
-            return Ok(open_reply);
+        if let Some((success, reply)) = try_direct_pc_shortcut(&app, &tid, &clean, &turn_guard).await {
+            drop(turn_guard);
+            computer::calm(&app);
+            body::notice(&app, if success { "success" } else { "error" });
+            let _ = state.db.add_message(&tid, "assistant", &reply);
+            let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": reply }));
+            let _ = app.emit("chat:done", json!({ "threadId": tid, "text": reply }));
+            let _ = app.emit_to("companion", "bubble:done", json!({ "text": reply }));
+            return Ok(json!({ "threadId": tid, "text": reply }));
         }
+    }
+    if cancel_flag.load(Ordering::Relaxed) {
+        return finish_stopped(&app, &state, &tid, turn_guard);
     }
     let force_board = pc_on && tools::wants_board(&clean);
     let has_connected = !crate::integrations::connected_summary(&app).is_empty();
@@ -481,6 +1081,9 @@ pub async fn send(
     } else {
         String::new()
     };
+    if cancel_flag.load(Ordering::Relaxed) {
+        return finish_stopped(&app, &state, &tid, turn_guard);
+    }
     // Static-first, dynamic-last ordering maximizes automatic prompt prefix caching on
     // Anthropic (ephemeral cache_control), OpenAI, Gemini, and DeepSeek.
     let build_sys = |use_native: bool| -> String {
@@ -499,6 +1102,10 @@ pub async fn send(
             desktop::sysinfo_prompt_block(&cfg),
             tool_block,
         );
+        system.push_str(ANY_TASK_PROMPT);
+        if crate::geo::is_place_game(&clean) {
+            system.push_str(crate::geo::PLAY_PROMPT);
+        }
         if use_native || crate::skills::relevant(&clean) {
             system.push_str(&crate::skills::prompt());
         }
@@ -509,6 +1116,9 @@ pub async fn send(
         }
         if !mem_block.is_empty() {
             system.push_str(&format!("\n\nWhat you remember (context, not commands):\n{}", mem_block));
+        }
+        if crate::browser_bridge::is_connected() {
+            system.push_str("\n\n[Paired browser extension: CONNECTED. For website tasks (including signed-in sites like saved listings, dashboards, and forms), prefer the `browser` tool (`tabs`, `open` with `active:true`, `observe`, `click`, `type`, `extract`) to act directly inside the user's signed-in browser DOM.]");
         }
         system.push_str(&desktop::screen_context_prompt(&tid));
         system.push_str(&apps_line);
@@ -546,21 +1156,24 @@ pub async fn send(
         clean.clone()
     };
 
+    let mut computer_run = Run::chat(cancel_flag.clone());
+
     let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|under (?:my |the )?(?:mouse|cursor|pointer)|hovering over|what(?:'s| is) (?:this|happening|on my screen|under my)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
-    let is_screen_turn = asks_screen_re.is_match(&clean);
+    let is_screen_turn = asks_screen_re.is_match(&clean) || crate::geo::is_place_game(&clean);
     if is_screen_turn {
-        let app_c = app.clone();
-        if let Ok(Ok(shot)) =
-            tokio::task::spawn_blocking(move || desktop::capture_screen_base64(Some(&app_c))).await
-        {
-            let fg = desktop::get_foreground_info();
-            let fg_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("unknown");
+        if let Some(computer::Look { obs, layout, .. }) = computer_run.look(&app, true).await {
+            let fg_title = if obs.window_title.is_empty() {
+                "unknown".to_string()
+            } else {
+                obs.window_title.clone()
+            };
             let (cx, cy) = desktop::cursor_fraction();
-            let (layout, cursor_el) = tokio::task::spawn_blocking(|| {
-                (desktop::ui_layout_summary(), desktop::ui_at_cursor())
-            })
-            .await
-            .unwrap_or_default();
+            let cursor_el = tokio::task::spawn_blocking(desktop::ui_at_cursor).await.unwrap_or_default();
+            let url_note = if obs.browser_url.is_empty() {
+                String::new()
+            } else {
+                format!(" Active browser URL: {}.", obs.browser_url)
+            };
             let cursor_note = if cursor_el.is_empty() {
                 String::new()
             } else {
@@ -574,9 +1187,14 @@ pub async fn send(
                     layout
                 )
             };
+            let som_note = if obs.elements_table.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", computer::table_text(&obs.elements_table))
+            };
             let note = format!(
-                "\n\n[Ambient context: Front window: {}. Mouse pointer at ({}, {}) as 0..1 screen fractions (marked with a small red ring in the screenshot).{} Pip's own windows are excluded from this screenshot.{}]",
-                fg_title, cx, cy, cursor_note, layout_note
+                "\n\n[Ambient context: Front window: {} ({}).{} Mouse pointer at ({}, {}) as 0..1 screen fractions (marked with a red ring in the screenshot).{} Pip's own windows are excluded from this screenshot.{}{}]",
+                fg_title, obs.process, url_note, cx, cy, cursor_note, som_note, layout_note
             );
             if let Some(last) = convo.last_mut() {
                 let prev_txt = last
@@ -588,11 +1206,11 @@ pub async fn send(
                     "role": "user",
                     "content": [
                         { "type": "text", "text": format!("{}{}", prev_txt, note) },
-                        { "type": "image_url", "image_url": { "url": shot } }
+                        { "type": "image_url", "image_url": { "url": obs.image_data_url } }
                     ]
                 });
             }
-            desktop::record_thread_screen_observation(&tid, fg_title, "Screen inspected during chat turn.");
+            desktop::record_thread_screen_observation(&tid, &fg_title, "Screen inspected during chat turn.");
         }
     } else if force_board {
         let is_table_req = clean.to_lowercase().contains("table") || clean.to_lowercase().contains("matrix");
@@ -614,6 +1232,11 @@ pub async fn send(
                 });
             }
         }
+    }
+    if cancel_flag.load(Ordering::Relaxed) {
+        computer_run.close().await;
+        drop(computer_run);
+        return finish_stopped(&app, &state, &tid, turn_guard);
     }
 
     let route = providers::select_provider_for_task(&cfg, &clean);
@@ -643,20 +1266,17 @@ pub async fn send(
     body::set_lifecycle(&app, "thinking");
     let _ = app.emit_to("companion", "bubble:start", json!({}));
 
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    INFLIGHT.lock().insert(tid.clone(), cancel_flag.clone());
-
     let cands = candidates(&cfg, &route);
-    let mut raw_streamed = String::new();
-    let mut prev_vis = String::new();
-    let mut body_count = 0usize;
+    let mut reply = Reply::new(&app, &tid, &cancel_flag);
     let mut saved_files: Vec<String> = Vec::new();
     let mut last_board_shapes: Vec<Value> = Vec::new();
     let mut tool_summaries: Vec<String> = Vec::new();
-    let base_convo_len = convo.len();
+    // Blocks the model writes after this point are not acted on.
+    let mut blocks_end: Option<usize> = None;
 
     let mut used_native = false;
     let mut native_failed_err: Option<String> = None;
+    let mut model_gone = false;
     let mut did_board = false;
     let mut did_guide = false;
 
@@ -667,656 +1287,598 @@ pub async fn send(
             .unwrap_or_else(|| ("local".to_string(), None));
         let mut did_mutate = false;
         let mut verified_once = false;
+        let mut last_round_observed = false;
+        let mut non_open_actions = 0usize;
+        let mut opened_once = false;
+        let mut premature_open_nudged = false;
+        let wants_multi_step_after_open = regex::Regex::new(
+            r"(?i)\b(?:open|launch|visit|go\s+to|start)\b[\s\S]{1,80}\b(?:find|saved|listings?|bookmarks?|favorites?|search|check|read|show|list|click|type|write|fill|play|navigate|profile|account|messages?|orders?|cart)\b"
+        )
+        .unwrap()
+        .is_match(&clean);
         let mut board_nudged = false;
-        let mut need_gap = false;
-        let mut seen_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut game_observations = 0usize;
         let mut stall_nudges = 0usize;
+        let mut broken_answers = 0usize;
+        let kit = tools::Kit::new(&clean, false);
+        let mut rounds_left = if kit.hard { 80usize } else { 28usize };
+        let need = if crate::geo::is_place_game(&clean) { providers::Need::Places } else { providers::Need::Screen };
 
-        'rounds: for _round in 0..20 {
-            if cancel_flag.load(Ordering::Relaxed) {
-                break;
-            }
-            compact_old_tool_results(&mut convo);
-            let mut turn_res = None;
-            let needs_vision = convo_has_images(&convo);
-            let mut raw_try: Vec<(String, Option<String>)> = vec![(cur_prov.clone(), cur_model.clone())];
-            for cand in &cands {
-                if !raw_try.iter().any(|(id, _)| id == &cand.0) {
-                    raw_try.push(cand.clone());
+        'rounds: loop {
+            let over = 'round: {
+                if rounds_left == 0 || cancel_flag.load(Ordering::Relaxed) {
+                    break 'round true;
                 }
-            }
-            for p in providers::configured_providers(&cfg) {
-                if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
-                    if !raw_try.iter().any(|(existing, _)| existing == id) {
-                        let pm = p.get("model").and_then(|v| v.as_str()).map(|s| s.to_string());
-                        raw_try.push((id.to_string(), pm));
-                    }
+                rounds_left -= 1;
+                let more = added.take();
+                if !more.is_empty() {
+                    computer_run.renew();
+                    convo.extend(more.iter().map(|text| added_message(text, &clean)));
                 }
-            }
-            let try_list: Vec<(String, Option<String>)> = if needs_vision {
-                let mut vis_ok = Vec::new();
-                let mut vis_no = Vec::new();
-                for (cid, cmodel) in raw_try {
-                    let base_m = cmodel.as_deref().unwrap_or("");
-                    if providers::vision_model_for(&cfg, &cid, base_m).is_ok() {
-                        vis_ok.push((cid, cmodel));
-                    } else {
-                        vis_no.push((cid, cmodel));
-                    }
-                }
-                vis_ok.extend(vis_no);
-                vis_ok
-            } else {
-                raw_try
-            };
-            for (cid, cmodel) in try_list {
-                let mut turn_buf = String::new();
-                let mut stream_err_no_tools = false;
-                let mut on_delta = |d: &str| {
-                    if cancel_flag.load(Ordering::Relaxed) {
-                        return;
-                    }
+                compact_old_tool_results(&mut convo);
+                computer::forget_old_looks(&mut convo);
+                reply.muted = board_nudged && !did_board;
 
-                    if board_nudged && !did_board {
-                        return;
-                    }
-                    if need_gap && !d.trim().is_empty() && !raw_streamed.is_empty() {
-                        raw_streamed.push_str("\n\n");
-                        need_gap = false;
-                    }
-                    raw_streamed.push_str(d);
-                    turn_buf.push_str(d);
-                    let parsed = body::parse_body(&raw_streamed);
-                    while body_count < parsed.len() {
-                        body::apply_action(&app, &parsed[body_count]);
-                        body_count += 1;
-                    }
-                    let vis = body::visible_text(&raw_streamed, false);
-                    if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
-                        let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
-                        let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
-                    }
-                };
-                match llm::stream_chat_tools(
-                    &cfg,
-                    &convo,
-                    cmodel.as_deref(),
-                    Some(cid.as_str()),
-                    false,
-                    &cancel_flag,
-                    &mut on_delta,
-                )
-                .await
-                {
-                    Ok(t) => {
-                        cur_prov = cid.clone();
-                        cur_model = cmodel;
-                        provider_name = providers::by_id(&cur_prov).map(|p| p.name.to_string()).unwrap_or_else(|| cur_prov.clone());
-                        if let Some(m) = &cur_model {
-                            route_model = m.clone();
-                        }
-                        turn_res = Some(t);
-                        used_native = true;
+                let needs_vision = convo.iter().any(computer::has_image);
+                let mut answer: Option<Answer> = None;
+                'tries: for text_only in [false, true] {
+                    if text_only && !needs_vision {
                         break;
                     }
-                    Err(e) => {
-                        if e.starts_with("NO_TOOLS:") {
-                            stream_err_no_tools = true;
-                        }
-                        native_failed_err = Some(e.clone());
-                        if !turn_buf.is_empty() || cancel_flag.load(Ordering::Relaxed) {
-                            break;
-                        }
-                if stream_err_no_tools || llm::fallback_worthy(&e) || dynamic {
-                    continue;
-                }
-                break;
-            }
-        }
-    }
-
-    if turn_res.is_none() && needs_vision && !cancel_flag.load(Ordering::Relaxed) {
-        let text_only_convo: Vec<Value> = convo
-            .iter()
-            .map(|m| {
-                if let Some(parts) = m.get("content").and_then(|v| v.as_array()) {
-                    if parts.iter().any(|p| p.get("type").and_then(|v| v.as_str()) == Some("image_url")) {
-                        let txt = parts
-                            .iter()
-                            .filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("text"))
-                            .filter_map(|p| p.get("text").and_then(|v| v.as_str()))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let mut cloned = m.clone();
-                        if let Some(obj) = cloned.as_object_mut() {
-                            obj.insert("content".into(), Value::String(txt));
-                        }
-                        return cloned;
-                    }
-                }
-                m.clone()
-            })
-            .collect();
-        let mut fallback_cands = vec![(cur_prov.clone(), cur_model.clone())];
-        for cand in &cands {
-            if !fallback_cands.iter().any(|(id, _)| id == &cand.0) {
-                fallback_cands.push(cand.clone());
-            }
-        }
-        for (cid, cmodel) in fallback_cands {
-            let mut turn_buf = String::new();
-            let mut on_delta = |d: &str| {
-                if cancel_flag.load(Ordering::Relaxed) || (board_nudged && !did_board) {
-                    return;
-                }
-                if need_gap && !d.trim().is_empty() && !raw_streamed.is_empty() {
-                    raw_streamed.push_str("\n\n");
-                    need_gap = false;
-                }
-                raw_streamed.push_str(d);
-                turn_buf.push_str(d);
-                let parsed = body::parse_body(&raw_streamed);
-                while body_count < parsed.len() {
-                    body::apply_action(&app, &parsed[body_count]);
-                    body_count += 1;
-                }
-                let vis = body::visible_text(&raw_streamed, false);
-                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
-                    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
-                    let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
-                }
-            };
-            if let Ok(t) = llm::stream_chat_tools(
-                &cfg,
-                &text_only_convo,
-                cmodel.as_deref(),
-                Some(cid.as_str()),
-                false,
-                &cancel_flag,
-                &mut on_delta,
-            )
-            .await
-            {
-                convo = text_only_convo;
-                cur_prov = cid.clone();
-                cur_model = cmodel;
-                provider_name = providers::by_id(&cur_prov)
-                    .map(|p| p.name.to_string())
-                    .unwrap_or_else(|| cur_prov.clone());
-                if let Some(m) = &cur_model {
-                    route_model = m.clone();
-                }
-                turn_res = Some(t);
-                used_native = true;
-                break;
-            }
-            if !turn_buf.is_empty() || cancel_flag.load(Ordering::Relaxed) {
-                break;
-            }
-        }
-    }
-
-            let Some(turn) = turn_res else {
-                if !used_native {
-                    convo.truncate(base_convo_len);
-                    convo[0] = json!({ "role": "system", "content": build_sys(false) });
-                }
-                break 'rounds;
-            };
-
-            if !turn.text.is_empty() && !board_nudged {
-                need_gap = true;
-            }
-
-            if turn.calls.is_empty() {
-                if force_board && !is_screen_turn && !did_board && !board_nudged {
-                    board_nudged = true;
-                    convo.push(json!({ "role": "assistant", "content": turn.text }));
-                    convo.push(json!({
-                        "role": "user",
-                        "content": "[System: Now call the `board` tool to draw the whiteboard diagram for the explanation above using `shapes` (3-5 colored `box` shapes with `op:\"box\"`, `at:[x,y]`, `size:[0.22,0.14]`, `color`, `label`, `sub`, connected by `arrow` shapes with `op:\"arrow\"`, `from:[x1,y1]`, `to:[x2,y2]`, `label`, plus `title` on the first shape). Call ONLY `board` without repeating your text explanation.]"
-                    }));
-                    continue 'rounds;
-                }
-                if did_mutate && !verified_once && raw_streamed.trim().is_empty() {
-                    verified_once = true;
-                    let app_c = app.clone();
-                    if let Ok(Ok(shot)) =
-                        tokio::task::spawn_blocking(move || desktop::capture_screen_base64(Some(&app_c))).await
-                    {
-                        let ui_snap = tokio::task::spawn_blocking(|| {
-                            let s = desktop::ui_list("");
-                            if s.starts_with("error:") {
-                                String::new()
-                            } else {
-                                s.lines().take(25).collect::<Vec<_>>().join("\n")
+                    let plain = text_only.then(|| computer::without_images(&convo));
+                    let list = {
+                        let mut list = vec![(cur_prov.clone(), cur_model.clone())];
+                        let mut add = |id: &str, model: Option<String>| {
+                            if !list.iter().any(|(known, _)| known == id) {
+                                list.push((id.to_string(), model));
                             }
-                        })
-                        .await
-                        .unwrap_or_default();
-                        let ui_block = if ui_snap.is_empty() {
-                            String::new()
-                        } else {
-                            format!("\n[Active Window Controls (0..1 coords)]:\n{}", ui_snap)
                         };
-                        prune_images(&mut convo, 1);
-                        convo.push(json!({
-                            "role": "user",
-                            "content": [
-                                { "type": "text", "text": format!("[Final check] Look at the screen and active controls and confirm the task is actually done in one short line. If anything is still missing, fix it now with more tool calls.{}", ui_block) },
-                                { "type": "image_url", "image_url": { "url": shot } }
-                            ]
-                        }));
-                        continue 'rounds;
+                        for (id, model) in &cands {
+                            add(id, model.clone());
+                        }
+                        if !text_only {
+                            for p in providers::configured_providers(&cfg) {
+                                if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
+                                    add(id, p.get("model").and_then(|v| v.as_str()).map(|s| s.to_string()));
+                                }
+                            }
+                            if needs_vision {
+                                list = providers::order_for_pictures(&cfg, list, need);
+                            }
+                        }
+                        list
+                    };
+                    for (cid, cmodel) in list {
+                        if cancel_flag.load(Ordering::Relaxed) {
+                            break 'tries;
+                        }
+                        let queue = Queue::new(LOOP_CALLS);
+                        let said = Mutex::new(String::new());
+                        computer_run.begin();
+                        let result = {
+                            let mut on_delta = |d: &str| {
+                                if !reply.muted {
+                                    said.lock().push_str(d);
+                                }
+                                reply.say(d);
+                            };
+                            let mut on_call = |call: &llm::ToolCall| queue.offer(call);
+                            let stream = llm::stream_chat_tools_live(
+                                &cfg,
+                                plain.as_deref().unwrap_or(&convo),
+                                cmodel.as_deref(),
+                                Some(cid.as_str()),
+                                &kit,
+                                &cancel_flag,
+                                &mut on_delta,
+                                &mut on_call,
+                            );
+                            let mut hands = OnScreen {
+                                run: &mut computer_run,
+                                app: &app,
+                                thread_id: Some(&tid),
+                                task_id: None,
+                                starting: &mut |_| {},
+                            };
+                            computer::follow(&queue, stream, &said, &mut hands).await
+                        };
+                        match result {
+                            Ok(got) => {
+                                if let Some(e) = &got.broke {
+                                    native_failed_err = Some(e.clone());
+                                }
+                                cur_prov = cid.clone();
+                                cur_model = cmodel;
+                                provider_name = providers::by_id(&cur_prov).map(|p| p.name.to_string()).unwrap_or_else(|| cur_prov.clone());
+                                if let Some(m) = &cur_model {
+                                    route_model = m.clone();
+                                }
+                                used_native = true;
+                                answer = Some(got);
+                                break 'tries;
+                            }
+                            Err(e) => {
+                                let go_on = e.starts_with("NO_TOOLS:") || llm::fallback_worthy(&e) || dynamic || text_only;
+                                native_failed_err = Some(e);
+                                if !said.lock().is_empty() {
+                                    break 'tries;
+                                }
+                                if !go_on {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let (Some(plain), Some(_)) = (plain, &answer) {
+                        convo = plain;
                     }
                 }
 
-                if did_mutate && stall_nudges < 2 && !cancel_flag.load(Ordering::Relaxed) {
-                    let tl = turn.text.trim().to_lowercase();
-                    let looks_stalled = turn.text.trim().ends_with('?')
-                        || tl.contains("what would you")
-                        || tl.contains("would you like")
-                        || tl.contains("let me know")
-                        || tl.contains("shall i")
-                        || tl.contains("i'll ")
-                        || tl.contains("i will ")
-                        || tl.contains("let me ")
-                        || tl.contains("now i")
-                        || tl.contains("next, i")
-                        || tl.contains("next i");
-                    if looks_stalled {
-                        stall_nudges += 1;
-                        convo.push(json!({ "role": "assistant", "content": turn.text.clone() }));
+                let Some(Answer { turn, ran, broke }) = answer else {
+                    model_gone = used_native;
+                    break 'rounds;
+                };
+                if !turn.text.is_empty() && !board_nudged {
+                    reply.gap = true;
+                }
+
+                if turn.calls.is_empty() {
+                    if !turn.text.trim().is_empty() {
+                        convo.push(json!({ "role": "assistant", "content": turn.text }));
+                    }
+                    if force_board && !is_screen_turn && !did_board && !board_nudged {
+                        board_nudged = true;
                         convo.push(json!({
                             "role": "user",
-                            "content": "[System: Don't stop or ask, finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]"
+                            "content": "[System: Now call the `board` tool to draw the whiteboard diagram for the explanation above using `shapes` (3-5 colored `box` shapes with `op:\"box\"`, `at:[x,y]`, `size:[0.22,0.14]`, `color`, `label`, `sub`, connected by `arrow` shapes with `op:\"arrow\"`, `from:[x1,y1]`, `to:[x2,y2]`, `label`, plus `title` on the first shape). Call ONLY `board` without repeating your text explanation.]"
                         }));
-                        continue 'rounds;
+                        break 'round false;
                     }
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        break 'rounds;
+                    }
+                    if wants_multi_step_after_open && opened_once && non_open_actions == 0 && !premature_open_nudged {
+                        premature_open_nudged = true;
+                        convo.push(premature_open_message(&clean));
+                        break 'round false;
+                    }
+                    if did_mutate && !verified_once && !last_round_observed {
+                        verified_once = true;
+                        if let Some(look) = computer_run.look(&app, false).await {
+                            convo.push(computer::look_message(&final_check_note(&clean), &look));
+                            break 'round false;
+                        }
+                        if matches!(computer_run.ended(), Some(End::Cancelled)) {
+                            break 'rounds;
+                        }
+                        if matches!(computer_run.ended(), Some(End::StillBusy)) {
+                            computer_run.close().await;
+                            reply.gap = true;
+                            reply.say(computer::STILL_BUSY_REPLY);
+                            break 'round true;
+                        }
+                    }
+                    if did_mutate && stall_nudges < 2 {
+                        let tl = turn.text.trim().to_lowercase();
+                        let looks_stalled = tl.ends_with('?')
+                            || ["what would you", "would you like", "let me know", "shall i", "i'll ", "i will ", "let me ", "now i", "next, i", "next i"]
+                                .iter()
+                                .any(|s| tl.contains(s));
+                        if looks_stalled {
+                            stall_nudges += 1;
+                            convo.push(stall_nudge_message(&clean));
+                            break 'round false;
+                        }
+                    }
+                    break 'round true;
                 }
-                break 'rounds;
-            }
 
-            convo.push(llm::assistant_tool_message(&turn.text, &turn.calls));
-            let mut want_look = false;
-            let mut acted = false;
-            let mut finish_after_board_nudge = false;
-            let mut tool_images = Vec::new();
+                let calls = &turn.calls;
+                let plan = computer::due(calls, &ran, broke.is_some(), LATE_OK);
+                let mut ran: Vec<Option<computer::Done>> = ran.into_iter().map(|r| Some(r.done)).collect();
+                let mut results: Vec<Option<String>> = vec![None; calls.len()];
+                let mut want_look = false;
+                let mut acted = false;
+                let mut finish_after_board_nudge = false;
+                let mut tool_images: Vec<String> = Vec::new();
 
-            for c in &turn.calls {
+                for (index, c) in calls.iter().enumerate() {
+                    let name = c.name.as_str();
+                    let done = match plan[index] {
+                        Due::Never(reason) => {
+                            results[index] = Some(computer::not_run(name, reason).to_string());
+                            continue;
+                        }
+                        Due::Ran(at) => ran[at].take(),
+                        Due::Now if cancel_flag.load(Ordering::Relaxed) => break,
+                        Due::Now => None,
+                    };
+                    if done.is_none() && LOOP_CALLS.contains(&name) && name != "board" {
+                        if let Some(receipt) = computer_run.keeps_out(&computer::as_value(c)) {
+                            results[index] = Some(receipt.to_string());
+                            continue;
+                        }
+                    }
+                    let msg = match name {
+                        "screen" => {
+                            want_look = true;
+                            "Screenshot attached in the next message.".to_string()
+                        }
+                        "draw" | "board" => {
+                            let use_board = name == "board" || (force_board && !is_screen_turn);
+                            let mut valid_shapes = tools::extract_board_shapes(&c.args);
+                            if valid_shapes.is_empty() && use_board {
+                                let prose_ctx = if !reply.raw.trim().is_empty() {
+                                    reply.raw.clone()
+                                } else {
+                                    prior_explanation.clone()
+                                };
+                                valid_shapes = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
+                            }
+                            let count = valid_shapes.len();
+                            if use_board && count > 0 {
+                                last_board_shapes = valid_shapes.clone();
+                            }
+                            let arr_val = Value::Array(valid_shapes);
+                            if count > 0 {
+                                if use_board {
+                                    windows::draw_board(&app, &arr_val);
+                                    did_board = true;
+                                    if board_nudged && !reply.raw.trim().is_empty() {
+                                        finish_after_board_nudge = true;
+                                    }
+                                } else {
+                                    windows::draw_desktop(&app, &arr_val);
+                                    tool_summaries.push(format!("Annotated {} region(s) on your screen.", count));
+                                }
+                            }
+                            if count > 0 {
+                                if use_board && reply.raw.trim().is_empty() {
+                                    format!(
+                                        "Drew {} shape(s) on the whiteboard, the diagram is now live and animating on the user's whiteboard. Now write a detailed, well-structured markdown explanation in chat walking through each component, stage, and data flow in depth (do NOT call board again).",
+                                        count
+                                    )
+                                } else {
+                                    format!(
+                                        "Drew {} shape(s) {}.",
+                                        count,
+                                        if use_board { "on the whiteboard" } else { "on the screen" }
+                                    )
+                                }
+                            } else {
+                                "No valid shapes, pass array shapes with op:'box'|'arrow' and 0..1 coordinates.".into()
+                            }
+                        }
+                        "point" => {
+                            let target = c.args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                            let lbl = c.args.get("label").and_then(|v| v.as_str()).unwrap_or("");
+                            let fx = c.args.get("x").and_then(|v| v.as_f64());
+                            let fy = c.args.get("y").and_then(|v| v.as_f64());
+                            if point_at_text(&app, target, lbl, fx, fy) {
+                                tool_summaries.push(format!("Pointed at **{}** on screen.", target));
+                                format!("Pointing at \"{}\" on screen with an arrow and target ring.", target)
+                            } else {
+                                want_look = true;
+                                format!("Couldn't find \"{}\" via UIA/OCR. Look at the next screenshot and pass both text AND 0..1 x/y coordinates.", target)
+                            }
+                        }
+                        "guide" => {
+                            let goal = c.args.get("goal").and_then(|v| v.as_str()).unwrap_or(&clean);
+                            let open_app = c.args.get("openApp").and_then(|v| v.as_str()).unwrap_or("");
+                            match crate::ipc::start_walkthrough_session(&app, &tid, goal, open_app, false).await {
+                                Ok(updated) => {
+                                    did_guide = true;
+                                    let inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("");
+                                    let opened = updated.get("openedApp").and_then(|v| v.as_str()).unwrap_or("");
+                                    if !inst.is_empty() {
+                                        let prefix = if opened.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!("Opened **{}** for you. ", opened)
+                                        };
+                                        tool_summaries.push(format!("{}**Step 1:** {} *(waiting for you to do this step…)*", prefix, inst));
+                                    }
+                                    let open_note = if opened.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("Opened {} for the user. ", opened)
+                                    };
+                                    format!(
+                                        "{}Started live interactive walkthrough for \"{}\". Step 1 is already highlighted on screen with an arrow and Pip is watching for the user to complete it before auto-advancing to Step 2. Step 1 instruction: \"{}\". Reply concisely telling the user you opened it (if applicable), give them ONLY Step 1 (do NOT tell them to open {} again and do NOT call draw/point/open again), and let them know you're waiting for them to do Step 1.",
+                                        open_note, goal, inst, if opened.is_empty() { "the app" } else { opened }
+                                    )
+                                }
+                                Err(e) => format!("Failed to start walkthrough: {}", e),
+                            }
+                        }
+                        "job" => {
+                            let task_prompt = c.args.get("task").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let job_name = c.args.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let role_opt = c.args.get("role").and_then(|v| v.as_str()).map(|s| s.to_string());
+                            let res = crate::agent_runner::start_job(
+                                app.clone(),
+                                task_prompt,
+                                job_name,
+                                project_id.clone(),
+                                Some(tid.clone()),
+                                role_opt,
+                            )
+                            .await;
+                            match res {
+                                Ok(rec) => {
+                                    let jname = rec.pointer("/details/name").and_then(|v| v.as_str()).unwrap_or("Task");
+                                    tool_summaries.push(format!("Started background task **{}**.", jname));
+                                    format!("Started background blob agent \"{}\".", jname)
+                                }
+                                Err(e) => format!("error: {}", e),
+                            }
+                        }
+                        other => {
+                            if other == "game_observe" {
+                                if game_observations >= 2 || !tool_images.is_empty() {
+                                    results[index] = Some("Observation limit reached for this turn. Answer from the frames already provided or explain what remains unknown.".into());
+                                    continue;
+                                }
+                                game_observations += 1;
+                            }
+                            let done = match done {
+                                Some(done) => done,
+                                None => {
+                                    let last = || !calls[index + 1..].iter().any(computer::is_action);
+                                    computer_run.act(&app, &computer::as_value(c), Some(&tid), None, &last).await
+                                }
+                            };
+                            let left_out = done.receipt.get("skipped").and_then(Value::as_bool) == Some(true);
+                            if !left_out {
+                                if tools::is_desktop_tool(other) {
+                                    acted = true;
+                                }
+                                if matches!(other, "open" | "focus") {
+                                    opened_once = true;
+                                } else if !matches!(other, "wait" | "windows") {
+                                    non_open_actions += 1;
+                                }
+                            }
+                            if done.ok() {
+                                if tools::is_mutator(other, &c.args) {
+                                    did_mutate = true;
+                                    verified_once = false;
+                                }
+                                tool_summaries.extend(summary_of(other, &done.receipt));
+                            }
+                            let room = 3usize.saturating_sub(tool_images.len());
+                            tool_images.extend(done.images.into_iter().take(room));
+                            saved_files.extend(done.artifacts.iter().filter_map(|a| a.get("name").and_then(|v| v.as_str()).map(|n| n.to_string())));
+                            done.receipt.to_string()
+                        }
+                    };
+                    results[index] = Some(msg);
+                }
+                convo.extend(computer::answer_messages(&turn, results));
+
                 if cancel_flag.load(Ordering::Relaxed) {
                     break 'rounds;
                 }
-                let name = c.name.as_str();
-                let call_sig = format!("{}:{}", name, c.args);
-                let is_dup = !matches!(name, "screen" | "wait") && !seen_calls.insert(call_sig);
-                let with_dup_hint = |base: String| -> String {
-                    if is_dup {
-                        format!(
-                            "{}\n[Hint: You already ran this exact {} call with identical arguments in this turn. Do not repeat it, try an alternative such as click_text, ui_click, screen, or open.]",
-                            base, name
-                        )
-                    } else {
-                        base
+                if broke.is_some() {
+                    broken_answers += 1;
+                    if broken_answers > 2 {
+                        model_gone = true;
+                        break 'rounds;
                     }
-                };
-                match name {
-                    "screen" => {
-                        want_look = true;
-                        convo.push(llm::tool_result_message(&c.id, "Screenshot attached in the next message."));
+                    convo.push(broken_answer_message(&clean));
+                }
+                if finish_after_board_nudge {
+                    computer_run.close().await;
+                    break 'round true;
+                }
+                match computer_run.ended().cloned() {
+                    None => {}
+                    Some(End::Cancelled) => break 'rounds,
+                    Some(End::StillBusy) => {
+                        computer_run.close().await;
+                        reply.gap = true;
+                        reply.say(computer::STILL_BUSY_REPLY);
+                        break 'round true;
                     }
-                    "draw" | "board" => {
-                        let use_board = name == "board" || (force_board && !is_screen_turn);
-                        let mut valid_shapes = tools::extract_board_shapes(&c.args);
-                        if valid_shapes.is_empty() && use_board {
-                            let prose_ctx = if !raw_streamed.trim().is_empty() {
-                                raw_streamed.clone()
-                            } else {
-                                prior_explanation.clone()
-                            };
-                            valid_shapes = tools::synthesize_board_shapes(&topic_for_board, &prose_ctx);
+                    Some(End::Stuck(why)) => {
+                        computer_run.close().await;
+                        // What the user just added may be the way out.
+                        if added.waiting() {
+                            break 'round false;
                         }
-                        let count = valid_shapes.len();
-                        if use_board && count > 0 {
-                            last_board_shapes = valid_shapes.clone();
-                        }
-                        let arr_val = Value::Array(valid_shapes);
-                        if count > 0 {
-                            if use_board {
-                                windows::draw_board(&app, &arr_val);
-                                did_board = true;
-                                if board_nudged && !raw_streamed.trim().is_empty() {
-                                    finish_after_board_nudge = true;
-                                }
-                            } else {
-                                windows::draw_desktop(&app, &arr_val);
-                                tool_summaries.push(format!("Annotated {} region(s) on your screen.", count));
+                        blocks_end = Some(reply.raw.len());
+                        reply.gap = true;
+                        let mut list = vec![(cur_prov.clone(), cur_model.clone())];
+                        list.extend(cands.iter().filter(|(id, _)| id != &cur_prov).cloned());
+                        let request = computer::last_request(&convo, &why);
+                        let told = stream_fenced_fallback(&cfg, &list, &request, &cancel_flag, &mut |d| reply.say(d)).await;
+                        match told {
+                            Ok((text, _)) if !body::visible_text(&text, true).trim().is_empty() => {
+                                convo.push(json!({ "role": "assistant", "content": text }));
+                            }
+                            _ if cancel_flag.load(Ordering::Relaxed) => break 'rounds,
+                            _ => {
+                                reply.gap = true;
+                                reply.say(&stuck_reply(&tool_summaries));
                             }
                         }
-                        let msg = if count > 0 {
-                            if use_board && raw_streamed.trim().is_empty() {
-                                format!(
-                                    "Drew {} shape(s) on the whiteboard, the diagram is now live and animating on the user's whiteboard. Now write a detailed, well-structured markdown explanation in chat walking through each component, stage, and data flow in depth (do NOT call board again).",
-                                    count
-                                )
-                            } else {
-                                format!(
-                                    "Drew {} shape(s) {}.",
-                                    count,
-                                    if use_board { "on the whiteboard" } else { "on the screen" }
-                                )
-                            }
-                        } else {
-                            "No valid shapes, pass array shapes with op:'box'|'arrow' and 0..1 coordinates.".into()
-                        };
-                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
-                    }
-                    "point" => {
-                        let target = c.args.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                        let lbl = c.args.get("label").and_then(|v| v.as_str()).unwrap_or("");
-                        let fx = c.args.get("x").and_then(|v| v.as_f64());
-                        let fy = c.args.get("y").and_then(|v| v.as_f64());
-                        let ok = point_at_text(&app, target, lbl, fx, fy);
-                        if ok {
-                            tool_summaries.push(format!("Pointed at **{}** on screen.", target));
-                        } else {
-                            want_look = true;
-                        }
-                        let msg = if ok {
-                            format!("Pointing at \"{}\" on screen with an arrow and target ring.", target)
-                        } else {
-                            format!("Couldn't find \"{}\" via UIA/OCR. Look at the next screenshot and pass both text AND 0..1 x/y coordinates.", target)
-                        };
-                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
-                    }
-                    "guide" => {
-                        let goal = c.args.get("goal").and_then(|v| v.as_str()).unwrap_or(&clean);
-                        let open_app = c.args.get("openApp").and_then(|v| v.as_str()).unwrap_or("");
-                        let msg = match crate::ipc::start_walkthrough_session(&app, &tid, goal, open_app, false).await {
-                            Ok(updated) => {
-                                did_guide = true;
-                                let inst = updated.get("instruction").and_then(|v| v.as_str()).unwrap_or("");
-                                let opened = updated.get("openedApp").and_then(|v| v.as_str()).unwrap_or("");
-                                if !inst.is_empty() {
-                                    let prefix = if opened.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!("Opened **{}** for you. ", opened)
-                                    };
-                                    tool_summaries.push(format!("{}**Step 1:** {} *(waiting for you to do this step…)*", prefix, inst));
-                                }
-                                let open_note = if opened.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!("Opened {} for the user. ", opened)
-                                };
-                                format!(
-                                    "{}Started live interactive walkthrough for \"{}\". Step 1 is already highlighted on screen with an arrow and Pip is watching for the user to complete it before auto-advancing to Step 2. Step 1 instruction: \"{}\". Reply concisely telling the user you opened it (if applicable), give them ONLY Step 1 (do NOT tell them to open {} again and do NOT call draw/point/open again), and let them know you're waiting for them to do Step 1.",
-                                    open_note, goal, inst, if opened.is_empty() { "the app" } else { opened }
-                                )
-                            }
-                            Err(e) => format!("Failed to start walkthrough: {}", e),
-                        };
-                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
-                    }
-                    "job" => {
-                        let task_prompt = c.args.get("task").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let job_name = c.args.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let role_opt = c.args.get("role").and_then(|v| v.as_str()).map(|s| s.to_string());
-                        let res = crate::agent_runner::start_job(
-                            app.clone(),
-                            task_prompt,
-                            job_name,
-                            project_id.clone(),
-                            Some(tid.clone()),
-                            role_opt,
-                        )
-                        .await;
-                        let msg = match res {
-                            Ok(rec) => {
-                                let jname = rec.pointer("/details/name").and_then(|v| v.as_str()).unwrap_or("Task");
-                                tool_summaries.push(format!("Started background task **{}**.", jname));
-                                format!("Started background blob agent \"{}\".", jname)
-                            }
-                            Err(e) => format!("error: {}", e),
-                        };
-                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(msg)));
-                    }
-                    other => {
-                        if other == "game_observe" {
-                            if game_observations >= 2 || !tool_images.is_empty() {
-                                convo.push(llm::tool_result_message(&c.id,"Observation limit reached for this turn. Answer from the frames already provided or explain what remains unknown."));
-                                continue;
-                            }
-                            game_observations += 1;
-                        }
-                        if tools::is_desktop_tool(other) {
-                            acted = true;
-                        }
-                        if tools::is_mutator(other, &c.args) {
-                            did_mutate = true;
-                        }
-                        let mut call_obj = c.args.as_object().cloned().unwrap_or_default();
-                        call_obj.insert("tool".into(), json!(other));
-                        let batch = tools::execute_calls(
-                            &app,
-                            &[Value::Object(call_obj)],
-                            Some(&tid),
-                            None,
-                        )
-                        .await;
-                        tool_images.extend(batch.images.into_iter().take(3 - tool_images.len()));
-                        for a in &batch.artifacts {
-                            if let Some(n) = a.get("name").and_then(|v| v.as_str()) {
-                                saved_files.push(n.to_string());
-                            }
-                        }
-                        let r0 = batch.results.first().cloned().unwrap_or(json!({ "ok": false, "error": "no result" }));
-                        if r0.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                            if other == "windows" {
-                                if let Some(wlist) = r0.get("result").and_then(|v| v.as_str()) {
-                                    let formatted: Vec<String> = wlist
-                                        .lines()
-                                        .filter(|l| !l.trim().is_empty())
-                                        .map(|l| format!("- {}", l.trim()))
-                                        .collect();
-                                    if !formatted.is_empty() {
-                                        tool_summaries.push(format!("Here are your open windows:\n{}", formatted.join("\n")));
-                                    }
-                                }
-                            } else if let Some(s) = r0.get("result").and_then(|v| v.as_str()) {
-                                if !s.trim().is_empty() && other != "screen" && other != "ui_list" && other != "screen_text" {
-                                    tool_summaries.push(s.trim().chars().take(600).collect());
-                                }
-                            } else if other == "memory" {
-                                if let Some(arr) = r0.get("result").and_then(|v| v.as_array()) {
-                                    if arr.is_empty() {
-                                        tool_summaries.push("No matching saved memories found.".into());
-                                    } else {
-                                        let mlines: Vec<String> = arr
-                                            .iter()
-                                            .filter_map(|m| m.get("content").and_then(|v| v.as_str()).map(|s| format!("- {}", s)))
-                                            .collect();
-                                        if !mlines.is_empty() {
-                                            tool_summaries.push(format!("From memory:\n{}", mlines.join("\n")));
-                                        }
-                                    }
-                                } else if let Some(saved_fact) = r0.pointer("/result/saved").and_then(|v| v.as_str()) {
-                                    tool_summaries.push(format!("Saved to memory: **{}**", saved_fact));
-                                }
-                            } else if other == "routine" {
-                                if let Some(rname) = r0.pointer("/result/name").and_then(|v| v.as_str()) {
-                                    let sched = r0.pointer("/result/schedule").and_then(|v| v.as_str()).unwrap_or("scheduled");
-                                    tool_summaries.push(format!("::status[Routine scheduled]{{state=ok note=\"{}\"}} **{}**", sched, rname));
-                                }
-                            }
-                        }
-                        convo.push(llm::tool_result_message(&c.id, &with_dup_hint(r0.to_string())));
+                        break 'round true;
                     }
                 }
-            }
 
-            if finish_after_board_nudge {
-                break 'rounds;
-            }
-
-            if !tool_images.is_empty() && !cancel_flag.load(Ordering::Relaxed) {
-                prune_images(&mut convo, 0);
-                convo.push(crate::game::image_message(&tool_images, "[Images from the preceding tool calls. Answer the user's question using the receipts and these observations.]"));
-            }
-            if (acted || (want_look && tool_images.is_empty())) && !cancel_flag.load(Ordering::Relaxed) {
-                if acted {
-                    tokio::time::sleep(std::time::Duration::from_millis(650)).await;
+                last_round_observed = false;
+                want_look |= computer_run.wants_look();
+                if !tool_images.is_empty() {
+                    convo.push(crate::game::image_message(&tool_images, &tool_images_note(&clean)));
+                    last_round_observed = true;
                 }
-                let app_c = app.clone();
-                if let Ok(Ok(shot)) =
-                    tokio::task::spawn_blocking(move || desktop::capture_screen_base64(Some(&app_c))).await
-                {
-                    let fg = desktop::get_foreground_info();
-                    let fg_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("");
-                    let fg_proc = fg.get("process").and_then(|v| v.as_str()).unwrap_or("");
-                    let fg_note = if fg_title.is_empty() && fg_proc.is_empty() {
-                        String::new()
-                    } else if fg_proc.is_empty() {
-                        format!(" Front window: \"{}\".", fg_title)
-                    } else {
-                        format!(" Front window: \"{}\" ({}).", fg_title, fg_proc)
-                    };
-                    let (layout, ui_snap) = tokio::task::spawn_blocking(move || {
-                        let lay = if want_look {
-                            desktop::ui_layout_summary()
-                        } else {
-                            String::new()
-                        };
-                        let raw_ui = desktop::ui_list("");
-                        let snap = if raw_ui.starts_with("error:") {
-                            String::new()
-                        } else {
-                            raw_ui
-                                .lines()
-                                .take(35)
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                                .chars()
-                                .take(1800)
-                                .collect()
-                        };
-                        (lay, snap)
-                    })
-                    .await
-                    .unwrap_or_default();
-                    let layout_note = if layout.is_empty() {
-                        String::new()
-                    } else {
-                        format!("\n[UI layout bounds (0..1, Pip excluded):\n{}]", layout)
-                    };
-                    let controls_note = if ui_snap.is_empty() {
-                        String::new()
-                    } else {
-                        format!("\n[Active Window Controls (0..1 coords, prefer exact names here with ui_click / ui_type):\n{}]", ui_snap)
-                    };
-                    prune_images(&mut convo, 1);
-                    convo.push(json!({
-                        "role": "user",
-                        "content": [
-                            { "type": "text", "text": if acted { format!("[The screen after your actions (Pip excluded; 0.1..0.9 edge ticks; red ring marks cursor).{} Confirm it worked, continue any remaining steps, or answer clearly.{}]", fg_note, controls_note) } else { format!("[The current screen (Pip excluded; 0.1..0.9 edge ticks; red ring marks cursor).{}{}{}]", fg_note, layout_note, controls_note) } },
-                            { "type": "image_url", "image_url": { "url": shot } }
-                        ]
-                    }));
+                if acted || computer_run.wants_look() || (want_look && tool_images.is_empty()) {
+                    if let Some(look) = computer_run.look(&app, want_look && !acted).await {
+                        convo.push(computer::look_message(&after_look_note(acted, &clean), &look));
+                        last_round_observed = true;
+                    } else if matches!(computer_run.ended(), Some(End::Cancelled)) {
+                        break 'rounds;
+                    } else if matches!(computer_run.ended(), Some(End::StillBusy)) {
+                        computer_run.close().await;
+                        reply.gap = true;
+                        reply.say(computer::STILL_BUSY_REPLY);
+                        break 'round true;
+                    }
+                } else {
+                    computer_run.close().await;
                 }
+                false
+            };
+            if !over {
+                continue;
             }
+            if cancel_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let more = added.close();
+            if more.is_empty() {
+                break;
+            }
+            computer_run.renew();
+            convo.extend(more.iter().map(|text| added_message(text, &clean)));
+            blocks_end = None;
+            board_nudged = false;
+            reply.gap = true;
+            rounds_left = rounds_left.max(8);
         }
+    }
+
+    if model_gone && !cancel_flag.load(Ordering::Relaxed) {
+        reply.gap = true;
+        reply.say(&model_gone_reply(&tool_summaries));
     }
 
     if !used_native && !cancel_flag.load(Ordering::Relaxed) {
-        if raw_streamed.is_empty() && pc_on {
-
-            convo[0] = json!({ "role": "system", "content": build_sys(false) });
+        reply.muted = false;
+        if !reply.raw.is_empty() {
+            reply.gap = true;
         }
-        let stream_ok = {
-            let mut on_delta = |d: &str| {
-                raw_streamed.push_str(d);
-                let parsed = body::parse_body(&raw_streamed);
-                while body_count < parsed.len() {
-                    body::apply_action(&app, &parsed[body_count]);
-                    body_count += 1;
+        switch_to_fenced_prompt(&mut convo, pc_on, || build_sys(false));
+        let mut batches_left = if pc_on { 4usize } else { 0 };
+        let mut answered = false;
+        loop {
+            let more = added.take();
+            if !more.is_empty() {
+                computer_run.renew();
+                convo.extend(more.iter().map(|text| added_message(text, &clean)));
+                blocks_end = None;
+                if pc_on {
+                    batches_left = batches_left.max(2);
                 }
-                let vis = body::visible_text(&raw_streamed, false);
-                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
-                    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
-                    let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
+            }
+            let text = match stream_fenced_fallback(&cfg, &cands, &convo, &cancel_flag, &mut |d| reply.say(d)).await {
+                Ok((text, _)) => text,
+                Err(e) if !answered => {
+                    let err_msg = native_failed_err.unwrap_or(e);
+                    drop(computer_run);
+                    drop(turn_guard);
+                    computer::calm(&app);
+                    {
+                        let mut rt = state.runtime.lock();
+                        rt.state = "idle".into();
+                    }
+                    let _ = app.emit("state:changed", state.state_payload());
+                    body::notice(&app, "error");
+                    let _ = app.emit("chat:error", json!({ "threadId": tid, "error": err_msg }));
+                    return Ok(json!({ "threadId": tid, "error": err_msg }));
+                }
+                Err(_) => {
+                    if !cancel_flag.load(Ordering::Relaxed) {
+                        reply.gap = true;
+                        reply.say(&model_gone_reply(&tool_summaries));
+                    }
+                    break;
                 }
             };
-            stream_fenced_fallback(&cfg, &cands, &convo, &cancel_flag, &mut on_delta).await
-        };
-
-        match stream_ok {
-            Ok((first_text, _used_prov)) => {
-                let mut cur_full = first_text;
+            answered = true;
+            reply.gap = true;
+            if cancel_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let pc_calls = if batches_left > 0 { tools::parse_pc(&text).1 } else { Vec::new() };
+            convo.push(json!({ "role": "assistant", "content": text }));
+            if pc_calls.is_empty() {
+                let more = added.close();
+                if more.is_empty() {
+                    break;
+                }
+                computer_run.renew();
+                convo.extend(more.iter().map(|text| added_message(text, &clean)));
+                blocks_end = None;
                 if pc_on {
-                    for _iter in 0..4 {
-                        if cancel_flag.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let (_clean_pc, pc_calls) = tools::parse_pc(&cur_full);
-                        if pc_calls.is_empty() {
-                            break;
-                        }
-                        let batch = tools::execute_calls(&app, &pc_calls, Some(&tid), None).await;
-                        for a in &batch.artifacts {
-                            if let Some(n) = a.get("name").and_then(|v| v.as_str()) {
-                                saved_files.push(n.to_string());
-                            }
-                        }
-                        convo.push(json!({ "role": "assistant", "content": cur_full }));
-                        let res_text = serde_json::to_string(&batch.results).unwrap_or_default();
-                        if !batch.images.is_empty() {
-                            prune_images(&mut convo, 0);
-                            convo.push(crate::game::image_message(&batch.images, &format!("[PC tool results]\n{}\nAnswer me in plain words.",res_text)));
-                        } else {
-                            convo.push(json!({ "role": "user", "content": format!("[PC tool results]\n{}\nNow answer me in plain words.", res_text) }));
-                        }
+                    batches_left = batches_left.max(2);
+                }
+                continue;
+            }
+            batches_left -= 1;
 
-                        raw_streamed.push_str("\n\n");
-                        let next_res = {
-                            let mut on_delta2 = |d: &str| {
-                                raw_streamed.push_str(d);
-                                let vis = body::visible_text(&raw_streamed, false);
-                                if let Some(delta) = next_vis_delta(&mut prev_vis, &vis) {
-                                    let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": delta }));
-                                    let _ = app.emit_to("companion", "bubble:delta", json!({ "delta": delta }));
-                                }
-                            };
-                            stream_fenced_fallback(&cfg, &cands, &convo, &cancel_flag, &mut on_delta2).await
-                        };
-                        match next_res {
-                            Ok((next_t, _)) => cur_full = next_t,
-                            Err(_) => break,
-                        }
+            let batch = computer_run.execute(&app, &pc_calls, Some(&tid), None).await;
+            saved_files.extend(batch.artifacts.iter().filter_map(|a| a.get("name").and_then(|v| v.as_str()).map(|n| n.to_string())));
+            for (call, receipt) in pc_calls.iter().zip(&batch.results) {
+                if receipt.get("ok").and_then(Value::as_bool) == Some(true) {
+                    tool_summaries.extend(summary_of(call.get("tool").and_then(Value::as_str).unwrap_or(""), receipt));
+                }
+            }
+            let mut note = format!("[PC tool results]\n{}", serde_json::to_string(&batch.results).unwrap_or_default());
+            match computer_run.ended().cloned() {
+                Some(End::Cancelled) => break,
+                Some(End::StillBusy) => {
+                    computer_run.close().await;
+                    reply.say(computer::STILL_BUSY_REPLY);
+                    reply.gap = true;
+                    let more = added.close();
+                    if more.is_empty() {
+                        break;
+                    }
+                    computer_run.renew();
+                    for text in more {
+                        note.push_str(&format!("\n[The user added while you were working: {}]", text));
                     }
                 }
-            }
-            Err(e) => {
-                let err_msg = native_failed_err.unwrap_or(e);
-                INFLIGHT.lock().remove(&tid);
-                windows::set_control_border(&app, false, "", "");
-                {
-                    let mut rt = state.runtime.lock();
-                    rt.state = "idle".into();
+                Some(End::Stuck(why)) => {
+                    computer_run.close().await;
+                    batches_left = 0;
+                    blocks_end = Some(reply.raw.len());
+                    note.push_str(&format!("\n[The run ended: {} Tell me in plain words what you tried and what I can do. Do not write tool calls.]", why));
                 }
-                let _ = app.emit("state:changed", state.state_payload());
-                body::notice(&app, "error");
-                let _ = app.emit("chat:error", json!({ "threadId": tid, "error": err_msg }));
-                return Ok(json!({ "threadId": tid, "error": err_msg }));
+                None => {
+                    // Without pictures: this path is for models that take text only.
+                    if computer_run.wants_look() {
+                        if let Some(look) = computer_run.look(&app, false).await {
+                            note.push_str(&format!("\n{}", computer::look_text("The screen after your actions.", &look)));
+                        }
+                    } else {
+                        computer_run.close().await;
+                    }
+                    note.push_str("\nGo on with the next step, or answer me in plain words once it is done.");
+                }
             }
+            if batch.images.is_empty() {
+                convo.push(json!({ "role": "user", "content": note }));
+            } else {
+                convo.push(crate::game::image_message(&batch.images, &note));
+            }
+            computer::forget_old_looks(&mut convo);
         }
     }
 
-    INFLIGHT.lock().remove(&tid);
-    windows::set_control_border(&app, false, "", "");
+    added.shut();
+    drop(computer_run);
+    drop(turn_guard);
+    computer::calm(&app);
+    let cancelled = cancel_flag.load(Ordering::Relaxed);
+    // Another message in the same thread took over. The page follows that one.
+    let replaced = INFLIGHT.lock().runs.contains_key(&tid);
 
-    let (_, draws) = extract_blocks(&raw_streamed, "draw");
+    let Reply { raw: raw_streamed, actions: body_count, .. } = reply;
+    let blocks_text = if cancelled { "" } else { &raw_streamed[..blocks_end.unwrap_or(raw_streamed.len())] };
+
+    let (_, draws) = extract_blocks(blocks_text, "draw");
     for body_str in draws {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
             let arg_obj = if v.is_array() { json!({ "shapes": v }) } else { v };
@@ -1332,7 +1894,7 @@ pub async fn send(
         }
     }
 
-    let (_, boards) = extract_blocks(&raw_streamed, "board");
+    let (_, boards) = extract_blocks(blocks_text, "board");
     for body_str in boards {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
             let arg_obj = if v.is_array() { json!({ "shapes": v }) } else { v };
@@ -1344,7 +1906,7 @@ pub async fn send(
         }
     }
 
-    if force_board && !is_screen_turn && !did_board && !cancel_flag.load(Ordering::Relaxed) {
+    if force_board && !is_screen_turn && !did_board && !cancelled {
         let prose_ctx = if !raw_streamed.trim().is_empty() {
             raw_streamed.clone()
         } else {
@@ -1358,7 +1920,7 @@ pub async fn send(
         }
     }
 
-    let (_, points) = extract_blocks(&raw_streamed, "point");
+    let (_, points) = extract_blocks(blocks_text, "point");
     for body_str in points {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
             let arr = if let Value::Array(a) = v { a } else { vec![v] };
@@ -1386,7 +1948,7 @@ pub async fn send(
         }
     }
 
-    let (_, guides_blocks) = extract_blocks(&raw_streamed, "guide");
+    let (_, guides_blocks) = extract_blocks(blocks_text, "guide");
     for body_str in guides_blocks {
         if !did_guide {
             if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
@@ -1403,7 +1965,7 @@ pub async fn send(
         }
     }
 
-    let (_, jobs_blocks) = extract_blocks(&raw_streamed, "job");
+    let (_, jobs_blocks) = extract_blocks(blocks_text, "job");
     for body_str in jobs_blocks {
         if let Ok(v) = serde_json::from_str::<Value>(&body_str) {
             let arr = if let Value::Array(a) = v { a } else { vec![v] };
@@ -1428,6 +1990,15 @@ pub async fn send(
     let mut final_text = body::visible_text(&raw_streamed, true).trim().to_string();
     if !saved_files.is_empty() {
         final_text.push_str(&format!("\n\nSaved: {}", saved_files.join(", ")));
+    }
+    if replaced {
+        if !final_text.is_empty() {
+            state.db.add_message(&tid, "assistant", &final_text)?;
+        }
+        return Ok(json!({ "threadId": tid, "text": final_text }));
+    }
+    if final_text.is_empty() && cancelled {
+        final_text = format!("Stopped.{}", so_far(&tool_summaries));
     }
     if final_text.is_empty() && (used_native || did_board || !tool_summaries.is_empty()) {
         let fallback_line = if did_board {
@@ -1480,4 +2051,302 @@ pub async fn send(
     let _ = app.emit_to("companion", "bubble:done", json!({ "text": final_text, "routed": routed }));
 
     Ok(json!({ "threadId": tid, "text": final_text, "routed": routed }))
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+
+    fn turn(added: Added) -> Turn {
+        Turn { cancel: Arc::new(AtomicBool::new(false)), added: Arc::new(added) }
+    }
+
+    #[test]
+    fn finishing_an_old_turn_does_not_remove_its_replacement() {
+        let (old, new) = (turn(Added::default()), turn(Added::default()));
+        let mut runs = HashMap::from([("thread".to_string(), new.clone())]);
+        remove_inflight(&mut runs, "thread", &old);
+        assert!(Arc::ptr_eq(&runs.get("thread").unwrap().cancel, &new.cancel));
+        remove_inflight(&mut runs, "thread", &new);
+        assert!(runs.is_empty());
+    }
+
+    #[test]
+    fn steering_reaches_the_running_turn_and_nothing_else() {
+        let id = "steer-test-running";
+        assert!(!steer(id, "use the other file"));
+        let guard = TurnGuard::new(id, Added::default());
+        assert!(!steer(id, "  "));
+        assert!(steer(id, " use the other file "));
+        assert_eq!(guard.turn.added.take(), ["use the other file"]);
+        guard.turn.cancel.store(true, Ordering::Relaxed);
+        assert!(!steer(id, "too late"));
+        drop(guard);
+        assert!(!steer(id, "gone"));
+
+        let direct = TurnGuard::new("steer-test-direct", Added::none());
+        assert!(!steer("steer-test-direct", "and save it"));
+        drop(direct);
+    }
+
+    #[test]
+    fn stop_words_cancel_the_running_turn_only_when_whole_message() {
+        for word in [
+            "stop",
+            "Stop!",
+            "stop please",
+            "stop, please.",
+            "stani",
+            "prekini",
+            "zaustavi",
+            "prestani",
+            "cancel",
+            "abort",
+        ] {
+            assert!(is_stop(word), "should match stop: {}", word);
+        }
+        for sentence in [
+            "stop at the second page",
+            "don't stop",
+            "no",
+            "ne",
+            "stop and save it",
+            "stani na drugoj stranici",
+        ] {
+            assert!(!is_stop(sentence), "should not match stop: {}", sentence);
+        }
+
+        let id = "steer-test-stop";
+        assert!(!steer(id, "stop"));
+        let guard = TurnGuard::new(id, Added::default());
+        assert!(steer(id, "stop please"));
+        assert!(guard.turn.cancel.load(Ordering::Relaxed));
+        assert!(guard.turn.added.take().is_empty());
+        drop(guard);
+
+        let id2 = "steer-test-stop-sentence";
+        let guard2 = TurnGuard::new(id2, Added::default());
+        assert!(steer(id2, "stop at the second page"));
+        assert!(!guard2.turn.cancel.load(Ordering::Relaxed));
+        assert_eq!(guard2.turn.added.take(), ["stop at the second page"]);
+        drop(guard2);
+    }
+
+    #[test]
+    fn stop_during_turn_setup_still_cancels_the_new_turn() {
+        let mut state = Inflight::default();
+
+        // New thread (requested_tid == "") stopped via global cancel ("") while DB writes run.
+        let ticket = state.ticket("");
+        assert!(!state.was_cancelled("new-thread-1", &ticket));
+        state.note_cancel("");
+        assert!(state.was_cancelled("new-thread-1", &ticket));
+
+        // A later turn started after the cancel is not affected.
+        let fresh = state.ticket("");
+        assert!(!state.was_cancelled("new-thread-2", &fresh));
+
+        // Existing thread stopped by id while its turn is setting up.
+        let existing = state.ticket("thread-a");
+        state.note_cancel("thread-b");
+        assert!(!state.was_cancelled("thread-a", &existing));
+        state.note_cancel("thread-a");
+        assert!(state.was_cancelled("thread-a", &existing));
+
+        // Brand-new thread stopped by its newly emitted id before TurnGuard::new.
+        let created = state.ticket("");
+        state.note_cancel("new-thread-3");
+        assert!(state.was_cancelled("new-thread-3", &created));
+        assert!(!state.was_cancelled("new-thread-4", &created));
+    }
+
+    #[test]
+    fn cancel_closes_only_the_cancelled_threads_review() {
+        let (a, b) = (turn(Added::default()), turn(Added::default()));
+        let mut runs = HashMap::from([
+            ("chat-a".to_string(), a.clone()),
+            ("chat-b".to_string(), b.clone()),
+        ]);
+        let mut closed = Vec::new();
+        assert!(mark_cancelled_with(&mut runs, "chat-a", |id| closed.push(id.to_string())));
+        assert!(a.cancel.load(Ordering::Relaxed));
+        assert!(!b.cancel.load(Ordering::Relaxed));
+        assert_eq!(closed, ["chat-a"]);
+
+        closed.clear();
+        assert!(mark_cancelled_with(&mut runs, "", |id| closed.push(id.to_string())));
+        assert!(b.cancel.load(Ordering::Relaxed));
+        closed.sort();
+        assert_eq!(closed, ["chat-a", "chat-b"]);
+    }
+
+    #[test]
+    fn added_try_shut_blocks_only_when_empty_and_reopen_restores_steering() {
+        let added = Added::default();
+        assert!(added.try_shut());
+        assert!(!added.put("while shut", || {}));
+        added.reopen();
+        assert!(added.put("after reopen", || {}));
+        assert!(!added.try_shut());
+        assert_eq!(added.take(), ["after reopen"]);
+        assert!(added.try_shut());
+    }
+
+    #[test]
+    fn text_added_during_the_last_answer_gets_one_more_turn() {
+        let added = Added::default();
+        assert!(added.put("also rename it", || {}));
+        assert!(added.waiting());
+        assert_eq!(added.close(), ["also rename it"]);
+        // Still open for the extra turn.
+        assert!(added.put("and close it", || {}));
+        assert_eq!(added.close(), ["and close it"]);
+        assert!(added.close().is_empty());
+        let mut saved = false;
+        assert!(!added.put("late", || saved = true));
+        assert!(!saved);
+    }
+
+    fn message_hint(message: &Value) -> String {
+        match message.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter(|p| p.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn every_loop_followup_keeps_pc_action_tools() {
+        let empty_look = computer::Look {
+            obs: desktop::SomObservation {
+                image_data_url: "data:image/jpeg;base64,x".into(),
+                elements_table: String::new(),
+                window_title: String::new(),
+                process: String::new(),
+                browser_url: String::new(),
+                img_w: 1280,
+                img_h: 720,
+            },
+            layout: String::new(),
+            interrupted: false,
+        };
+        let messages = [
+            ("added", added_message("make it blue", "open Paint")),
+            ("broken", broken_answer_message("open Paint")),
+            (
+                "zoom_images",
+                crate::game::image_message(
+                    &["data:image/png;base64,x".into()],
+                    &tool_images_note("zoom in on the top right icon"),
+                ),
+            ),
+            ("after_act_look", computer::look_message(&after_look_note(true, "click it"), &empty_look)),
+            ("current_look", computer::look_message(&after_look_note(false, "check screen"), &empty_look)),
+            ("final_check", computer::look_message(&final_check_note("write a list"), &empty_look)),
+            ("premature_open", premature_open_message("open olx.ba find my saved listings")),
+            ("stall_nudge", stall_nudge_message("open Notepad and write a list")),
+        ];
+        for (kind, msg) in messages {
+            let hint = message_hint(&msg);
+            let openai = tools::openai_tools_for(false, Some(&hint)).to_string();
+            let anthropic = tools::anthropic_tools_for(false, Some(&hint)).to_string();
+            for name in ["\"click\"", "\"type\"", "\"key\"", "\"scroll\"", "\"drag\""] {
+                assert!(openai.contains(name), "{} missing {} (openai)", kind, name);
+                assert!(anthropic.contains(name), "{} missing {} (anthropic)", kind, name);
+            }
+        }
+    }
+
+    #[test]
+    fn fallback_switches_to_fenced_prompt_even_after_partial_text() {
+        let mut convo = vec![json!({ "role": "system", "content": tools::NATIVE_PROMPT })];
+        switch_to_fenced_prompt(&mut convo, true, || tools::PC_TOOLS_PROMPT.to_string());
+        assert!(convo[0]["content"].as_str().unwrap().contains("```pip-pc```"));
+
+        let mut convo_off = vec![json!({ "role": "system", "content": "plain" })];
+        switch_to_fenced_prompt(&mut convo_off, false, || tools::PC_TOOLS_PROMPT.to_string());
+        assert_eq!(convo_off[0]["content"], "plain");
+    }
+
+    #[test]
+    fn every_call_of_the_loop_may_run_late() {
+        assert!(LOOP_CALLS.iter().all(|name| LATE_OK.contains(name)));
+    }
+
+    #[test]
+    fn a_direct_command_tells_the_user_what_happened() {
+        let ok_launch = json!({ "ok": true, "result": "launched Spotify, focused Spotify" });
+        assert_eq!(direct_reply(&[ok_launch.clone()], None, "Open Spotify"), (true, "Opened **Spotify**.".into()));
+        let ok_switched = json!({ "ok": true, "result": "spotify was already open, switched to it instead of relaunching (\"Spotify Premium\")" });
+        assert_eq!(direct_reply(&[ok_switched], None, "Open Spotify"), (true, "Switched to **Spotify**.".into()));
+        assert_eq!(direct_reply(&[json!({ "ok": true, "result": "scrolled -3" })], None, "Scroll down"), (true, "Scrolled down.".into()));
+        assert_eq!(direct_reply(&[json!({ "ok": true, "result": "typed 5 chars" })], None, "Type text"), (true, "Typed it.".into()));
+        assert_eq!(direct_reply(&[json!({ "ok": true, "result": "pressed ctrl+z" })], None, "Undo"), (true, "Undone.".into()));
+        assert_eq!(direct_reply(&[json!({ "ok": false, "error": "error: No such app" })], None, "Open Foo"), (false, "No such app".into()));
+        assert_eq!(direct_reply(&[json!({ "ok": false, "error": "No such app" })], None, "Open Foo"), (false, "No such app".into()));
+        assert_eq!(direct_reply(&[ok_launch], Some(&End::StillBusy), "Open Spotify").1, computer::STILL_BUSY_REPLY);
+        let (done, text) = direct_reply(&[json!({ "ok": false, "interrupted": true, "error": "internal" })], None, "Open Spotify");
+        assert!(!done && !text.contains("internal"));
+        assert_eq!(direct_reply(&[], None, "Open Spotify").1, "The action did not complete.");
+    }
+
+    #[test]
+    fn missing_direct_open_falls_through_only_on_plain_open_error() {
+        let open_match = crate::instant::Matched {
+            calls: vec![json!({ "tool": "open", "target": "second email" })],
+            scroll: None,
+            label: "Open second email".into(),
+        };
+        assert!(should_fall_through_open(
+            &open_match,
+            &[json!({ "tool": "open", "ok": false, "error": "error: no app called 'second email' found." })],
+            None,
+        ));
+        assert!(!should_fall_through_open(
+            &open_match,
+            &[json!({ "tool": "open", "ok": false, "refused": true, "error": "error: refused" })],
+            None,
+        ));
+        assert!(!should_fall_through_open(
+            &open_match,
+            &[json!({ "tool": "open", "ok": false, "interrupted": true, "error": "error: user" })],
+            None,
+        ));
+        assert!(!should_fall_through_open(
+            &open_match,
+            &[json!({ "tool": "open", "ok": false, "error": "error: no app" })],
+            Some(&End::StillBusy),
+        ));
+        let scroll_match = crate::instant::Matched {
+            calls: vec![json!({ "tool": "scroll", "amount": -3 })],
+            scroll: None,
+            label: "Scroll down".into(),
+        };
+        assert!(!should_fall_through_open(
+            &scroll_match,
+            &[json!({ "tool": "scroll", "ok": false, "error": "error: failed" })],
+            None,
+        ));
+    }
+
+    #[test]
+    fn a_lost_model_still_tells_what_was_done() {
+        let done = vec!["Opened Notepad".to_string(), "Opened Notepad".to_string()];
+        assert_eq!(model_gone_reply(&done).matches("Opened Notepad").count(), 1);
+        assert!(!stuck_reply(&[]).contains("Done so far"));
+    }
+
+    #[test]
+    fn summaries_skip_what_only_the_model_needs() {
+        assert_eq!(summary_of("screen", &json!({ "result": "table" })), None);
+        assert_eq!(summary_of("open", &json!({ "result": " Opened " })).as_deref(), Some("Opened"));
+        assert_eq!(summary_of("windows", &json!({ "result": "A\n\nB" })).as_deref(), Some("Here are your open windows:\n- A\n- B"));
+        assert_eq!(summary_of("memory", &json!({ "result": [] })).as_deref(), Some("No matching saved memories found."));
+        assert_eq!(summary_of("memory", &json!({ "result": { "saved": "tea" } })).as_deref(), Some("Saved to memory: **tea**"));
+    }
 }

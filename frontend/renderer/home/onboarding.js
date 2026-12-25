@@ -3,13 +3,13 @@
 (() => {
   const STEPS = [
     { sel: null, expr: 'happy',
-      title: "Hey, I'm Pip",
-      body: "I live right here on your PC, in this little island. Give me ten seconds and I'll show you around." },
+      title: 'Meet pip',
+      body: 'Your desktop companion lives in this island at the top of your screen. Here is a quick walkthrough of the main controls.' },
     { sel: '#input', expr: 'curious',
-      title: 'Ask me anything',
-      body: 'Type a question here. Turn on computer access in Settings when you want pip to inspect the screen or control an app.' },
+      title: 'Ask or run a task',
+      body: 'Type a question or task here. Turn on computer access in Settings when you want pip to inspect the screen or control an app.' },
     { sel: '#micBtn', reveal: '#micBtn', expr: 'happy',
-      title: 'Or just talk',
+      title: 'Speak instead of typing',
       body: 'Click the microphone button to dictate a message. You can change its shortcut in Settings.' },
     { sel: '#modeBadge', reveal: '#modeBadge', expr: 'curious',
       title: 'Choose a model',
@@ -18,11 +18,11 @@
       title: 'Set computer access',
       body: 'Enable screen and computer access in Settings when you want pip to inspect the screen or control apps. You can turn it off there.' },
     { sel: '#island', expr: 'love', kind: 'finish',
-      title: 'Ready when you are',
-      body: 'You can reopen pip with your hotkey or click the notch.' }
+      title: 'Ready in the notch',
+      body: 'Reopen pip anytime with your hotkey or by hovering the notch at the top of your screen.' }
   ];
   const REVEAL_AT = { '#micBtn': 2, '#modeBadge': 3, '#openSettings': 4 };
-  const CONF = ['#4c8dff', '#8fb6ff', '#ff7bac', '#ffe08a', '#eef4ff'];
+  const CONF = ['#4c8dff', '#38bdf8', '#4cc38a', '#f0b44c', '#eef0f5'];
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let g, i = 0, island, scrim, spot, ring, pip, pipImg, mascot, bubble, tail, lit = null, started = false;

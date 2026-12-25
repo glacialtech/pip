@@ -44,7 +44,7 @@ function appendLog(line) {
   const box = $('logBox');
   const clean = String(line).replace(/\r\n/g, '\n').trimEnd();
   if (!clean) return;
-  box.textContent = (box.textContent === 'pip bootstrapper ready.' ? '' : box.textContent + '\n') + clean;
+  box.textContent = (box.textContent === 'Ready' || box.textContent === 'pip bootstrapper ready.' ? '' : box.textContent + '\n') + clean;
   box.scrollTop = box.scrollHeight;
 }
 
@@ -60,10 +60,10 @@ function renderStatus(st) {
   currentStatus = st;
 
   if (st.online) {
-    $('nodeDetail').textContent = 'Connected · can download and update pip from GitHub.';
+    $('nodeDetail').textContent = 'Connected · downloads and updates pip from GitHub';
     setBadge($('nodeBadge'), 'Online', 'ok');
   } else {
-    $('nodeDetail').textContent = 'Offline, connect to the internet to install or update pip.';
+    $('nodeDetail').textContent = 'Offline, connect to the internet to install or update pip';
     setBadge($('nodeBadge'), 'Offline', 'err');
   }
 
@@ -71,7 +71,7 @@ function renderStatus(st) {
     $('pythonDetail').textContent = `${st.python.version} · local Whisper STT & Kokoro TTS ready`;
     setBadge($('pythonBadge'), 'Ready', 'ok');
   } else {
-    $('pythonDetail').textContent = 'Optional, install Python 3.10+ for local voice servers.';
+    $('pythonDetail').textContent = 'Optional, install Python 3.10+ for local voice servers';
     setBadge($('pythonBadge'), 'Optional', 'warn');
   }
 
@@ -79,7 +79,7 @@ function renderStatus(st) {
     $('ollamaDetail').textContent = `${st.ollama.version} · runs only when a local model is selected`;
     setBadge($('ollamaBadge'), 'Ready', 'ok');
   } else {
-    $('ollamaDetail').textContent = 'Optional, cloud AI keys work without Ollama.';
+    $('ollamaDetail').textContent = 'Optional, cloud AI keys work without Ollama';
     setBadge($('ollamaBadge'), 'Optional', '');
   }
 

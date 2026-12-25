@@ -17,26 +17,26 @@
   <div id="island" class="island closed" data-state="idle">
     <header class="isl-bar">
       <div class="bar-side">
-        <button id="toggleSidebar" class="bar-btn" title="Conversations" aria-label="Show conversations" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
-        <button id="newChat" class="bar-btn" title="New conversation (Ctrl N)" aria-label="New conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        <button id="toggleSidebar" class="bar-btn" title="Conversations" aria-label="Show conversations" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+        <button id="newChat" class="bar-btn" title="New conversation (Ctrl N)" aria-label="New conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
       </div>
       <div class="bar-id">
         <img id="brandMascot" class="bar-mascot" alt="" />
         <span id="conversationTitle" class="bar-title">New conversation</span>
-        <span class="status-dot" aria-hidden="true"></span><span id="stateText" class="bar-state">Here with you</span>
+        <span class="status-dot" aria-hidden="true"></span><span id="stateText" class="bar-state">Ready</span>
       </div>
       <div class="bar-side right">
-        <button id="voiceToggle" class="bar-btn" title="Mute spoken replies" aria-label="Mute spoken replies" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg></button>
-        <button id="openSettings" class="bar-btn" title="Settings (Ctrl ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/><circle cx="11.5" cy="12" r="3"/></svg></button>
-        <button id="pinBtn" class="bar-btn" title="Keep open when I click away" aria-label="Keep open" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></svg></button>
-        <button id="collapseBtn" class="bar-btn" title="Fold back into the notch (Esc)" aria-label="Fold back into the notch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+        <button id="voiceToggle" class="bar-btn" title="Mute spoken replies" aria-label="Mute spoken replies" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg></button>
+        <button id="openSettings" class="bar-btn" title="Settings (Ctrl ,)" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/><circle cx="11.5" cy="12" r="3"/></svg></button>
+        <button id="pinBtn" class="bar-btn" title="Keep open when I click away" aria-label="Keep open" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></svg></button>
+        <button id="collapseBtn" class="bar-btn" title="Fold back into the notch (Esc)" aria-label="Fold back into the notch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
       </div>
     </header>
 
     <div class="isl-body">
       <!-- conversation history: slides in beside the chat -->
       <aside id="history" class="history" aria-label="Conversation history">
-        <label class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="threadSearch" type="search" placeholder="Search" aria-label="Search conversations" autocomplete="off" /></label>
+        <label class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="threadSearch" type="search" placeholder="Search" aria-label="Search conversations" autocomplete="off" /><span class="kbd-group" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span></label>
         <nav id="threadList" class="threads" aria-label="Conversations"></nav>
         <div id="jobsWrap" class="jobs-wrap" hidden><div class="jobs-head">Background tasks</div><div id="jobs" class="jobs"></div></div>
         <div id="serviceStatus" class="service-status" role="status"><span class="service-dot"></span><span id="serviceStatusText">Local companion</span></div>
@@ -44,41 +44,41 @@
 
       <main class="chat">
         <section id="transcript" class="transcript" aria-label="Conversation" aria-busy="false"></section>
-        <button id="scrollLatest" class="scroll-latest" aria-label="Scroll to latest message" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m-5-5 5 5 5-5"/></svg></button>
+        <button id="scrollLatest" class="scroll-latest" aria-label="Scroll to latest message" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m-5-5 5 5 5-5"/></svg></button>
         <footer class="composer">
           <div id="slashMenu" class="slash-menu" role="listbox" aria-label="Slash commands" hidden></div>
           <div id="queueTray" class="queue-tray" aria-label="Queued messages" hidden></div>
           <div id="composerStatus" class="composer-status" role="status" hidden></div>
-          <div class="field"><label for="input" class="sr-only">Message pip</label><textarea id="input" rows="1" placeholder="ask pip anything…"></textarea><div class="composer-tools"><div class="mode-picker" id="modePicker"><button id="modeBadge" class="model-label model-picker-btn" type="button" title="Switch AI routing mode (dynamic or a single provider)" aria-haspopup="listbox" aria-expanded="false">Local model</button><div id="modeMenu" class="mode-menu" role="listbox" aria-label="AI routing mode" hidden></div></div><div class="composer-actions"><button id="micBtn" class="mic" title="Start recording" aria-label="Start recording" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></button><button id="sendBtn" class="send" title="Send message" aria-label="Send message" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div></div>
+          <div class="field"><label for="input" class="sr-only">Message pip</label><textarea id="input" rows="1" placeholder="Ask pip"></textarea><div class="composer-tools"><div class="mode-picker" id="modePicker"><button id="modeBadge" class="model-label model-picker-btn" type="button" title="Switch AI routing mode (dynamic or a single provider)" aria-haspopup="listbox" aria-expanded="false">Local model</button><div id="modeMenu" class="mode-menu" role="listbox" aria-label="AI routing mode" hidden></div></div><div class="composer-actions"><span id="pttHint" class="composer-kbd" aria-hidden="true"></span><button id="micBtn" class="mic" title="Start recording" aria-label="Start recording" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></button><button id="sendBtn" class="send" title="Send message" aria-label="Send message" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div></div></div>
         </footer>
       </main>
 
       <div id="settingsView" class="settings-view hidden">
         <nav class="sv-nav" aria-label="Settings categories">
-          <button class="sv-nav-btn active" data-cat="model"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 0 1 1 1v1.5h4V3a1 1 0 1 1 2 0v1.5h.5A2.5 2.5 0 0 1 19 7v.5h2a1 1 0 1 1 0 2h-2v4.5h2a1 1 0 1 1 0 2h-2v.5a2.5 2.5 0 0 1-2.5 2.5H16V21a1 1 0 1 1-2 0v-1.5h-4V21a1 1 0 1 1-2 0v-1.5h-.5A2.5 2.5 0 0 1 5 17v-.5H3a1 1 0 1 1 0-2h2V9.5H3a1 1 0 0 1 0-2h2V7a2.5 2.5 0 0 1 2.5-2.5H8V3a1 1 0 0 1 1-1zm1 7.5a.5.5 0 0 0-.5.5v4a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 0-.5-.5h-4z"/></svg></span><span>Model</span><span id="navModel" class="sv-nav-meta"></span></button>
-          <button class="sv-nav-btn" data-cat="computer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 4.5h15A2.5 2.5 0 0 1 22 7v8.5a2.5 2.5 0 0 1-2.5 2.5h-5.8l.8 2h2a1 1 0 1 1 0 2h-9a1 1 0 1 1 0-2h2l.8-2H4.5A2.5 2.5 0 0 1 2 15.5V7a2.5 2.5 0 0 1 2.5-2.5zm0 2.5a.5.5 0 0 0-.5.5v7.5a.5.5 0 0 0 .5.5h15a.5.5 0 0 0 .5-.5V7.5a.5.5 0 0 0-.5-.5h-15z"/></svg></span><span>Computer</span></button>
-          <button class="sv-nav-btn" data-cat="memory"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.5 3.5h11A2.5 2.5 0 0 1 20 6v14.2c0 .9-1 1.4-1.7.9L12 16.6l-6.3 4.5c-.7.5-1.7 0-1.7-.9V6a2.5 2.5 0 0 1 2.5-2.5z"/></svg></span><span>Memory</span></button>
+          <button class="sv-nav-btn active" data-cat="model"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><span>Model</span><span id="navModel" class="sv-nav-meta"></span></button>
+          <button class="sv-nav-btn" data-cat="computer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span>Computer</span></button>
+          <button class="sv-nav-btn" data-cat="memory"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1z"/></svg></span><span>Memory</span><span id="navMemoryCount" class="sv-nav-count"></span></button>
 
           <div class="sv-group">Voice</div>
-          <button class="sv-nav-btn" data-cat="voice"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.4 4.8c.7-.6 1.6-.1 1.6.8v12.8c0 .9-.9 1.4-1.6.8L7.8 15H4.5A1.5 1.5 0 0 1 3 13.5v-3A1.5 1.5 0 0 1 4.5 9h3.3l4.6-4.2z"/><path d="M17.2 8.7a1 1 0 0 1 1.4 0 4.8 4.8 0 0 1 0 6.6 1 1 0 1 1-1.4-1.4 2.8 2.8 0 0 0 0-3.8 1 1 0 0 1 0-1.4zm2.6-2.5a1 1 0 0 1 1.4 0 8.2 8.2 0 0 1 0 11.6 1 1 0 0 1-1.4-1.4 6.2 6.2 0 0 0 0-8.8 1 1 0 0 1 0-1.4z"/></svg></span><span>Voice</span></button>
-          <button class="sv-nav-btn" data-cat="transcription"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="8.5" y="3" width="7" height="11.5" rx="3.5"/><path d="M6.2 11a1 1 0 0 0-2 0 7.8 7.8 0 0 0 6.8 7.7V21a1 1 0 1 0 2 0v-2.3a7.8 7.8 0 0 0 6.8-7.7 1 1 0 1 0-2 0 5.8 5.8 0 0 1-11.6 0z"/></svg></span><span>Microphone</span></button>
+          <button class="sv-nav-btn" data-cat="voice"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></span><span>Voice</span></button>
+          <button class="sv-nav-btn" data-cat="transcription"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></span><span>Microphone</span></button>
 
           <div class="sv-group">Desktop</div>
-          <button class="sv-nav-btn" data-cat="presence"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 5h15A2.5 2.5 0 0 1 22 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 16.5v-9A2.5 2.5 0 0 1 4.5 5zm4.5 2v1.6a1.4 1.4 0 0 0 1.4 1.4h3.2A1.4 1.4 0 0 0 15 8.6V7H9z" fill-rule="evenodd"/></svg></span><span>Notch &amp; cursor</span></button>
-          <button class="sv-nav-btn" data-cat="behavior"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg></span><span>Shortcuts</span></button>
+          <button class="sv-nav-btn" data-cat="presence"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4"/></svg></span><span>Notch &amp; cursor</span></button>
+          <button class="sv-nav-btn" data-cat="behavior"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg></span><span>Shortcuts</span></button>
 
           <div class="sv-group">Advanced</div>
-          <button class="sv-nav-btn" data-cat="developer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 8 5 4-5 4"/><path d="M13 16h5"/></svg></span><span>Developer</span></button>
+          <button class="sv-nav-btn" data-cat="developer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 8 5 4-5 4"/><path d="M13 16h5"/></svg></span><span>Developer</span></button>
 
           <div class="sv-nav-foot">
-            <button id="settingsBack" class="sv-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Back to chat</span></button>
+            <button id="settingsBack" class="sv-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Back to chat</span></button>
             <span class="sv-version">pip 0.1.10</span>
           </div>
         </nav>
 
         <div class="sv-main">
           <header class="sv-top">
-            <div><h2 id="svCatTitle" class="sv-cat-title">Model</h2><p id="svCatDesc" class="sv-cat-desc"></p></div>
+            <div><div class="sv-title-row"><h2 id="svCatTitle" class="sv-cat-title">Model</h2><span id="svCatSub" class="sv-cat-sub"></span></div><p id="svCatDesc" class="sv-cat-desc"></p></div>
             <div class="sv-top-right"><span id="settingsStatus" class="sv-status" role="status"></span><button id="settingsSave" class="gel">Save</button></div>
           </header>
           <div class="sv-scroll">
@@ -93,9 +93,14 @@
               <div class="sv-label">Usage</div>
               <div id="usageCard" class="card usage-card">
                 <div class="usage-head">
-                  <div class="usage-head-text"><b id="usageTotalLabel">0 requests · 0 tokens</b><small id="usageTotalSub">Across all configured AI models</small></div>
+                  <div class="usage-kpis">
+                    <div class="usage-kpi"><span class="usage-kpi-label">Requests</span><b id="usageReqVal" class="usage-kpi-num">0</b><small id="usageTotalSub">Across all configured AI models</small></div>
+                    <div class="usage-kpi"><span class="usage-kpi-label">Tokens</span><b id="usageTokVal" class="usage-kpi-num">0</b><small id="usageIoSub">0 in · 0 out</small></div>
+                  </div>
+                  <span id="usageTotalLabel" class="sr-only">0 requests · 0 tokens</span>
                   <button id="usageResetBtn" class="btn small" type="button" title="Reset usage counters">Reset</button>
                 </div>
+                <div class="usage-chart-scale" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
                 <div id="usageBar" class="usage-stack-bar" aria-hidden="true"></div>
                 <div id="usageList" class="usage-list"></div>
               </div>
@@ -141,7 +146,7 @@
               <div class="sv-label">Access</div>
               <div class="card">
                 <label class="set-row first"><span class="set-text"><b>Let pip use my computer</b><small>Read files, run commands, move the mouse, type, see your screen, and shut down or restart the PC, with your own privileges.</small></span><input id="computerAccess_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Let pip run anything</b><small>Removes the safety gate that blocks irreversible actions, shutting down/restarting the PC, destructive shell commands (format, diskpart, rm -rf), clicking Send / Pay / Delete / Publish, and writing into system folders. It protects you from the AI's mistakes, not from yourself. Off is recommended.</small></span><input id="computerAccess_allowDangerous" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Let pip run anything</b><small>Removes the safety gate: pip stops asking before it sends, pays, deletes, publishes or closes a window, and stops refusing destructive shell commands (format, diskpart, rm -rf), writes into system folders and clicks or typing in password managers. It protects you from the AI's mistakes, not from yourself. Off is recommended.</small></span><input id="computerAccess_allowDangerous" type="checkbox" class="switch" /></label>
                 <label class="set-row"><span class="set-text"><b>Ask before background tasks drive my desktop</b><small>Pauses in the notch with Allow / Skip before a background task clicks, types, runs a risky command, or overwrites existing files.</small></span><input id="agents_confirmDesktop" type="checkbox" class="switch" /></label>
               </div>
               <div class="sv-label">Screen awareness</div>
@@ -167,7 +172,7 @@
 
             <section class="sv-panel hidden" data-cat="memory">
               <div class="sv-label">Add</div>
-              <div class="card"><div class="mem-add"><input id="memoryInput" aria-label="New memory" placeholder="Remember that…" /><button id="memoryAdd" class="btn">Add</button></div></div>
+              <div class="card"><div class="mem-add"><input id="memoryInput" aria-label="New memory" placeholder="Add a memory" /><button id="memoryAdd" class="btn">Add</button></div></div>
               <div class="sv-label">Saved</div>
               <div class="card"><div id="memoryList" class="mem-list"></div></div>
             </section>
@@ -227,16 +232,16 @@
               <div class="sv-label">On screen</div>
               <div class="card">
                 <label class="set-row first"><span class="set-text"><b>Show the notch</b><small>The black island at the top of your screen. Conversations grow out of it.</small></span><input id="overlay_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Cursor companion</b><small>Follows your mouse, answers in a bubble and can draw on screen.</small></span><input id="companion_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Dock cursor into notch when idle</b><small>After a few quiet seconds the companion tucks into the notch so it stays out of your way.</small></span><input id="companion_dock" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Shake mouse to wake cursor</b><small>A quick wiggle brings the companion back to your pointer.</small></span><input id="companion_shake" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Subtle companion sounds</b><small>Quiet tones for listening, task completion and approvals.</small></span><input id="companion_sounds" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Hide during fullscreen games &amp; videos</b><small>Hides the notch and cursor overlay while a fullscreen game or video is active.</small></span><input id="overlay_fullscreenGuard" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Cursor companion</b><small>Follows your mouse, answers in a bubble and can draw on screen</small></span><input id="companion_enabled" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Dock cursor into notch when idle</b><small>After a few quiet seconds the companion tucks into the notch so it stays out of your way</small></span><input id="companion_dock" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Shake mouse to wake cursor</b><small>A quick wiggle brings the companion back to your pointer</small></span><input id="companion_shake" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Subtle companion sounds</b><small>Quiet tones for listening, task completion and approvals</small></span><input id="companion_sounds" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Hide during fullscreen games &amp; videos</b><small>Hides the notch and cursor overlay while a fullscreen game or video is active</small></span><input id="overlay_fullscreenGuard" type="checkbox" class="switch" /></label>
               </div>
               <div class="sv-label">Startup</div>
               <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Start when I log in</b><small>pip waits quietly in the notch.</small></span><input id="launchAtLogin" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Greet me on launch</b><small>A short hello in the notch.</small></span><input id="greetOnLaunch" type="checkbox" class="switch" /></label>
+                <label class="set-row first"><span class="set-text"><b>Start when I log in</b><small>pip waits quietly in the notch</small></span><input id="launchAtLogin" type="checkbox" class="switch" /></label>
+                <label class="set-row"><span class="set-text"><b>Greet me on launch</b><small>A short hello in the notch</small></span><input id="greetOnLaunch" type="checkbox" class="switch" /></label>
               </div>
             </section>
 
@@ -244,10 +249,10 @@
               <div class="sv-label">Shortcuts</div>
               <div class="card">
                 <div class="fld-grid">
-                  <label class="fld first">Push-to-talk <input id="hotkey" placeholder="CommandOrControl+Shift+Space" /></label>
-                  <label class="fld first">Ask about clipboard <input id="askHotkey" placeholder="CommandOrControl+Shift+A" /></label>
-                  <label class="fld">Dictate into another app <input id="dictationHotkey" placeholder="Control+Shift+D" /></label>
-                  <label class="fld">Quick ask in notch <input id="textHotkey" placeholder="CommandOrControl+Shift+K" /></label>
+                  <label class="fld first"><span class="fld-head"><span>Push-to-talk</span><span class="kbd-group" data-kbd-for="hotkey" aria-hidden="true"></span></span><input id="hotkey" placeholder="CommandOrControl+Shift+Space" /></label>
+                  <label class="fld first"><span class="fld-head"><span>Ask about clipboard</span><span class="kbd-group" data-kbd-for="askHotkey" aria-hidden="true"></span></span><input id="askHotkey" placeholder="CommandOrControl+Shift+A" /></label>
+                  <label class="fld"><span class="fld-head"><span>Dictate into app</span><span class="kbd-group" data-kbd-for="dictationHotkey" aria-hidden="true"></span></span><input id="dictationHotkey" placeholder="Control+Shift+D" /></label>
+                  <label class="fld"><span class="fld-head"><span>Quick ask in notch</span><span class="kbd-group" data-kbd-for="textHotkey" aria-hidden="true"></span></span><input id="textHotkey" placeholder="CommandOrControl+Shift+K" /></label>
                 </div>
               </div>
               <div class="sv-label">Personality</div>
@@ -257,12 +262,12 @@
             <section class="sv-panel hidden" data-cat="developer">
               <div class="sv-label">Onboarding</div>
               <div class="card">
-                <div class="set-row first"><span class="set-text"><b>First-run tour</b><small>Watch the welcome walkthrough again, right now.</small></span><button id="devReplayTour" class="btn small primary" type="button">Replay</button></div>
+                <div class="set-row first"><span class="set-text"><b>First-run tour</b><small>Replay the welcome walkthrough</small></span><button id="devReplayTour" class="btn small primary" type="button">Replay</button></div>
               </div>
 
               <div class="sv-label">Mascot lab</div>
               <div class="card">
-                <div class="dev-mascot"><img id="devMascot" class="dev-mascot-img" alt="" /><div><b id="devMascotName" class="dev-mascot-name">neutral</b><small class="dev-mascot-sub">Preview every pixel-cloud expression.</small></div></div>
+                <div class="dev-mascot"><img id="devMascot" class="dev-mascot-img" alt="" /><div><b id="devMascotName" class="dev-mascot-name">neutral</b><small class="dev-mascot-sub">Preview pixel-cloud expressions</small></div></div>
                 <div id="devExpr" class="dev-row" aria-label="Mascot expressions"></div>
               </div>
 
@@ -275,7 +280,7 @@
               <div class="sv-label">Sounds &amp; voice</div>
               <div class="card">
                 <div id="devSounds" class="dev-row first" aria-label="Earcons"></div>
-                <div class="set-row"><span class="set-text"><b>Speak a line</b><small>Runs your current voice engine end to end.</small></span><button id="devSpeak" class="btn small" type="button">Test voice</button></div>
+                <div class="set-row"><span class="set-text"><b>Speak a line</b><small>Runs your current voice engine end to end</small></span><button id="devSpeak" class="btn small" type="button">Test voice</button></div>
               </div>
 
               <div class="sv-label">Debug terminal</div>
@@ -291,7 +296,7 @@
                 <div id="devTermOut" class="dev-term-out" role="log" aria-live="off" tabindex="0"></div>
                 <form id="devTermForm" class="dev-term-in" autocomplete="off">
                   <span class="dev-term-prompt" aria-hidden="true">pip&gt;</span>
-                  <input id="devTermInput" type="text" spellcheck="false" placeholder="type help, status, logs, tools &lt;message&gt;, tool &lt;name&gt; {json}, ps &lt;cmd&gt;…" aria-label="Debug command" />
+                  <input id="devTermInput" type="text" spellcheck="false" placeholder="Type a command (help, status, logs, fg, apps)" aria-label="Debug command" />
                 </form>
                 <div class="dev-term-quick" id="devTermQuick"></div>
               </div>

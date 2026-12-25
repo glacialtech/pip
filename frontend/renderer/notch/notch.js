@@ -70,8 +70,8 @@ function stopHold() {
 }
 
 const LABELS = {
-  idle: 'Here with you', listening: 'Listening…', thinking: 'Thinking it through',
-  working: 'On it', approval: 'Needs your approval', speaking: 'Talking with you', error: 'Something went wrong · open settings'
+  idle: 'Ready', listening: 'Listening…', thinking: 'Thinking',
+  working: 'Working', approval: 'Needs approval', speaking: 'Speaking', error: 'Something went wrong · open settings'
 };
 const ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
 const SVG_ICONS = {
@@ -387,7 +387,7 @@ function handleLiveEvent(evt) {
     showToast({ text: join ? `${text}, click to join` : text, kind: 'info', onClick: join, durationMs: join ? 8000 : 0 });
   } else if (evt.type === 'morning') {
     greetUntil = Date.now() + 6500;
-    $('sub').textContent = `${evt.weather || 'Morning!'} · ${evt.activeTasks} tasks`;
+    $('sub').textContent = `${evt.weather || 'Good morning'} · ${evt.activeTasks} tasks`;
     bump();
     showToast({ text: `Morning: ${evt.text}`, kind: 'info' });
   } else if (evt.type === 'dictionary') {
@@ -1622,8 +1622,8 @@ function intgBriefCard(connectedCount) {
   const b = document.createElement('b'); b.textContent = 'Daily brief';
   const sm = document.createElement('small');
   const on = briefRoutine && briefRoutine.enabled !== false;
-  sm.textContent = on ? 'Every morning at 8:30 · from ' + (connectedCount ? connectedCount + ' connected app' + (connectedCount > 1 ? 's' : '') : 'your PC')
-    : (connectedCount ? 'pip sums up mail, calendar and tasks in one go' : 'Connect apps below and pip sums them up for you');
+  sm.textContent = on ? 'Scheduled · ' + (connectedCount ? connectedCount + ' connected app' + (connectedCount > 1 ? 's' : '') : 'from your PC')
+    : (connectedCount ? 'Summarizes mail, calendar, and tasks' : 'Connect apps below to summarize them');
   if (on) sm.classList.add('ok');
   meta.append(b, sm);
   const now = document.createElement('button'); now.type = 'button'; now.className = 'intg-btn intg-brief-now'; now.textContent = 'Brief me';

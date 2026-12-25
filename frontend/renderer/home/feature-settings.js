@@ -5,10 +5,10 @@
   let H, F, g = (typeof window !== 'undefined' && window.pip) || null;
   function button(text, fn) { const b = el('button', 'btn small', text); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (error) { H.announce(error.message, true); } finally { b.disabled = false; } }; return b; }
   const NAV_ICONS = {
-    tasks: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm4.3 7.6-5 5a1.1 1.1 0 0 1-1.6 0l-2.2-2.2a1.1 1.1 0 1 1 1.6-1.6l1.4 1.4 4.2-4.2a1.1 1.1 0 1 1 1.6 1.6z"/></svg></span>',
-    browser: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm0 2a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15z" opacity=".45"/><path class="ic-needle" d="m16.4 7.6-2.5 6.3-6.3 2.5 2.5-6.3 6.3-2.5zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" fill-rule="evenodd"/></svg></span>',
-    connections: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.4 4.2a1.2 1.2 0 0 1 1.7 0l1.5 1.5 1.9-1.9a1.2 1.2 0 1 1 1.7 1.7l-1.9 1.9 1.3 1.3 1.9-1.9a1.2 1.2 0 1 1 1.7 1.7l-1.9 1.9 1.5 1.5a1.2 1.2 0 0 1 0 1.7l-2.3 2.3a4.8 4.8 0 0 1-6.1.6l-2.8 2.8a1.2 1.2 0 1 1-1.7-1.7l2.8-2.8a4.8 4.8 0 0 1 .6-6.1l2.1-2.5z"/></svg></span>',
-    routines: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm1 4.5v4.6l3.3 2a1 1 0 1 1-1 1.7l-3.8-2.3a1 1 0 0 1-.5-.9V7a1 1 0 1 1 2 0z"/></svg></span>',
+    tasks: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg></span>',
+    browser: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3 6.3-2.1z"/></svg></span>',
+    connections: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg></span>',
+    routines: '<span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>',
   };
   let workspaceGroupAdded = false;
   function section(id, name, desc, html) {
@@ -20,7 +20,8 @@
     }
     const nav = el('button', 'sv-nav-btn'); nav.dataset.cat = id;
     nav.innerHTML = NAV_ICONS[id] || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>';
-    nav.append(el('span', '', name)); nav.onclick = () => H.selectCategory(id);
+    const cnt = el('span', 'sv-nav-count'); cnt.id = `navCount_${id}`;
+    nav.append(el('span', '', name), cnt); nav.onclick = () => H.selectCategory(id);
     navHost.insertBefore(nav, foot);
     const panel = el('section', 'sv-panel hidden'); panel.dataset.cat = id; panel.innerHTML = html; document.querySelector('.sv-scroll').append(panel);
   }
@@ -32,6 +33,8 @@
       const rawJobs = await g.listJobs(); list.replaceChildren();
       const jobs = rawJobs.filter((t) => (t.details?.phase || t.status) !== 'done');
       const activeJobs = jobs.filter((t) => !['done', 'failed', 'stopped', 'interrupted', 'error'].includes(t.details?.phase || t.status));
+      if ($('navCount_tasks')) $('navCount_tasks').textContent = activeJobs.length ? String(activeJobs.length) : '';
+      H?.updateCatSub?.();
       window.PipAssignUniqueColors?.(jobs);
       const openChat = (tid) => { H.selectThread(tid); document.getElementById('settingsBack')?.click(); };
       if (jobs.length) {
@@ -45,10 +48,53 @@
       jobs.forEach((task, index) => list.append(window.PipTaskCard(task, { g, openThread: openChat, refresh: tasks, announce: H.announce, index })));
     } catch (error) { empty(list, error.message); }
   }
+  function hideBrowserPairing() {
+    if (!$('browserPairing')) return;
+    $('browserPairing').hidden = true;
+    $('browserPairing').textContent = '';
+    $('browserPair').textContent = 'Show pairing code';
+  }
   async function browser() {
     const target = $('browserStatus');
-    try { const status = await g.getBrowserStatus(); const ready = status.connected || status.state === 'connected'; target.textContent = ready ? 'Browser connected. pip can work in task-specific tabs.' : 'Install and pair the pip browser extension to use browser tasks.'; target.classList.toggle('cap-error', Boolean(status.error)); if (status.error) target.textContent = status.error; }
-    catch (error) { target.textContent = error.message; target.classList.add('cap-error'); }
+    try {
+      const status = await g.getBrowserStatus();
+      if (status.listening === false) throw new Error('The local browser connection is unavailable. Restart pip and check again.');
+      const ready = status.connected ?? (status.state === 'connected');
+      target.classList.toggle('cap-error', Boolean(status.error));
+      target.textContent = status.error || (ready
+        ? status.outdated
+          ? `${status.browser || 'Browser'} connected with an older pip extension. Reload it on the browser's extensions page so pip can click and type again.`
+          : `${status.browser || 'Browser'} connected. pip can open tasks in your signed-in profile.`
+        : 'No browser connected. Open the extension in the profile you use for this site.');
+      if (ready) hideBrowserPairing();
+      if ($('navCount_browser')) $('navCount_browser').textContent = ready ? 'Live' : '';
+      H?.updateCatSub?.();
+      $('browserAddress').textContent = status.url || (status.port ? 'http://127.0.0.1:' + status.port : 'Unavailable');
+    } catch (error) {
+      target.textContent = error.message || String(error);
+      target.classList.add('cap-error');
+      if ($('navCount_browser')) $('navCount_browser').textContent = '';
+      H?.updateCatSub?.();
+      $('browserAddress').textContent = 'Unavailable';
+    }
+  }
+  async function browserPairing(copy) {
+    if (!copy && !$('browserPairing').hidden) return hideBrowserPairing();
+    try {
+      const { token, url, port } = await g.getBrowserPairing();
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Pairing code unavailable. Restart pip and try again.');
+      if ($('settingsView').dataset.activeCat !== 'browser' || $('settingsView').classList.contains('hidden')) return;
+      $('browserAddress').textContent = url || 'http://127.0.0.1:' + port;
+      if (copy) {
+        await navigator.clipboard.writeText(token);
+        hideBrowserPairing();
+        H.announce('Pairing code copied');
+      } else {
+        $('browserPairing').textContent = token;
+        $('browserPairing').hidden = false;
+        $('browserPair').textContent = 'Hide pairing code';
+      }
+    } catch (error) { H.announce(error.message || String(error), true); }
   }
   const APP_CATALOG = [
     ['GitHub', 'Search repos, pull requests, issues, commits and workflows'],
@@ -104,6 +150,7 @@
         sub.classList.toggle('is-ok', connected);
       }
       if (badge) { badge.textContent = connected ? (headless ? 'Background' : isAcct ? 'Account' : 'Connected') : 'Ready'; badge.classList.toggle('on', connected); }
+      updateConnNavCount();
       if (btn) { btn.textContent = connected ? 'Disconnect' : 'Connect'; btn.className = 'btn small ' + (connected ? 'sv-sp-ghost' : 'sv-sp-btn'); btn.disabled = false; }
       if (adv) adv.hidden = isAcct;
       if (signIn) { signIn.disabled = false; signIn.textContent = 'Sign in with Spotify'; }
@@ -160,9 +207,17 @@
     }
     return out;
   }
+  function updateConnNavCount() {
+    const appsMap = svIntgState.apps || {};
+    const appCount = Object.values(appsMap).filter((a) => a && a.connected).length;
+    const total = appCount + (svSpotifyState.connected ? 1 : 0);
+    if ($('navCount_connections')) $('navCount_connections').textContent = total ? String(total) : '';
+    H?.updateCatSub?.();
+  }
   async function refreshSvIntegrations() {
     try { svIntgState = (await g.integrationsStatus?.()) || { apps: {} }; }
     catch { svIntgState = { apps: {} }; }
+    updateConnNavCount();
     renderSvCatalog($('svAppSearch')?.value || '');
   }
   function openSvAppDrawer(card, slug, name, initialErr = '') {
@@ -237,7 +292,7 @@
       btn.onclick = async () => {
         if (btn.disabled) return;
         if (conn) {
-          btn.disabled = true; btn.textContent = '…';
+          btn.disabled = true; btn.textContent = 'Disconnecting…';
           try { svIntgState = await g.integrationsDisconnect(slug); H.announce(`${name} disconnected`); } catch {}
           renderSvCatalog($('svAppSearch')?.value || '');
           return;
@@ -293,7 +348,9 @@
   async function routines() {
     const list = $('routineList');
     try {
-      const items = await g.listRoutines(); list.replaceChildren(); if (!items.length) return empty(list, 'No routines scheduled yet. Add one with the form above. Routines run while pip is open, and a missed run is caught up once when you return.');
+      const items = await g.listRoutines(); list.replaceChildren();
+      if ($('navCount_routines')) $('navCount_routines').textContent = items.filter((r) => r.enabled).length ? String(items.filter((r) => r.enabled).length) : '';
+      if (!items.length) return empty(list, 'No routines scheduled yet. Add one with the form above. Routines run while pip is open, and a missed run is caught up once when you return.');
       for (const item of items) {
         const { row, head } = entry(item.name || item.prompt, item.prompt); head.append(el('span', 'cap-muted', item.enabled ? 'Active' : 'Paused'));
         row.append(el('p', '', scheduleLabel(item) + (item.next_run ? '\nNext: ' + new Date(item.next_run).toLocaleString() : '')));
@@ -306,6 +363,7 @@
     try {
       const scope = $('memoryScope')?.value || 'all', query = $('memorySearch')?.value || '';
       const result = g.searchMemories ? await g.searchMemories(query, scope === 'all' ? undefined : scope || null) : await g.listMemories(); const items = Array.isArray(result) ? result : result.results || [];
+      if (!query && scope === 'all' && $('navMemoryCount')) { $('navMemoryCount').textContent = items.length ? String(items.length) : ''; H?.updateCatSub?.(); }
       list.replaceChildren(); if (!items.length) return empty(list, query ? 'No memories match that search. Clear the search or switch scope.' : 'Nothing saved in this scope. Add a fact or tell pip to remember it.');
       for (const memory of items) {
         const row = el('article', 'mem-item'), content = el('div', 'memory-content'); const text = el('div', 'mtext', memory.content), scopeName = (F && F.projects ? F.projects() : []).find((p) => p.id === (memory.project_id || memory.projectId))?.name || 'Across projects'; content.append(text, el('div', 'mkind', `${memory.kind || 'note'} · ${scopeName}`));
@@ -318,12 +376,25 @@
   }
   function init(home, features) {
     H = home; F = features; g = H.g;
-    section('tasks', 'Tasks', 'Watch your colored job blobs plan, execute and save files in the background.', '<div class="sv-label">New task</div><form id="newTaskForm" class="card cap-form"><label class="fld">What needs doing?<textarea id="newTaskPrompt" placeholder="Compare the CSV files in my project and save a summary…" required></textarea></label><div class="cap-actions"><button class="btn small" type="submit">Start task</button></div></form><div class="sv-label">Job blobs &amp; recent work</div><div id="tasksPageList" class="task-list-page"></div>');
-    section('browser', 'Browser', 'Work in your signed-in browser, with a separate tab group for each task.', '<div class="sv-label">Connection</div><div class="card"><div class="info-row first"><b>pip browser extension</b><small id="browserStatus">Checking browser…</small></div><div class="cap-actions"><button id="browserRefresh" class="btn small">Check connection</button><button id="browserFolder" class="btn small">Open extension folder</button></div></div><div class="sv-label">Pair once</div><div class="card"><p class="cap-muted">Open chrome://extensions (or edge://extensions), enable Developer mode, choose Load unpacked and select the extension folder. Open its popup and paste the pairing token below. Keep this token private.</p><div class="cap-actions"><button id="browserPair" class="btn small">Show pairing details</button><button id="browserCopyToken" class="btn small" hidden>Copy token</button></div><p id="browserPairing" class="cap-status browser-token" hidden></p></div>');
+    section('tasks', 'Tasks', 'Background jobs and saved files', '<div class="sv-label">New task</div><form id="newTaskForm" class="card cap-form"><label class="fld">What needs doing?<textarea id="newTaskPrompt" placeholder="Compare the CSV files in my project and save a summary" required></textarea></label><div class="cap-actions"><button class="btn small primary" type="submit">Start task</button></div></form><div class="sv-label">Active &amp; recent work</div><div id="tasksPageList" class="task-list-page"></div>');
+    section('browser', 'Browser', 'Signed-in browser tasks in separate tab groups', `
+      <div class="sv-label">Connection</div>
+      <div class="card">
+        <div class="info-row first"><b>pip browser extension</b><small id="browserStatus" role="status">Checking browser…</small></div>
+        <div class="cap-actions"><button id="browserRefresh" class="btn small">Check connection</button><button id="browserFolder" class="btn small">Open extension folder</button></div>
+      </div>
+      <div class="sv-label">Pair once</div>
+      <div class="card">
+        <p class="cap-muted">Open chrome://extensions or edge://extensions, turn on Developer mode and choose Load unpacked. Select the extension folder.</p>
+        <p class="cap-muted">Open the extension, check the local address and paste your private pairing code. Choose Connect to Pip.</p>
+        <div class="info-row"><b>Local address</b><small class="browser-token" id="browserAddress"></small></div>
+        <div class="cap-actions"><button id="browserCopyToken" class="btn small primary">Copy pairing code</button><button id="browserCopyAddress" class="btn small">Copy address</button><button id="browserPair" class="btn small">Show pairing code</button></div>
+        <p id="browserPairing" class="cap-status browser-token" hidden></p>
+      </div>`);
     section(
       'connections',
       'Connected apps',
-      'Click Connect on any app to sign in and link it with pip automatically.',
+      'Link apps so pip can read and run actions for you',
       '<div class="sv-label">Featured</div>' +
       '<div class="card sv-sp-card">' +
         '<div class="sv-sp-row">' +
@@ -339,7 +410,7 @@
         '</details>' +
       '</div>' +
       '<div class="sv-label">All 144 integrations</div>' +
-      '<div class="sv-conn-search-wrap"><input id="svAppSearch" class="sv-conn-search" type="search" placeholder="Search all 144 apps (GitHub, Notion, Slack, Gmail, Obsidian…)" aria-label="Search apps" /></div>' +
+      '<div class="sv-conn-search-wrap"><input id="svAppSearch" class="sv-conn-search" type="search" placeholder="Search apps" aria-label="Search apps" /></div>' +
       '<div id="svAppCatalog" class="sv-conn-grid"></div>' +
       '<div class="sv-label">Custom MCP servers</div>' +
       '<details id="svMcpAdv" class="card sv-adv-mcp"><summary>Add or edit custom MCP server</summary>' +
@@ -347,15 +418,24 @@
       '</details>' +
       '<div id="connectionList" class="cap-list"></div>'
     );
-    section('routines', 'Routines', 'Run a task on a schedule while pip is open.', '<div class="sv-label">Add or edit routine</div><form id="routineForm" class="card cap-form"><input id="routineId" type="hidden" /><label class="fld">Name<input id="routineName" placeholder="Friday project recap" required maxlength="100" /></label><label class="fld">Task<textarea id="routinePrompt" placeholder="Summarize the latest files in my project" required></textarea></label><label class="fld">Schedule<input id="routineSchedule" placeholder="Every Friday at 17:00" required /></label><p class="cap-muted">Examples: every day at 09:00 · every Monday at 10:30 · every 60 minutes. Uses your local time zone.</p><div class="cap-actions"><button type="submit" class="btn small">Save routine</button><button id="routineReset" type="button" class="btn small">Clear form</button></div></form><div class="sv-label">Scheduled work</div><div id="routineList" class="cap-list"></div>');
-    const filters = el('div', 'memory-filters'); filters.innerHTML = '<input id="memorySearch" type="search" placeholder="Find a memory…" aria-label="Search memories" /><select id="memoryScope" aria-label="Memory project scope"></select>'; $('memoryList').parentElement.prepend(filters);
+    section('routines', 'Routines', 'Scheduled tasks that run while pip is open', '<div class="sv-label">Add or edit routine</div><form id="routineForm" class="card cap-form"><input id="routineId" type="hidden" /><label class="fld">Name<input id="routineName" placeholder="Friday project recap" required maxlength="100" /></label><label class="fld">Task<textarea id="routinePrompt" placeholder="Summarize the latest files in my project" required></textarea></label><label class="fld">Schedule<input id="routineSchedule" placeholder="Every Friday at 17:00" required /></label><p class="cap-muted">Examples: every day at 09:00 · every Monday at 10:30 · every 60 minutes. Uses your local time zone.</p><div class="cap-actions"><button type="submit" class="btn small primary">Save routine</button><button id="routineReset" type="button" class="btn small">Clear form</button></div></form><div class="sv-label">Scheduled work</div><div id="routineList" class="cap-list"></div>');
+    const filters = el('div', 'memory-filters'); filters.innerHTML = '<input id="memorySearch" type="search" placeholder="Search memories" aria-label="Search memories" /><select id="memoryScope" aria-label="Memory project scope"></select>'; $('memoryList').parentElement.prepend(filters);
     const projects = el('div', 'card'); projects.innerHTML = '<label class="fld">New project<span class="with-btn"><input id="newProjectName" placeholder="Project name" /><button id="createProject" class="btn small">Create</button></span></label><p class="cap-muted">Choose the project above the chat composer to keep decisions and unfinished work together.</p>'; document.querySelector('.sv-panel[data-cat="memory"]').append(el('div', 'sv-label', 'Projects'), projects);
     $('memorySearch').oninput = memories; $('memoryScope').onchange = memories; memoryScopes();
     $('createProject').onclick = async () => { const name = $('newProjectName').value.trim(); if (!name) return; try { await g.createProject({ name }); $('newProjectName').value = ''; await F.loadProjects(); memoryScopes(); H.announce('Project created'); } catch (error) { H.announce(error.message, true); } };
     $('newTaskForm').onsubmit = async (event) => { event.preventDefault(); const prompt = $('newTaskPrompt').value.trim(); if (!prompt) return; try { await g.startJob(prompt, undefined, { projectId: F.projectId(), threadId: H.getThreadId() }); $('newTaskPrompt').value = ''; await tasks(); } catch (error) { H.announce(error.message, true); } };
-    $('browserRefresh').onclick = browser; $('browserFolder').onclick = () => g.openBrowserExtensionFolder().catch((e) => H.announce(e.message, true)); let pairing = null;
-    $('browserPair').onclick = async () => { try { pairing = await g.getBrowserPairing(); $('browserPairing').textContent = `Endpoint: ${pairing.url || pairing.baseUrl || 'http://127.0.0.1:' + pairing.port}\nToken: ${pairing.token}`; $('browserPairing').hidden = false; $('browserCopyToken').hidden = false; } catch (error) { H.announce(error.message, true); } };
-    $('browserCopyToken').onclick = () => pairing && navigator.clipboard.writeText(pairing.token).then(() => H.announce('Pairing token copied')).catch((e) => H.announce(e.message, true));
+    $('browserRefresh').onclick = browser;
+    $('browserFolder').onclick = () => g.openBrowserExtensionFolder().catch((e) => H.announce(e.message || String(e), true));
+    $('browserPair').onclick = () => browserPairing(false);
+    $('browserCopyToken').onclick = () => browserPairing(true);
+    $('browserCopyAddress').onclick = async () => {
+      try {
+        const addr = $('browserAddress')?.textContent?.trim();
+        const url = addr && addr.startsWith('http://') ? addr : ((await g.getBrowserPairing())?.url || 'http://127.0.0.1:17374');
+        await navigator.clipboard.writeText(url);
+        H.announce('Local address copied');
+      } catch (e) { H.announce(e.message || String(e), true); }
+    };
     $('connectionReset').onclick = () => $('connectionForm').reset(); $('connectionForm').onsubmit = async (event) => { event.preventDefault(); const patch = { name: $('connectionName').value.trim(), url: $('connectionUrl').value.trim() }; if ($('connectionId').value) patch.id = $('connectionId').value; if ($('connectionToken').value.trim()) patch.token = $('connectionToken').value.trim(); try { await g.saveConnection(patch); $('connectionForm').reset(); await connections(); H.announce('Connection saved'); } catch (error) { H.announce(error.message, true); } };
     $('svAppSearch')?.addEventListener('input', (e) => renderSvCatalog(e.target.value));
     $('svSpConnect')?.addEventListener('click', async () => {
@@ -372,7 +452,16 @@
     $('routineReset').onclick = () => { $('routineForm').reset(); delete $('routineSchedule').dataset.original; delete $('routineSchedule').dataset.initial; }; $('routineForm').onsubmit = async (event) => { event.preventDefault(); const input = $('routineSchedule'), schedule = input.dataset.original && input.value === input.dataset.initial ? JSON.parse(input.dataset.original) : input.value.trim(); const patch = { name: $('routineName').value.trim(), prompt: $('routinePrompt').value.trim(), schedule, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, projectId: F.projectId() }; if ($('routineId').value) patch.id = $('routineId').value; try { await g.saveRoutine(patch); $('routineReset').click(); await routines(); H.announce('Routine saved'); } catch (error) { H.announce(error.message, true); } };
     const refreshTasksIfOpen = () => { if (!$('tasksPageList').closest('.sv-panel').classList.contains('hidden')) tasks(); };
     g.onJobUpdated?.(refreshTasksIfOpen); g.onJobsSpawned?.(refreshTasksIfOpen); g.onBrowserStatus?.(browser); g.onRoutinesChanged?.(routines);
+    Promise.allSettled([refreshSvSpotify(), refreshSvIntegrations(), browser()]).catch(() => {});
   }
-  async function category(cat) { $('settingsSave').hidden = ['tasks', 'browser', 'connections', 'routines', 'developer'].includes(cat); if (cat === 'tasks') await tasks(); else if (cat === 'browser') await browser(); else if (cat === 'connections') await connections(); else if (cat === 'routines') await routines(); else if (cat === 'memory') { memoryScopes(); await memories(); } }
-  window.FeatureSettings = { init, category, memories, memoryScopes, tasks };
+  async function category(cat) {
+    hideBrowserPairing();
+    $('settingsSave').hidden = ['tasks', 'browser', 'connections', 'routines', 'developer'].includes(cat);
+    if (cat === 'tasks') await tasks();
+    else if (cat === 'browser') await browser();
+    else if (cat === 'connections') await connections();
+    else if (cat === 'routines') await routines();
+    else if (cat === 'memory') { memoryScopes(); await memories(); }
+  }
+  window.FeatureSettings = { init, category, memories, memoryScopes, tasks, hideBrowserPairing };
 })();

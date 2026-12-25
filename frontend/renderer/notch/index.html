@@ -12,7 +12,7 @@
   <section id="notch" class="notch" data-state="idle" aria-label="pip companion">
     <button id="presence" class="pill" aria-label="expand pip" aria-expanded="false" aria-controls="panel">
       <span class="pill-mascot"><img id="mascot" class="mascot" alt="" width="26" height="26" /></span>
-      <span id="sub" class="sub">Here with you</span>
+      <span id="sub" class="sub">Ready</span>
       <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       <span id="pillBadge" class="pill-badge" hidden>0</span>
     </button>
@@ -29,47 +29,37 @@
             <span class="status-circle-dot" aria-hidden="true"></span>
           </span>
           <button id="headBackBtn" class="head-back" type="button" title="Back" aria-label="Back" hidden>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
           </button>
         </div>
         <div id="panelToast" class="panel-toast" hidden></div>
         <div class="head-tools">
-          <button id="openChatHead" class="icon-btn ico-chat" title="conversations" aria-label="open conversations">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path class="chat-bubble" d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/>
-              <g class="chat-dot-wrap d1"><circle class="chat-dot" cx="6" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
-              <g class="chat-dot-wrap d2"><circle class="chat-dot" cx="12" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
-              <g class="chat-dot-wrap d3"><circle class="chat-dot" cx="18" cy="12" r="1.85" fill="currentColor" stroke="none"/></g>
+          <button id="openChatHead" class="icon-btn ico-chat" title="Conversations" aria-label="Open conversations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 20.5l1.4-4.5A8.5 8.5 0 1 1 21 11.5z"/>
             </svg>
           </button>
-          <button id="openIntegrations" class="icon-btn ico-intg" title="integrations" aria-label="open integrations">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <g class="intg-plus"><path d="M12 5.5v13M5.5 12h13"/></g>
-              <circle class="intg-spark s1" cx="6" cy="6" r="1.2" fill="currentColor" stroke="none"/>
-              <circle class="intg-spark s2" cx="18" cy="6" r="1.2" fill="currentColor" stroke="none"/>
-              <circle class="intg-spark s3" cx="6" cy="18" r="1.2" fill="currentColor" stroke="none"/>
-              <circle class="intg-spark s4" cx="18" cy="18" r="1.2" fill="currentColor" stroke="none"/>
+          <button id="openIntegrations" class="icon-btn ico-intg" title="Integrations" aria-label="Open integrations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14"/>
             </svg>
           </button>
-          <button id="nowPlayingBtn" class="icon-btn np-btn ico-music" title="now playing" aria-label="now playing">
-            <svg class="np-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <g class="music-note"><path d="M9 17.5V6l9.5-1.8v10.3"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16" cy="15.5" r="2.5"/></g>
-              <line class="music-bar b1" x1="4" y1="9" x2="4" y2="12"/>
-              <line class="music-bar b2" x1="20.5" y1="7" x2="20.5" y2="12"/>
-              <line class="music-bar b3" x1="12.5" y1="18.5" x2="12.5" y2="21"/>
+          <button id="nowPlayingBtn" class="icon-btn np-btn ico-music" title="Now playing" aria-label="Now playing">
+            <svg class="np-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 17.5V6l9.5-1.8v10.3"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16" cy="15.5" r="2.5"/>
             </svg>
             <span class="np-thumb" aria-hidden="true"></span>
           </button>
-          <button id="openSettings" class="icon-btn ico-gear" title="settings" aria-label="open settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <path class="gear-teeth" d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/>
-              <circle class="gear-core" cx="11.5" cy="12" r="3"/>
+          <button id="openSettings" class="icon-btn ico-gear" title="Settings" aria-label="Open settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m9.5 3-.6 2.1-2 .9L5 5.5 3 9l1.5 1.6v2.8L3 15l2 3.5 1.9-.5 2 .9.6 2.1h4l.6-2.1 2-.9 1.9.5 2-3.5-1.5-1.6v-2.8L20 9l-2-3.5-1.9.5-2-.9L13.5 3z"/>
+              <circle cx="11.5" cy="12" r="3"/>
             </svg>
           </button>
-          <button id="quitApp" class="icon-btn ico-power" title="quit pip" aria-label="quit pip">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path class="pwr-stem" d="M12 3v8"/>
-              <path class="pwr-arc" d="M6.3 6.8a8 8 0 1 0 11.4 0"/>
+          <button id="quitApp" class="icon-btn ico-power" title="Quit pip" aria-label="Quit pip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M12 3v8"/>
+              <path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>
             </svg>
           </button>
         </div>
@@ -120,7 +110,7 @@
         <!-- Quick ask: inline prompt + streaming reply without opening Conversations -->
         <div class="view quick-view" data-view="quick" hidden>
           <form id="quickForm" class="quick-bar" autocomplete="off">
-            <input id="quickInput" class="quick-input" type="text" placeholder="ask pip anything… (Enter to send · Esc to close)" />
+            <input id="quickInput" class="quick-input" type="text" placeholder="Ask pip" />
             <button id="quickSend" class="quick-btn primary" type="submit">Ask</button>
             <button id="quickOpenChat" class="quick-btn" type="button" hidden>Open in chat</button>
           </form>
@@ -130,7 +120,7 @@
         <div class="view intg-view" data-view="integrations" hidden>
           <div class="intg-top">
             <span class="intg-title">Integrations</span>
-            <input id="intgSearch" class="intg-search" type="search" placeholder="Search…" aria-label="Search integrations" />
+            <input id="intgSearch" class="intg-search" type="search" placeholder="Search" aria-label="Search integrations" />
           </div>
 
           <div class="intg-list">
@@ -193,7 +183,7 @@
           </div>
           <div class="np-controls">
             <button id="npLoop" class="np-ctl np-loop" type="button" title="Loop" aria-label="Loop">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
               <span class="np-loop-one" aria-hidden="true">1</span>
             </button>
             <div class="np-transport">
