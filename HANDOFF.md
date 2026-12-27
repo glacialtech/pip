@@ -1,10 +1,10 @@
 # Pip, AI Session Handoff
 
-> **Last updated:** 2026-12-26 (v0.1.11 prepared)  
-> **Repo:** `glacialtech/pip` (public, so keep personal details out of this file) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`3f560c1`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
-> **Working tree:** v0.1.11 is prepared (sections N to X). Notes in `dist/relnotes-0.1.11.md`, Discord text in `dist/discord-0.1.11.md`.  
+> **Last updated:** 2026-12-27 (v0.1.11 published)  
+> **Repo:** `glacialtech/pip` (public, so keep personal details out of this file) · **Branch:** `main` · **Latest release:** **`v0.1.11`** (`8c51829`, published 2026-12-27, https://github.com/glacialtech/pip/releases/tag/v0.1.11)  
+> **Working tree:** clean after v0.1.11 (sections N to X). Notes in `dist/relnotes-0.1.11.md`, Discord text in `dist/discord-0.1.11.md`.  
 > **v0.1.10 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`; `Pip-linux-x64.tar.gz` is attached by the Linux CI workflow on the tag push.  
-> **Prior releases:** `v0.1.9` (`5f2d88e`), `v0.1.8` (`8770ec0`).  
+> **Prior releases:** `v0.1.10` (`3f560c1`), `v0.1.9` (`5f2d88e`), `v0.1.8` (`8770ec0`).  
 > **Note:** the full commit history was reworded on 2026-12-02 (professional, single subject line, no bodies), so commit hashes differ from earlier notes; all release tags were re-pointed and the releases are intact.
 
 ---
@@ -314,7 +314,7 @@ The user gave a technical guide to Skydive and asked for the same way of working
 - **Prompt** (`HOW_TO_WORK` in `screen_task.rs`): chain steps, prefer keys, give a usable answer first when time is short.
 - **Default models** checked against the providers' own model lists: Claude `claude-sonnet-5-6`, DeepSeek `deepseek-flash`, Kimi `kimi-k3.1-pro`, Gemini `gemini-3.8-flash` (easy tasks `gemini-3.5-flash-lite`), Grok `grok-4.5` (from real runs, the list was not reachable). Saved settings are not changed. Plain Claude chat now allows 8192 tokens, because newer models think inside that limit.
 - **`scripts/build.cjs` stops every running pip.** To build while pip is open, use a copy without that step.
-- **Linux check from Windows:** `cargo check --target x86_64-unknown-linux-gnu` works with stand-ins for `pkg-config` and the C compiler. It passes. It does not link or run anything.
+- **Linux check from Windows:** `cargo check --target x86_64-unknown-linux-gnu` works with stand-ins for `pkg-config` and the C compiler. It passes. It does not link or run anything. The real build: run the Linux workflow on `main` with an empty `release_tag` before tagging, then attach its artifact to the release. The input used to default to `v0.1.9` and overwrote that release's Linux file once (restored from its original artifact); the default is now empty.
 
 **Tested:** `cargo test --lib` 246 passed, 3 ignored; helper 35; `node --test` 124; `npm run check` 33 files; 0 warnings on Windows. Scripted scenarios pass except `job_vs_chat_stop` (older). On the real screen with a scripted model and a test map: map opened, zoomed twice, pin 22 km from the target, guess sent, 7.1 s, the user's mouse did not move. **Not tested:** `at`/`geo` with a real model, the borrow setting, scrolling while the user's mouse is over another program, a second monitor, new defaults for Gemini, Kimi and Groq in a real chat.
 

@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "Release tag to attach Pip-linux-x64.tar.gz to (blank = build only, no upload)"
         required: false
-        default: "v0.1.9"
+        default: ""
   push:
     branches: [linux-build]
     tags: ["v*"]
