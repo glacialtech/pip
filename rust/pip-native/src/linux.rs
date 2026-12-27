@@ -112,6 +112,7 @@ fn run_daemon() {
             }
             // An empty list would mean that no password manager is on screen.
             "vault_rects" => failure(id, "UNSUPPORTED", "pip cannot find password manager windows on Linux"),
+            "screen_words" => failure(id, "UNSUPPORTED", "pip cannot read the words on the screen on Linux"),
             "ocr_region" => failure(id, "UNSUPPORTED", "pip cannot read a part of the screen on Linux"),
             _ => format!("{{\"id\":{},\"ok\":false,\"error\":\"Unknown command\"}}", id),
         };

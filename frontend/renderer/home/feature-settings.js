@@ -138,20 +138,20 @@
       const connected = Boolean(s.connected);
       const headless = connected && s.mode === 'headless';
       const isAcct = connected && (s.mode === 'account' || headless);
-      const sub = $('svSpStatus'), btn = $('svSpConnect'), adv = $('svSpAdv'), signIn = $('svSpSignIn'), cidRow = $('svSpCidRow'), hint = $('svSpHint'), badge = $('svSpBadge');
+      const sub = $('svSpStatus'), btn = $('svSpConnect'), adv = $('svSpAdv'), signIn = $('svSpSignIn'), cidRow = $('svSpCidRow'), hint = $('svSpHint'), dot = $('svSpDot');
       if (sub) {
         sub.textContent = headless
-          ? ('Connected · pip’s own background player, no Spotify window' + (s.name ? ' · ' + s.name : ''))
+          ? ('Connected · background player' + (s.name ? ' · ' + s.name : ''))
           : isAcct
           ? ('Connected' + (s.name ? ' · ' + s.name : ' · Spotify account'))
           : (connected
-              ? 'Connected · Spotify app (play, pause, skip & Now Playing)'
-              : (s.headlessAvailable ? 'Plays music in the background with no Spotify window (Premium), one click' : (s.canSignIn ? 'Ready, click Connect to sign in with Spotify' : 'Play, pause, skip & see live album art, one click')));
+              ? 'Connected · Spotify app'
+              : (s.headlessAvailable ? 'Background player with no Spotify window (Premium)' : (s.canSignIn ? 'Sign in with Spotify to control playback' : 'Play, pause, skip, and see live album art')));
         sub.classList.toggle('is-ok', connected);
       }
-      if (badge) { badge.textContent = connected ? (headless ? 'Background' : isAcct ? 'Account' : 'Connected') : 'Ready'; badge.classList.toggle('on', connected); }
+      if (dot) dot.classList.toggle('on', connected);
       updateConnNavCount();
-      if (btn) { btn.textContent = connected ? 'Disconnect' : 'Connect'; btn.className = 'btn small ' + (connected ? 'sv-sp-ghost' : 'sv-sp-btn'); btn.disabled = false; }
+      if (btn) { btn.textContent = connected ? 'Disconnect' : 'Connect'; btn.className = 'btn small' + (connected ? '' : ' primary'); btn.disabled = false; }
       if (adv) adv.hidden = isAcct;
       if (signIn) { signIn.disabled = false; signIn.textContent = 'Sign in with Spotify'; }
       if (cidRow) cidRow.hidden = Boolean(s.canSignIn && !s.hasClientId);
@@ -179,6 +179,7 @@
     await refreshSvSpotify();
   }
   let svIntgState = { hasComposioKey: false, apps: {} };
+  let svAppFilter = 'popular';
   const SV_DIRECT = {
     obsidian: { placeholder: 'Obsidian vault folder path', url: '', pickFolder: true },
     github: { placeholder: 'GitHub token (ghp_…)', url: 'https://github.com/settings/tokens' },
@@ -241,7 +242,7 @@
       foot.append(pick);
     }
     if (hint.url) {
-      const lnk = el('button', 'sv-conn-link', `Get ${name} token ↗`); lnk.type = 'button';
+      const lnk = el('button', 'sv-conn-link', `Get ${name} token`); lnk.type = 'button';
       lnk.onclick = () => g.openExternalUrl?.(hint.url).catch(() => {});
       foot.append(lnk);
     }
@@ -268,25 +269,41 @@
     const grid = $('svAppCatalog'); if (!grid) return;
     const q = filter.trim().toLowerCase();
     const appsMap = svIntgState.apps || {};
+    const popularSet = new Set(APP_CATALOG.map(([n]) => n.toLowerCase()));
     let rows = fullSvCatalog();
-    if (q) rows = rows.filter(([n, d]) => n.toLowerCase().includes(q) || d.toLowerCase().includes(q));
+    if (q) {
+      rows = rows.filter(([n, d]) => n.toLowerCase().includes(q) || d.toLowerCase().includes(q));
+    } else if (svAppFilter === 'connected') {
+      rows = rows.filter(([n]) => Boolean(appsMap[svSlug(n)]?.connected));
+    } else if (svAppFilter === 'popular') {
+      rows = rows.filter(([n]) => popularSet.has(n.toLowerCase()) || Boolean(appsMap[svSlug(n)]?.connected));
+    }
     rows.sort((a, b) => ((appsMap[svSlug(b[0])]?.connected ? 1 : 0) - (appsMap[svSlug(a[0])]?.connected ? 1 : 0)));
     grid.replaceChildren();
-    if (!rows.length) { empty(grid, `No apps match "${filter.trim()}". You can still add a custom MCP server below.`); return; }
+    if (!rows.length) {
+      empty(grid, q ? `No apps match "${filter.trim()}". You can still add a custom MCP server below.` : 'No connected apps yet. Switch to Popular or All to link one.');
+      return;
+    }
     const frag = document.createDocumentFragment();
-    rows.forEach(([name, desc], i) => {
+    rows.forEach(([name, desc]) => {
       const slug = svSlug(name);
       const conn = appsMap[slug] && appsMap[slug].connected ? appsMap[slug] : null;
       const card = el('article', 'sv-conn-card' + (conn ? ' is-connected' : ''));
-      card.style.animationDelay = Math.min(i * 12, 220) + 'ms';
       const top = el('div', 'sv-conn-top');
       const logo = el('span', 'sv-conn-logo');
       logo.setAttribute('aria-hidden', 'true');
       if (window.PipBrandIcons) window.PipBrandIcons.apply(logo, name);
       else logo.textContent = name[0].toUpperCase();
       const meta = el('div', 'sv-conn-meta');
+      const nameRow = el('div', 'sv-conn-name-row');
+      nameRow.append(el('b', '', name));
+      if (conn) {
+        const dot = el('span', 'sv-conn-live-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        nameRow.append(dot);
+      }
       const sub = el('small', conn ? 'is-ok' : '', conn ? ('Connected' + (conn.label && conn.label !== 'Connected' ? ' · ' + conn.label : '')) : desc);
-      meta.append(el('b', '', name), sub);
+      meta.append(nameRow, sub);
       const btn = el('button', 'btn small sv-conn-btn' + (conn ? '' : ' primary'), conn ? 'Disconnect' : 'Connect');
       btn.type = 'button';
       btn.onclick = async () => {
@@ -294,6 +311,7 @@
         if (conn) {
           btn.disabled = true; btn.textContent = 'Disconnecting…';
           try { svIntgState = await g.integrationsDisconnect(slug); H.announce(`${name} disconnected`); } catch {}
+          updateConnNavCount();
           renderSvCatalog($('svAppSearch')?.value || '');
           return;
         }
@@ -304,6 +322,7 @@
               btn.disabled = true; btn.textContent = 'Linking…';
               svIntgState = await g.integrationsConnectDirect('obsidian', 'Obsidian', r.path, '');
               H.announce('Obsidian vault connected');
+              updateConnNavCount();
               renderSvCatalog($('svAppSearch')?.value || '');
               return;
             }
@@ -315,6 +334,7 @@
         try {
           svIntgState = await g.integrationsConnectOAuth(slug, name);
           H.announce(`${name} connected`);
+          updateConnNavCount();
           renderSvCatalog($('svAppSearch')?.value || '');
         } catch (err) {
           btn.disabled = false; btn.textContent = 'Connect';
@@ -358,22 +378,8 @@
       }
     } catch (error) { empty(list, error.message); }
   }
-  async function memories() {
-    const list = $('memoryList');
-    try {
-      const scope = $('memoryScope')?.value || 'all', query = $('memorySearch')?.value || '';
-      const result = g.searchMemories ? await g.searchMemories(query, scope === 'all' ? undefined : scope || null) : await g.listMemories(); const items = Array.isArray(result) ? result : result.results || [];
-      if (!query && scope === 'all' && $('navMemoryCount')) { $('navMemoryCount').textContent = items.length ? String(items.length) : ''; H?.updateCatSub?.(); }
-      list.replaceChildren(); if (!items.length) return empty(list, query ? 'No memories match that search. Clear the search or switch scope.' : 'Nothing saved in this scope. Add a fact or tell pip to remember it.');
-      for (const memory of items) {
-        const row = el('article', 'mem-item'), content = el('div', 'memory-content'); const text = el('div', 'mtext', memory.content), scopeName = (F && F.projects ? F.projects() : []).find((p) => p.id === (memory.project_id || memory.projectId))?.name || 'Across projects'; content.append(text, el('div', 'mkind', `${memory.kind || 'note'} · ${scopeName}`));
-        const controls = el('div', 'cap-actions'); controls.append(button('Edit', () => { const textarea = el('textarea'); textarea.value = memory.content; textarea.setAttribute('aria-label', 'Memory content'); content.replaceChildren(textarea, button('Save', async () => { await g.updateMemory(memory.id, { content: textarea.value.trim() }); await memories(); }), button('Cancel', memories)); textarea.focus(); }), button('Forget', async () => { await g.deleteMemory(memory.id); await memories(); })); row.append(content, controls); list.append(row);
-      }
-    } catch (error) { empty(list, error.message); }
-  }
-  function memoryScopes() {
-    const select = $('memoryScope'); if (!select) return; const selected = select.value; select.replaceChildren(new Option('All projects', 'all'), new Option('Across projects', '')); for (const p of F.projects()) select.append(new Option(p.name, p.id)); select.value = selected || 'all';
-  }
+  async function memories() {}
+  function memoryScopes() {}
   function init(home, features) {
     H = home; F = features; g = H.g;
     section('tasks', 'Tasks', 'Background jobs and saved files', '<div class="sv-label">New task</div><form id="newTaskForm" class="card cap-form"><label class="fld">What needs doing?<textarea id="newTaskPrompt" placeholder="Compare the CSV files in my project and save a summary" required></textarea></label><div class="cap-actions"><button class="btn small primary" type="submit">Start task</button></div></form><div class="sv-label">Active &amp; recent work</div><div id="tasksPageList" class="task-list-page"></div>');
@@ -395,22 +401,29 @@
       'connections',
       'Connected apps',
       'Link apps so pip can read and run actions for you',
-      '<div class="sv-label">Featured</div>' +
+      '<div class="sv-label">Music</div>' +
       '<div class="card sv-sp-card">' +
         '<div class="sv-sp-row">' +
           '<span class="sv-conn-logo sv-sp-logo" aria-hidden="true"><img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" /></span>' +
-          '<div class="sv-conn-meta"><div class="sv-sp-title"><b>Spotify</b><span id="svSpBadge" class="sv-sp-badge">Ready</span></div><small id="svSpStatus">Play, pause, skip &amp; see live album art, one click</small></div>' +
-          '<button id="svSpConnect" type="button" class="btn small sv-sp-btn">Connect</button>' +
+          '<div class="sv-conn-meta"><div class="sv-sp-title"><b>Spotify</b><span id="svSpDot" class="sv-sp-dot" aria-hidden="true"></span></div><small id="svSpStatus">Play, pause, skip, and see live album art</small></div>' +
+          '<button id="svSpConnect" type="button" class="btn small primary">Connect</button>' +
         '</div>' +
-        '<details id="svSpAdv" class="adv sv-sp-adv"><summary>Sign in with your Spotify account (optional)</summary>' +
+        '<details id="svSpAdv" class="adv sv-sp-adv"><summary>Account sign-in (optional)</summary>' +
           '<p class="fld-note">Optional upgrade that lets pip play any song by name without opening Spotify.</p>' +
-          '<div class="with-btn"><button id="svSpSignIn" type="button" class="btn small sv-sp-btn">Sign in with Spotify</button></div>' +
+          '<div class="with-btn"><button id="svSpSignIn" type="button" class="btn small primary">Sign in with Spotify</button></div>' +
           '<div id="svSpCidRow" class="with-btn"><input id="svSpClientId" type="text" spellcheck="false" autocomplete="off" placeholder="Spotify Client ID" /><button id="svSpCidSave" type="button" class="btn small">Save</button></div>' +
           '<p id="svSpHint" class="fld-note">Spotify caps developer apps to a few users, so account sign-in uses your free app from developer.spotify.com with redirect URI <b>http://127.0.0.1:8899/callback</b>.</p>' +
         '</details>' +
       '</div>' +
-      '<div class="sv-label">All 144 integrations</div>' +
-      '<div class="sv-conn-search-wrap"><input id="svAppSearch" class="sv-conn-search" type="search" placeholder="Search apps" aria-label="Search apps" /></div>' +
+      '<div class="sv-label">Apps</div>' +
+      '<div class="sv-conn-bar">' +
+        '<label class="sv-conn-search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="svAppSearch" class="sv-conn-search" type="search" placeholder="Search" aria-label="Search apps" /></label>' +
+        '<div id="svAppFilter" class="seg" role="radiogroup" aria-label="Filter apps">' +
+          '<button type="button" class="seg-btn" role="radio" aria-checked="true" data-filter="popular">Popular</button>' +
+          '<button type="button" class="seg-btn" role="radio" aria-checked="false" data-filter="connected">Connected</button>' +
+          '<button type="button" class="seg-btn" role="radio" aria-checked="false" data-filter="all">All</button>' +
+        '</div>' +
+      '</div>' +
       '<div id="svAppCatalog" class="sv-conn-grid"></div>' +
       '<div class="sv-label">Custom MCP servers</div>' +
       '<details id="svMcpAdv" class="card sv-adv-mcp"><summary>Add or edit custom MCP server</summary>' +
@@ -419,10 +432,6 @@
       '<div id="connectionList" class="cap-list"></div>'
     );
     section('routines', 'Routines', 'Scheduled tasks that run while pip is open', '<div class="sv-label">Add or edit routine</div><form id="routineForm" class="card cap-form"><input id="routineId" type="hidden" /><label class="fld">Name<input id="routineName" placeholder="Friday project recap" required maxlength="100" /></label><label class="fld">Task<textarea id="routinePrompt" placeholder="Summarize the latest files in my project" required></textarea></label><label class="fld">Schedule<input id="routineSchedule" placeholder="Every Friday at 17:00" required /></label><p class="cap-muted">Examples: every day at 09:00 · every Monday at 10:30 · every 60 minutes. Uses your local time zone.</p><div class="cap-actions"><button type="submit" class="btn small primary">Save routine</button><button id="routineReset" type="button" class="btn small">Clear form</button></div></form><div class="sv-label">Scheduled work</div><div id="routineList" class="cap-list"></div>');
-    const filters = el('div', 'memory-filters'); filters.innerHTML = '<input id="memorySearch" type="search" placeholder="Search memories" aria-label="Search memories" /><select id="memoryScope" aria-label="Memory project scope"></select>'; $('memoryList').parentElement.prepend(filters);
-    const projects = el('div', 'card'); projects.innerHTML = '<label class="fld">New project<span class="with-btn"><input id="newProjectName" placeholder="Project name" /><button id="createProject" class="btn small">Create</button></span></label><p class="cap-muted">Choose the project above the chat composer to keep decisions and unfinished work together.</p>'; document.querySelector('.sv-panel[data-cat="memory"]').append(el('div', 'sv-label', 'Projects'), projects);
-    $('memorySearch').oninput = memories; $('memoryScope').onchange = memories; memoryScopes();
-    $('createProject').onclick = async () => { const name = $('newProjectName').value.trim(); if (!name) return; try { await g.createProject({ name }); $('newProjectName').value = ''; await F.loadProjects(); memoryScopes(); H.announce('Project created'); } catch (error) { H.announce(error.message, true); } };
     $('newTaskForm').onsubmit = async (event) => { event.preventDefault(); const prompt = $('newTaskPrompt').value.trim(); if (!prompt) return; try { await g.startJob(prompt, undefined, { projectId: F.projectId(), threadId: H.getThreadId() }); $('newTaskPrompt').value = ''; await tasks(); } catch (error) { H.announce(error.message, true); } };
     $('browserRefresh').onclick = browser;
     $('browserFolder').onclick = () => g.openBrowserExtensionFolder().catch((e) => H.announce(e.message || String(e), true));
@@ -438,6 +447,13 @@
     };
     $('connectionReset').onclick = () => $('connectionForm').reset(); $('connectionForm').onsubmit = async (event) => { event.preventDefault(); const patch = { name: $('connectionName').value.trim(), url: $('connectionUrl').value.trim() }; if ($('connectionId').value) patch.id = $('connectionId').value; if ($('connectionToken').value.trim()) patch.token = $('connectionToken').value.trim(); try { await g.saveConnection(patch); $('connectionForm').reset(); await connections(); H.announce('Connection saved'); } catch (error) { H.announce(error.message, true); } };
     $('svAppSearch')?.addEventListener('input', (e) => renderSvCatalog(e.target.value));
+    for (const btn of document.querySelectorAll('#svAppFilter .seg-btn')) {
+      btn.addEventListener('click', () => {
+        svAppFilter = btn.dataset.filter || 'popular';
+        for (const b of document.querySelectorAll('#svAppFilter .seg-btn')) b.setAttribute('aria-checked', String(b === btn));
+        renderSvCatalog($('svAppSearch')?.value || '');
+      });
+    }
     $('svSpConnect')?.addEventListener('click', async () => {
       if (svSpotifyState.connected) { try { await g.spotifyDisconnect?.(); H.announce('Spotify disconnected'); } catch {} await refreshSvSpotify(); return; }
       await runSvSpotifyConnect(svSpotifyState.headlessAvailable ? 'headless' : (svSpotifyState.canSignIn ? 'account' : 'desktop'), $('svSpConnect'));
@@ -456,12 +472,10 @@
   }
   async function category(cat) {
     hideBrowserPairing();
-    $('settingsSave').hidden = ['tasks', 'browser', 'connections', 'routines', 'developer'].includes(cat);
     if (cat === 'tasks') await tasks();
     else if (cat === 'browser') await browser();
     else if (cat === 'connections') await connections();
     else if (cat === 'routines') await routines();
-    else if (cat === 'memory') { memoryScopes(); await memories(); }
   }
   window.FeatureSettings = { init, category, memories, memoryScopes, tasks, hideBrowserPairing };
 })();

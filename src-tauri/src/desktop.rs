@@ -63,6 +63,65 @@ pub struct SomObservation {
     pub process: String,
     pub browser_url: String,
     pub elements_table: String,
+    pub words: Vec<Word>,
+    pub closeup: Option<Closeup>,
+}
+
+/// Text on the screen and where its middle is, in 0..1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+}
+
+/// The surroundings of pip's pointer, enlarged. A model reads places in it far
+/// more exactly than in the whole screen.
+#[derive(Clone, Debug)]
+pub struct Closeup {
+    pub image_data_url: String,
+    /// Left, top, width and height as fractions of the screen.
+    pub area: [f64; 4],
+}
+
+/// Pixels of the screen in a close-up. They are drawn twice as large.
+const CLOSEUP: (i32, i32) = (480, 270);
+
+/// The part of the screen around a pixel, moved so that it lies within the screen.
+fn closeup_area((x, y): (i32, i32), w: i32, h: i32) -> (i32, i32, i32, i32) {
+    let (cw, ch) = (CLOSEUP.0.min(w), CLOSEUP.1.min(h));
+    ((x - cw / 2).clamp(0, w - cw), (y - ch / 2).clamp(0, h - ch), cw, ch)
+}
+
+#[cfg(windows)]
+fn closeup_of(pixels: &[u8], w: i32, h: i32, at: (i32, i32)) -> Option<Closeup> {
+    let (x0, y0, cw, ch) = closeup_area(at, w, h);
+    let mut part = Vec::with_capacity((cw * ch * 4) as usize);
+    for y in y0..y0 + ch {
+        let from = ((y * w + x0) * 4) as usize;
+        part.extend_from_slice(&pixels[from..from + cw as usize * 4]);
+    }
+    let (ow, oh) = (cw as usize * 2, ch as usize * 2);
+    let mut rgba = shrink_to_rgba(&part, cw as usize, ch as usize, ow, oh);
+    draw_ring(&mut rgba, ow, oh, (at.0 - x0) * 2, (at.1 - y0) * 2);
+    draw_som_overlays(&mut rgba, ow, oh, &[]);
+    Some(Closeup {
+        image_data_url: jpeg_data_url(ow as u32, oh as u32, rgba).ok()?,
+        area: [x0 as f64 / w as f64, y0 as f64 / h as f64, cw as f64 / w as f64, ch as f64 / h as f64],
+    })
+}
+
+/// The red ring that marks the pointer.
+fn draw_ring(rgba: &mut [u8], ow: usize, oh: usize, mx: i32, my: i32) {
+    for dy in -8..=8i32 {
+        for dx in -8..=8i32 {
+            match dx * dx + dy * dy {
+                0 | 25..=38 => put_rgba_px(rgba, ow, oh, mx + dx, my + dy, 255, 59, 48),
+                39..=56 => put_rgba_px(rgba, ow, oh, mx + dx, my + dy, 255, 255, 255),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// The numbered controls of the newest screenshot. `table` is the helper's name
@@ -619,6 +678,12 @@ fn monitor_origin_and_size() -> (i32, i32, i32, i32) {
     }
 }
 
+/// Where pip's pointer is, as fractions of the screen. The middle before its first use.
+pub fn pointer_fraction() -> (f64, f64) {
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    crate::pointer::at().map_or((0.5, 0.5), |(x, y)| (px_to_frac(x, ox, w), px_to_frac(y, oy, h)))
+}
+
 fn px_to_frac(px: i32, origin: i32, dim: i32) -> f64 {
     (((px - origin) as f64 / (dim.max(1) as f64)).clamp(0.0, 1.0) * 1000.0).round() / 1000.0
 }
@@ -875,6 +940,105 @@ pub fn tap_key(combo: &str) -> Result<(), String> {
     }
 }
 
+/// Most seconds a key may stay down in one call.
+const HOLD_MAX: f64 = 10.0;
+const TIMES_MAX: i64 = 50;
+
+/// Keys that must not be repeated or held: each press may send something, close
+/// a window or leave the program.
+fn once_only(combo: &str) -> bool {
+    combo.to_lowercase().split('+').any(|key| {
+        matches!(key.trim(), "enter" | "return" | "alt" | "option" | "win" | "windows" | "cmd" | "meta" | "super" | "f4")
+    }) || matches!(combo.to_lowercase().replace(' ', "").as_str(), "ctrl+w" | "ctrl+q" | "control+w" | "control+q")
+}
+
+/// Presses a key once, several times, or keeps it down for a while.
+fn press_keys(combo: &str, times: i64, hold: f64) -> Result<String, String> {
+    let (times, hold) = (times.clamp(1, TIMES_MAX), hold.clamp(0.0, HOLD_MAX));
+    if (times > 1 || hold > 0.0) && once_only(combo) {
+        return Err(format!("{combo} can only be pressed once per call. Look at the screen, then press it again if that is still needed."));
+    }
+    if hold > 0.0 {
+        return hold_key(combo, hold).map(|_| format!("held {combo} for {hold:.1}s"));
+    }
+    for done in 0..times {
+        if done > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let so_far = if done > 0 { format!("{combo} was pressed {done} of {times} times.") } else { String::new() };
+        tap_key(combo).map_err(|e| after(&so_far, e))?;
+    }
+    Ok(if times > 1 { format!("pressed {combo} {times} times") } else { format!("pressed {combo}") })
+}
+
+/// Keeps keys down until the time is over or the user wants pip to stop.
+fn hold_key(combo: &str, seconds: f64) -> Result<(), String> {
+    struct Up;
+    impl Drop for Up {
+        fn drop(&mut self) {
+            let _ = native_call("input", json!({ "action": "key_up" }), 2500);
+        }
+    }
+    may_act()?;
+    let most = (seconds * 1000.0) as u64;
+    // The helper lets go by itself a little later, should pip not get to it.
+    native_call("input", json!({ "action": "key_down", "key": combo, "ms": most + 500 }), 2500).map_err(|e| input_error(&e))?;
+    let _up = Up;
+    let since = std::time::Instant::now();
+    while since.elapsed() < std::time::Duration::from_millis(most) {
+        if stopped() {
+            return Err(format!("{combo} was held for {:.1}s of {seconds:.1}s.", since.elapsed().as_secs_f64()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+/// What the field with the keyboard holds after typing, when that is not what
+/// was typed. None when it is, and when nothing can tell.
+fn read_back(typed: &str) -> Option<String> {
+    let mut reads = None;
+    // Browsers report a new value a moment later.
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let field = native_request("ui_focused", json!({}), 1500).ok()?;
+        let now = field.get("reads").and_then(Value::as_str)?.to_string();
+        if holds(&now, typed) {
+            return None;
+        }
+        reads = Some(now);
+    }
+    reads
+}
+
+/// Fields add spaces, dashes and capitals of their own, so only letters and
+/// digits are compared.
+fn holds(field: &str, typed: &str) -> bool {
+    let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let typed = plain(typed);
+    typed.is_empty() || plain(field).contains(&typed)
+}
+
+/// Reads typed text back and says so when it did not arrive. False when Enter
+/// should wait for the model to have a look.
+pub(crate) fn typed_well(typed: &str, note: &mut String) -> bool {
+    if typed.contains('\n') || typed.chars().count() > 500 {
+        return true;
+    }
+    match read_back(typed) {
+        None => true,
+        // Some fields never tell what they hold.
+        Some(reads) if reads.trim().is_empty() => {
+            note.push_str(", but the field reports no text. Check on the screen that it arrived");
+            true
+        }
+        Some(reads) => {
+            note.push_str(&format!(", but the field now reads \"{}\"", reads.chars().take(200).collect::<String>()));
+            false
+        }
+    }
+}
+
 // Send a system media / volume key directly via SendInput. Controls whatever
 // audio app owns the media session (Spotify, browser, etc.) without a window.
 #[cfg(windows)]
@@ -1046,10 +1210,32 @@ fn drag_end(args: &Value, end: &str) -> Result<End, String> {
     ))
 }
 
+/// The points of a drag along a line, in pixels. None when the call has no such line.
+fn drag_path(args: &Value) -> Result<Option<Vec<(i32, i32)>>, String> {
+    let Some(points) = args.get("path").and_then(Value::as_array).filter(|p| !p.is_empty()) else { return Ok(None) };
+    let (ox, oy, w, h) = monitor_origin_and_size();
+    let part = |point: &Value, at: usize, key: &str| {
+        point.get(at).or_else(|| point.get(key)).and_then(Value::as_f64).filter(|v| (0.0..=1.0).contains(v))
+    };
+    let way: Option<Vec<(i32, i32)>> = points
+        .iter()
+        .map(|p| Some((ox + (w as f64 * part(p, 0, "x")?) as i32, oy + (h as f64 * part(p, 1, "y")?) as i32)))
+        .collect();
+    match way {
+        Some(way) if (2..=60).contains(&way.len()) => Ok(Some(way)),
+        _ => Err("error: `path` needs 2 to 60 points [x, y], each from 0 to 1.".into()),
+    }
+}
+
 /// The pixels a call by number or coordinates is about to use, as far as the
 /// last screenshot knows. A drag has two.
 pub fn spots_of(tool: &str, args: &Value) -> Vec<(i32, i32)> {
     if tool == "drag" {
+        match drag_path(args) {
+            Ok(Some(way)) => return vec![way[0], way[way.len() - 1]],
+            Err(_) => return Vec::new(),
+            Ok(None) => {}
+        }
         return ["from", "to"]
             .into_iter()
             .filter_map(|end| drag_end(args, end).ok())
@@ -1140,6 +1326,10 @@ fn type_into(args: &Value) -> Result<String, String> {
         }
         type_text(text)?;
         note.push_str(&format!("typed {} characters", text.chars().count()));
+        if !typed_well(text, &mut note) && submit {
+            note.push_str(". Enter was not pressed; check the field first.");
+            return Ok(note);
+        }
     }
     if submit {
         press_enter_after(&mut note)?;
@@ -1195,13 +1385,19 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
             Ok(format!("{} ({}, {})", clicked, x, y))
         }
         "drag" => {
+            if let Some(way) = drag_path(args)? {
+                let ms = (way.len() as u64 * 60).clamp(220, 2500);
+                crate::pointer::drag(&way, ms, flag(args, &["mouse"]))?;
+                let (from, to) = (way[0], way[way.len() - 1]);
+                return Ok(format!("dragged along {} points, {} -> {}", way.len(), place(from.0, from.1), place(to.0, to.1)));
+            }
             let live = |end: End| match end {
                 End::Control(el) => reach(&el, "mouse", None, false).map(|r| r.point()),
                 End::Pixel(x, y) => Ok((x, y)),
             };
             let (tx, ty) = live(drag_end(args, "to")?)?;
             let (fx, fy) = live(drag_end(args, "from")?)?;
-            crate::pointer::drag((fx, fy), (tx, ty), 220)?;
+            crate::pointer::drag(&[(fx, fy), (tx, ty)], 220, flag(args, &["mouse"]))?;
             Ok(format!("dragged {} -> {}", place(fx, fy), place(tx, ty)))
         }
         "type" => type_into(args),
@@ -1211,8 +1407,8 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
                 .or_else(|| args.get("key"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            tap_key(keys)?;
-            Ok(format!("pressed {}", keys))
+            let number = |key: &str| args.get(key).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+            press_keys(keys, number("times").unwrap_or(1.0) as i64, number("hold").unwrap_or(0.0))
         }
         "scroll" => {
             let amount = args
@@ -1230,7 +1426,7 @@ pub fn do_input(tool: &str, args: &Value) -> Result<String, String> {
                 (args.get("x").map(|_| x), args.get("y").map(|_| y))
             };
             let (x, y) = scroll_spot(sx, sy);
-            crate::pointer::scroll(x, y, amount)?;
+            crate::pointer::scroll(x, y, amount, sx.is_some())?;
             Ok(format!("scrolled {}", amount))
         }
         _ => Err(format!("Unknown input tool: {}", tool)),
@@ -1257,9 +1453,9 @@ fn site_shortcut_url(lower: &str) -> Option<&'static str> {
         "tiktok" => Some("https://www.tiktok.com"),
         "bing" => Some("https://www.bing.com"),
         "duckduckgo" => Some("https://duckduckgo.com"),
-        "google maps" | "maps" => Some("https://maps.google.com"),
-        "google drive" | "drive" => Some("https://drive.google.com"),
-        "google docs" | "docs" => Some("https://docs.google.com"),
+        "google maps" => Some("https://maps.google.com"),
+        "google drive" => Some("https://drive.google.com"),
+        "google docs" => Some("https://docs.google.com"),
         "outlook" => Some("https://outlook.live.com"),
         _ => None,
     }
@@ -1450,10 +1646,48 @@ fn resolve_known_site_or_canonical(raw: &str) -> (String, Option<(&'static str, 
     (clean.to_string(), None)
 }
 
+/// Whether a name stands for one certain app or site. A single everyday word such
+/// as "settings" or "display" does not: the window in front may have that too.
+pub fn is_known_target(name: &str) -> bool {
+    let name = name.trim();
+    let (resolved, canon) = resolve_known_site_or_canonical(name);
+    if canon.is_some() {
+        return !resolved.starts_with("ms-settings:") || name.split_whitespace().count() > 1;
+    }
+    resolved.starts_with("https://")
+        || resolved.starts_with("http://")
+        || crate::apps::is_known(name)
+        || crate::apps::in_start_menu(name)
+}
+
+/// Whether a name stands for a page of the Windows settings.
+pub fn is_settings_page(name: &str) -> bool {
+    resolve_known_site_or_canonical(name).0.starts_with("ms-settings:")
+}
+
+/// Whether the window in front has a control with exactly this name.
+pub fn front_window_has(name: &str) -> bool {
+    let wanted = name.trim().to_lowercase();
+    native_request("ui_list", json!({ "filter": wanted }), 1500)
+        .ok()
+        .and_then(|v| v.as_str().map(|s| lists_name(s, &wanted)))
+        .unwrap_or(false)
+}
+
+fn lists_name(list: &str, wanted: &str) -> bool {
+    list.to_lowercase().lines().any(|line| line.split('"').skip(1).step_by(2).any(|name| name.trim() == wanted))
+}
+
 pub fn open_target(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "error: say what to open".into();
+    }
+    // The test rig runs on a hidden desktop. A browser started from there would
+    // open in the user's own window.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("PIP_TEST_NO_OPEN").is_some() {
+        return "error: opening apps and sites is switched off".into();
     }
     // Already running? Switch to it (restoring from the tray if hidden), never relaunch,
     // which re-runs updaters/splash screens (Discord) or spawns duplicate windows.
@@ -2049,6 +2283,56 @@ fn read_som(data: &Value) -> (SomTable, String) {
     (table, text(data, "url"))
 }
 
+const MAX_WORDS: usize = 120;
+
+fn read_words(raw: &str) -> Vec<Word> {
+    raw.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ' ');
+            let (x, y) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            Some(Word { x, y, text: parts.next()?.trim().to_string() })
+        })
+        .collect()
+}
+
+/// The words on the screen at this moment.
+pub fn words_now() -> Vec<Word> {
+    let _hidden = PipHidden::new();
+    let read = native_request("screen_words", json!({}), 3000).ok();
+    read_words(read.as_ref().and_then(Value::as_str).unwrap_or(""))
+}
+
+pub fn screen_size() -> (i32, i32) {
+    let (_, _, w, h) = monitor_origin_and_size();
+    (w, h)
+}
+
+/// What stands on the screen besides the listed controls, with exact places. A
+/// model reads words well and places badly, so it need not guess these.
+fn words_block(words: &[Word], els: &[SomElement]) -> String {
+    let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let known: Vec<(String, &SomElement)> = els.iter().map(|el| (plain(&format!("{} {}", el.name, el.value)), el)).collect();
+    let lines: Vec<String> = words
+        .iter()
+        .filter_map(|Word { x, y, text }| {
+            let bare = plain(text);
+            let listed = known.iter().any(|(name, el)| {
+                (el.fx - x).abs() <= el.bw / 2.0 + 0.01 && (el.fy - y).abs() <= el.bh / 2.0 + 0.01 && name.contains(&bare)
+            });
+            (bare.chars().count() > 1 && !listed)
+                .then(|| format!("({:.3}, {:.3}) {}", x, y, text.chars().take(60).collect::<String>()))
+        })
+        .take(MAX_WORDS)
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n[Words on the screen with the exact place of their middle, letters may be misread. Aim with these numbers, not by eye:\n{}",
+        lines.join("\n")
+    )
+}
+
 fn format_som_table(els: &[SomElement]) -> String {
     let mut lines = Vec::with_capacity(els.len());
     for el in els {
@@ -2330,9 +2614,10 @@ pub(crate) fn jpeg_data_url(w: u32, h: u32, mut rgba: Vec<u8>) -> Result<String,
     Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
 }
 
-fn capture_screen_internal(with_som: bool) -> Result<SomObservation, String> {
+fn capture_screen_internal(with_som: bool, closeup: bool) -> Result<SomObservation, String> {
     #[cfg(windows)]
     {
+        let since = std::time::Instant::now();
         let (som, browser_url) = if with_som { fetch_som_elements() } else { Default::default() };
         let (mut win_title, mut proc_name) = (som.window.clone(), som.process.clone());
         let som_els = som.elements.clone();
@@ -2341,18 +2626,27 @@ fn capture_screen_internal(with_som: bool) -> Result<SomObservation, String> {
             win_title = fg.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
             proc_name = fg.get("process").and_then(|v| v.as_str()).unwrap_or("").to_string();
         }
-        let elements_table = format_som_table(&som_els);
+        let mut elements_table = format_som_table(&som_els);
+        let mut words = Vec::new();
+        if with_som {
+            let read = native_request("screen_words", json!({}), 3000).ok();
+            words = read_words(read.as_ref().and_then(Value::as_str).unwrap_or(""));
+            elements_table.push_str(&words_block(&words, &som_els));
+        }
         if with_som {
             *LAST_SOM.lock() = som;
         }
         let vaults = vault_rects();
+        crate::timing::add(crate::timing::Part::List, since);
 
-        with_pip_excluded(|| {
+        let since = std::time::Instant::now();
+        let look = with_pip_excluded(|| {
             let (ox, oy, w, h) = primary_monitor_px();
             let mut pixels = grab_screen(ox, oy, w, h, w, h)?;
             black_out(&mut pixels, w, h, ox, oy, &vaults);
 
-            let (cx_px, cy_px) = get_cursor_point();
+            // The model compares this spot with the one it aimed at.
+            let (cx_px, cy_px) = crate::pointer::at().unwrap_or_else(get_cursor_point);
             let scale = if w > 1920 { 1920.0 / w as f64 } else { 1.0 };
             let out_w = ((w as f64 * scale).round() as u32).max(1);
             let out_h = ((h as f64 * scale).round() as u32).max(1);
@@ -2366,31 +2660,12 @@ fn capture_screen_internal(with_som: bool) -> Result<SomObservation, String> {
             if cx_px >= ox && cx_px < ox + w && cy_px >= oy && cy_px < oy + h {
                 let mx = (((cx_px - ox) as f64 / w as f64) * out_w as f64).round() as i32;
                 let my = (((cy_px - oy) as f64 / h as f64) * out_h as f64).round() as i32;
-                for dy in -8..=8i32 {
-                    for dx in -8..=8i32 {
-                        let d2 = dx * dx + dy * dy;
-                        if (25..=38).contains(&d2) || (39..=56).contains(&d2) {
-                            let px = mx + dx;
-                            let py = my + dy;
-                            if px >= 0 && py >= 0 && (px as usize) < ow_usize && (py as usize) < oh_usize {
-                                let idx = (py as usize * ow_usize + px as usize) * 4;
-                                let (cr, cg, cb) = if d2 <= 38 { (255, 59, 48) } else { (255, 255, 255) };
-                                rgba[idx] = cr;
-                                rgba[idx + 1] = cg;
-                                rgba[idx + 2] = cb;
-                                rgba[idx + 3] = 255;
-                            }
-                        }
-                    }
-                }
-                if mx >= 0 && my >= 0 && (mx as usize) < ow_usize && (my as usize) < oh_usize {
-                    let idx = (my as usize * ow_usize + mx as usize) * 4;
-                    rgba[idx] = 255;
-                    rgba[idx + 1] = 59;
-                    rgba[idx + 2] = 48;
-                    rgba[idx + 3] = 255;
-                }
+                draw_ring(&mut rgba, ow_usize, oh_usize, mx, my);
             }
+            let closeup = crate::pointer::at()
+                .map(|(x, y)| (x - ox, y - oy))
+                .filter(|&(x, y)| closeup && x >= 0 && y >= 0 && x < w && y < h)
+                .and_then(|at| closeup_of(&pixels, w, h, at));
 
             Ok(SomObservation {
                 image_data_url: jpeg_data_url(out_w, out_h, rgba)?,
@@ -2400,22 +2675,27 @@ fn capture_screen_internal(with_som: bool) -> Result<SomObservation, String> {
                 process: proc_name,
                 browser_url,
                 elements_table,
+                words,
+                closeup,
             })
-        })
+        });
+        crate::timing::add(crate::timing::Part::Picture, since);
+        look
     }
     #[cfg(not(windows))]
     {
-        let _ = with_som;
+        let _ = (with_som, closeup);
         Err("Screen capture only implemented for Windows".into())
     }
 }
 
-pub fn capture_som_observation(_app: Option<&AppHandle>) -> Result<SomObservation, String> {
-    capture_screen_internal(true)
+/// With `closeup` the surroundings of pip's pointer come along, enlarged.
+pub fn capture_som_observation(_app: Option<&AppHandle>, closeup: bool) -> Result<SomObservation, String> {
+    capture_screen_internal(true, closeup)
 }
 
 pub fn capture_screen_base64(_app: Option<&AppHandle>) -> Result<String, String> {
-    capture_screen_internal(false).map(|o| o.image_data_url)
+    capture_screen_internal(false, false).map(|o| o.image_data_url)
 }
 
 pub fn capture_zoom_region(args: &Value) -> Result<(String, String), String> {
@@ -2720,8 +3000,8 @@ mod computer_use_tests {
             // None of these may reach the helper or the desktop.
             assert_eq!(tap_key("f13"), Err(String::new()));
             assert_eq!(crate::pointer::click(0, 0, "left", ""), Err(String::new()));
-            assert_eq!(crate::pointer::drag((0, 0), (1, 1), 200), Err(String::new()));
-            assert_eq!(crate::pointer::scroll(0, 0, -5), Err(String::new()));
+            assert_eq!(crate::pointer::drag(&[(0, 0), (1, 1)], 200, false), Err(String::new()));
+            assert_eq!(crate::pointer::scroll(0, 0, -5, false), Err(String::new()));
             #[cfg(windows)]
             assert_eq!(type_text("hello"), Err("0 of 5 characters were typed.".into()));
             assert!(until(Arc::new(|| false), may_act).is_ok());
@@ -2925,5 +3205,62 @@ mod computer_use_tests {
         let menu_cands = candidate_queries("File > Save As...");
         assert!(menu_cands.iter().any(|c| c == "Save As"));
         assert!(menu_cands.iter().any(|c| c == "File"));
+    }
+}
+
+#[cfg(test)]
+mod closeup_tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_is_found_again_in_the_field() {
+        assert!(holds("+387 61 123-456", "38761123456"));
+        assert!(holds("Hello World, and more", "hello world"));
+        assert!(holds("anything", "?!"));
+        assert!(!holds("Hell", "Hello"));
+        assert!(!holds("", "Hello"));
+    }
+
+    #[test]
+    fn keys_that_act_at_once_are_pressed_once() {
+        for keys in ["enter", "Return", "alt+f4", "win+d", "ctrl+enter", "ctrl+w", "alt+left"] {
+            assert!(once_only(keys), "{keys}");
+            assert!(press_keys(keys, 3, 0.0).unwrap_err().contains("once"), "{keys}");
+            assert!(press_keys(keys, 1, 2.0).unwrap_err().contains("once"), "{keys}");
+        }
+        for keys in ["w", "down", "shift+w", "ctrl+z", "tab", "backspace", "space"] {
+            assert!(!once_only(keys), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_drag_can_follow_a_line() {
+        let (ox, oy, w, h) = monitor_origin_and_size();
+        let way = drag_path(&json!({ "path": [[0.25, 0.5], [0.5, 0.25], { "x": 0.75, "y": 0.5 }] })).unwrap().unwrap();
+        assert_eq!(way.len(), 3);
+        assert_eq!(way[1], (ox + w / 2, oy + h / 4));
+        assert_eq!(drag_path(&json!({ "fromX": 0.1 })), Ok(None));
+        for bad in [json!([[0.1, 0.1]]), json!([[0.1, 0.1], [500, 2]]), json!([[0.1], [0.2]])] {
+            assert!(drag_path(&json!({ "path": bad })).is_err());
+            assert!(spots_of("drag", &json!({ "path": bad })).is_empty());
+        }
+    }
+
+    #[test]
+    fn words_come_with_places_and_without_the_listed_controls() {
+        let el = SomElement {
+            id: 1, role: "Button".into(), name: "Save file".into(), value: String::new(), fx: 0.5, fy: 0.5, bx: 0.45, by: 0.48,
+            bw: 0.1, bh: 0.04, in_doc: true, enabled: true, secure: false, layer: String::new(),
+        };
+        let block = words_block(&read_words("0.500 0.500 Save\n0.120 0.300 Save\n0.683 0.512 Old Town\n0.700 0.100 -\nbroken"), &[el]);
+        assert_eq!(block.lines().skip(2).collect::<Vec<_>>(), ["(0.120, 0.300) Save", "(0.683, 0.512) Old Town"]);
+        assert_eq!(words_block(&[], &[]), "");
+    }
+
+    #[test]
+    fn a_closeup_stays_on_the_screen() {
+        assert_eq!(closeup_area((960, 540), 1920, 1080), (720, 405, 480, 270));
+        assert_eq!(closeup_area((5, 1079), 1920, 1080), (0, 810, 480, 270));
+        assert_eq!(closeup_area((100, 100), 300, 200), (0, 0, 300, 200));
     }
 }

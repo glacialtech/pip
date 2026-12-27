@@ -18,6 +18,8 @@ function unmountMascot() {
 const ctx = canvas.getContext('2d');
 const penTip = $('screenPenTip');
 const pipPointer = $('pipPointer');
+// The tip lies at 6, 6 of the 90 units in pip-pointer.svg, drawn 34 px wide.
+const POINTER_TIP = 34 * 6 / 90;
 const pointerFlight = { fromX: 0, fromY: 0, x: 0, y: 0, toX: 0, toY: 0, start: 0, ms: 0, active: false };
 function movePipPointer(x, y, ms) {
   if (!pipPointer) return;
@@ -36,8 +38,7 @@ function updatePipPointer(t) {
   const curved = ease(p);
   pointerFlight.x = pointerFlight.fromX + (pointerFlight.toX - pointerFlight.fromX) * curved;
   pointerFlight.y = pointerFlight.fromY + (pointerFlight.toY - pointerFlight.fromY) * curved;
-  const angle = motionPreference.matches ? 0 : 360 * curved;
-  pipPointer.style.transform = `translate3d(${(pointerFlight.x - 2).toFixed(1)}px, ${(pointerFlight.y - 2).toFixed(1)}px, 0) rotate(${angle.toFixed(1)}deg)`;
+  pipPointer.style.transform = `translate3d(${(pointerFlight.x - POINTER_TIP).toFixed(1)}px, ${(pointerFlight.y - POINTER_TIP).toFixed(1)}px, 0)`;
   return p < 1;
 }
 const FONT_FAMILY = '"Shantell Sans", "Comic Neue", "Patrick Hand", "Comic Sans MS", cursive, sans-serif';
@@ -116,6 +117,7 @@ function placeReview() {
   reviewCard.style.left = `${Math.round(spot.x)}px`;
   reviewCard.style.top = `${Math.round(spot.y)}px`;
   reportReviewArea();
+  if (controlling()) return;
   const left = spot.x - MASCOT - 8;
   const x = left >= EDGE ? left : spot.x + w + 8, y = spot.y + (h - MASCOT) / 2;
   if (act?.x !== x || act?.y !== y) flyMascot(x, y);
@@ -248,15 +250,11 @@ function setPhase(event) {
   showFace();
 }
 
-// Where pip acts: the mascot flies there, a click leaves a ripple.
-const HOLD_MS = 1800, RIPPLE_MS = 520, LABEL_MAX = 28;
-const actLabel = $('actLabel');
-let act = null, ripple = null, actTimer = null;
+// While pip uses the computer only its cursor and the glow are on the screen.
+const controlling = () => $('control').classList.contains('on');
 
-function shortLabel(text) {
-  const chars = [...String(text || '').replace(/\s+/g, ' ').trim()];
-  return chars.length > LABEL_MAX ? chars.slice(0, LABEL_MAX - 1).join('').trimEnd() + '…' : chars.join('');
-}
+// The mascot flies beside a question that comes up outside of that.
+let act = null;
 
 // Top left of the mascot itself. The buddy box also holds the label and the bubble.
 function mascotAt() {
@@ -267,41 +265,27 @@ function mascotAt() {
   return { x: flipped ? mascot.x + bw - MASCOT : mascot.x, y: mascot.y + (bh - MASCOT) / 2 };
 }
 
-function flyMascot(x, y, { label = '', click = null, hold = 0 } = {}) {
+function flyMascot(x, y) {
   const from = mascotAt();
   buddy.classList.add('acting');
-  // The next action came before the mascot arrived. Its click still happened.
-  if (act?.click) startRipple(act.click);
-  clearTimeout(actTimer); actTimer = null;
   clearTimeout(dockTimer); dockTimer = null;
-  actLabel.textContent = shortLabel(label);
-  actLabel.hidden = !actLabel.textContent;
   const flies = !motionPreference.matches && window.PipFlight && Math.hypot(x - from.x, y - from.y) > 2;
-  act = { x, y, click, hold, landed: false, flight: flies ? window.PipFlight.planFlight(from, { x, y }, now() / 1000, 'fast') : null };
+  act = { x, y, flight: flies ? window.PipFlight.planFlight(from, { x, y }, now() / 1000, 'fast') : null };
   if (mascot.dockedNotified) { mascot.dockedNotified = false; g?.notifyDocked?.(false); }
   wake();
 }
 
-function startRipple(spot) { ripple = { ...spot, start: now() }; }
-
 function showControlAct(event) {
-  const { x, y, kind, label, ms } = event || {};
+  const { x, y, kind, ms } = event || {};
   if (![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) || kind === 'review' || activeReview) return;
-  const px = x * innerWidth, py = y * innerHeight;
-  movePipPointer(px, py, ms);
-  // Above the spot, so the face does not cover what pip works on.
-  const above = py - MASCOT - 18;
-  flyMascot(clamp(px - MASCOT / 2, EDGE, innerWidth - MASCOT - EDGE), above >= EDGE ? above : py + 28,
-    { label, click: kind === 'click' ? { x: px, y: py } : null, hold: HOLD_MS });
+  movePipPointer(x * innerWidth, y * innerHeight, ms);
 }
 
 function endAct() {
-  clearTimeout(actTimer); actTimer = null;
   if (act) {
     const at = mascotAt();
     buddy.classList.remove('acting');
     act = null;
-    actLabel.hidden = true;
     mascotEl.style.rotate = mascotEl.style.scale = '';
     mascot.x = flipped ? at.x + MASCOT - bw : at.x;
     mascot.y = at.y;
@@ -316,11 +300,6 @@ function moveAct(t) {
   const pose = flying ? window.PipFlight.poseAt(act.flight, t / 1000) : { point: { x: act.x, y: act.y }, tilt: 0, scale: 1 };
   if (flying) drawTrail(window.PipFlight.trailAt(act.flight, t / 1000));
   else act.flight = null;
-  if (!flying && !act.landed) {
-    act.landed = true;
-    if (act.click) { startRipple(act.click); act.click = null; }
-    if (act.hold) actTimer = setTimeout(endAct, act.hold);
-  }
   setHidden(false);
   const flip = act.x > innerWidth * 0.65;
   if (flip !== flipped) { flipped = flip; buddy.classList.toggle('flip', flip); }
@@ -328,7 +307,6 @@ function moveAct(t) {
   mascot.y = pose.point.y - (bh - MASCOT) / 2;
   lastTransform = `translate3d(${mascot.x.toFixed(1)}px, ${mascot.y.toFixed(1)}px, 0)`;
   buddy.style.transform = lastTransform;
-  // Only the mascot tilts, so the label beside it stays readable.
   mascotEl.style.rotate = `${pose.tilt.toFixed(2)}deg`;
   mascotEl.style.scale = pose.scale.toFixed(3);
   return Boolean(flying);
@@ -341,19 +319,6 @@ function drawTrail(dots) {
     ctx.beginPath(); ctx.arc(dot.point.x + MASCOT / 2, dot.point.y + MASCOT / 2, dot.size, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
-}
-
-function drawRipple(t) {
-  if (!ripple) return false;
-  const p = (t - ripple.start) / RIPPLE_MS;
-  if (p >= 1) { ripple = null; return false; }
-  const still = motionPreference.matches;
-  ctx.globalAlpha = still ? 1 : 1 - Math.max(0, p);
-  ctx.beginPath(); ctx.arc(ripple.x, ripple.y, still ? 18 : 8 + 24 * ease(p), 0, Math.PI * 2);
-  ctx.strokeStyle = CASING; ctx.lineWidth = 5; ctx.stroke();
-  ctx.strokeStyle = '#8fb6ff'; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.globalAlpha = 1;
-  return true;
 }
 
 function resize() {
@@ -548,6 +513,8 @@ if (g) {
       scheduleDock();
     }
     if (on) {
+      if (act) { buddy.classList.remove('acting'); act = null; }
+      wake();
       pulseControlGlow(mascot.cursor.x > 0 ? mascot.cursor.x : 0.5, mascot.cursor.y > 0 ? mascot.cursor.y : 0.5, color);
       syncCursorPresence();
     }
@@ -1071,7 +1038,7 @@ function draw() {
   raf = 0;
   const t = now(), dt = lastFrame ? Math.min(64, t - lastFrame) : 16;
   lastFrame = t;
-  if (shapes.length || ripple || act?.flight) {
+  if (shapes.length || act?.flight) {
     if (!canvasDirty) resize();
     ctx.clearRect(0, 0, innerWidth, innerHeight);
     canvasDirty = true;
@@ -1211,11 +1178,10 @@ function draw() {
   ctx.shadowBlur = 0; ctx.globalAlpha = 1;
   const moving = moveMascot(t, dt);
   const pointerMoving = updatePipPointer(t);
-  const rippling = drawRipple(t);
   const crewMoving = moveCrew(t, dt);
   // Under reduced motion the shapes are a static frame, so they need no per-frame redraw.
   const shapesAnimating = shapes.length > 0 && !motionPreference.matches;
-  if (moving || pointerMoving || rippling || crewMoving || shapesAnimating || (canvasDirty && !shapes.length)) {
+  if (moving || pointerMoving || crewMoving || shapesAnimating || (canvasDirty && !shapes.length)) {
     raf = requestAnimationFrame(draw);
     return;
   }
@@ -1243,6 +1209,10 @@ function setHidden(hide) {
   if (hide) unmountMascot(); else mountMascot();
 }
 function moveMascot(t, dt) {
+  if (controlling()) {
+    setHidden(true);
+    return false;
+  }
   if (act) return moveAct(t);
   if (mascot.mode === 'hidden') {
     setHidden(true);

@@ -118,9 +118,22 @@
         </div>
 
         <div class="view intg-view" data-view="integrations" hidden>
-          <div class="intg-top">
-            <span class="intg-title">Integrations</span>
-            <input id="intgSearch" class="intg-search" type="search" placeholder="Search" aria-label="Search integrations" />
+          <div class="intg-head">
+            <div class="intg-top">
+              <div class="intg-title-wrap">
+                <span class="intg-title">Integrations</span>
+                <span id="intgCount" class="intg-count"></span>
+              </div>
+              <div id="intgTabs" class="intg-tabs" role="radiogroup" aria-label="Filter integrations">
+                <button type="button" class="intg-tab" role="radio" aria-checked="true" data-filter="all">All</button>
+                <button type="button" class="intg-tab" role="radio" aria-checked="false" data-filter="connected">Connected</button>
+                <button type="button" class="intg-tab" role="radio" aria-checked="false" data-filter="pc">On PC</button>
+              </div>
+            </div>
+            <label class="intg-search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+              <input id="intgSearch" class="intg-search" type="search" placeholder="Search" aria-label="Search integrations" />
+            </label>
           </div>
 
           <div class="intg-list">
@@ -130,22 +143,23 @@
                   <img src="../shared/logos/spotify.svg" alt="" class="brand-logo-img" width="20" height="20" />
                 </span>
                 <div class="intg-meta">
-                  <b>Spotify</b>
-                  <small id="spotifyStatusText">Play, pause &amp; skip by voice, one click</small>
+                  <div class="intg-name-row"><b>Spotify</b><span id="spotifyLiveDot" class="intg-live-dot" hidden aria-hidden="true"></span></div>
+                  <small id="spotifyStatusText">Play, pause, and skip by voice</small>
                 </div>
-                <button id="spotifyConnectBtn" class="intg-btn" type="button">Connect</button>
+                <button id="spotifyConnectBtn" class="intg-btn primary" type="button">Connect</button>
               </div>
               <details class="intg-adv" id="spotifyAdv">
                 <summary>Other ways to connect</summary>
-                <small class="intg-hint">Connect runs pip's own hidden Spotify player (shows up as “pip” in Spotify Connect; needs Premium). Prefer your Spotify app instead?</small>
-                <button id="spotifyDesktopBtn" class="intg-btn ghost" type="button">Use the Spotify app</button>
-                <small class="intg-hint">Optional. Lets pip play any song by name without opening Spotify.</small>
-                <button id="spotifySignInBtn" class="intg-btn signin" type="button">Sign in with Spotify</button>
+                <small class="intg-hint">Connect runs pip's background Spotify player (shows up as “pip” in Spotify Connect; requires Premium).</small>
+                <div class="intg-adv-actions">
+                  <button id="spotifyDesktopBtn" class="intg-btn ghost" type="button">Use Spotify app</button>
+                  <button id="spotifySignInBtn" class="intg-btn primary" type="button">Sign in with Spotify</button>
+                </div>
                 <div class="intg-cid" id="spotifyCidRow">
                   <input id="spotifyClientId" class="intg-input" type="text" spellcheck="false" autocomplete="off" placeholder="Spotify Client ID" />
                   <button id="spotifyCidSave" class="intg-btn ghost" type="button">Save</button>
                 </div>
-                <small class="intg-hint" id="spotifyHint">Spotify only lets each app sign in a few test users, so account sign-in needs your own free app: developer.spotify.com → Create app → redirect URI <b>http://127.0.0.1:8899/callback</b> → paste its Client ID here.</small>
+                <small class="intg-hint" id="spotifyHint">Account sign-in uses your free app at developer.spotify.com with redirect URI <b>http://127.0.0.1:8899/callback</b>.</small>
               </details>
             </div>
 

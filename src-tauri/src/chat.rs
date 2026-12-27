@@ -3,6 +3,7 @@ use crate::computer::{self, Answer, Due, End, OnScreen, Queue, Run};
 use crate::desktop;
 use crate::llm;
 use crate::providers;
+use crate::screen_task;
 use crate::state::AppState;
 use crate::takeover;
 use crate::tools;
@@ -17,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Calls the turn loop handles itself. They need the whole answer, so nothing
 /// from the first of them on starts early.
+const OUT_OF_ROUNDS: &str = "I used all the steps I have for one message and I am not finished. Say \"go on\" and I continue from here.";
 const LOOP_CALLS: &[&str] = &["draw", "board", "point", "guide", "job", "screen", "game_observe"];
 /// Calls that may still run after ones that were written behind them.
 const LATE_OK: &[&str] = &["draw", "board", "point", "guide", "job", "screen", "game_observe", "windows", "ui_list", "screen_text"];
@@ -346,38 +348,26 @@ fn tool_images_note(request: &str) -> String {
 
 fn after_look_note(acted: bool, request: &str) -> String {
     let lead = if acted {
-        "The screen after your actions (Pip excluded; .1...9 edge ticks; red ring marks cursor). Check that they worked, do the remaining steps, or answer clearly once the whole task is complete."
+        "The screen after your actions (Pip excluded; .1...9 edge ticks; red ring marks your pointer, where the last step went). Compare it with the one before: what changed, and is it what you wanted? Correct it if not, then do the next steps, all that you are sure of in one answer. When a result is good enough for the request, go on instead of improving it bit by bit. Answer only once the newest screenshot shows that every part of the task is done: the word DONE, then the result in one or two short sentences, no lists and no offers."
     } else {
         "The current screen (Pip excluded; .1...9 edge ticks; red ring marks cursor)."
     };
     format!("{}\n{}", lead, belongs_to(request))
 }
 
+/// A model that does not think before it answers aims and plans badly when it may
+/// not write. What it writes next to a call stays hidden from the user.
+fn think_note(provider: &str, model: Option<&str>) -> &'static str {
+    if providers::thinks(provider, model.unwrap_or("")) {
+        ""
+    } else {
+        "\nWrite one or two short lines for yourself before the call; the user does not see them: what the last step changed, whether it is what you wanted, which part of the screen the next step belongs to, and the exact x and y with the word they come from."
+    }
+}
+
 fn final_check_note(request: &str) -> String {
-    format!(
-        "Final check: confirm the user's entire request is actually done in one concise response, or finish any remaining steps now with tool calls.\n{}",
-        belongs_to(request)
-    )
-}
-
-fn premature_open_message(request: &str) -> Value {
-    json!({
-        "role": "user",
-        "content": format!(
-            "[System: Opening the app or website was only step 1 of the user's request. Inspect the current screen and `[Interactive Elements on Screen]` (or call `zoom` on header/menu icons if unlabeled), and carry out the rest of their request now before replying.]\n{}",
-            belongs_to(request)
-        )
-    })
-}
-
-fn stall_nudge_message(request: &str) -> Value {
-    json!({
-        "role": "user",
-        "content": format!(
-            "[System: Don't stop or ask, finish the task now with tool calls. If it needs content you weren't given (list items, note or message wording, a filename), invent complete, sensible content yourself and type it with the `type` tool (pass app:\"Notepad\" when the target is Notepad). Only reply with plain text once the content is actually in the target app. If the task is genuinely already complete, confirm it in one short line.]\n{}",
-            belongs_to(request)
-        )
-    })
+    format!("{}
+{}", computer::check_note(request), belongs_to(request))
 }
 
 fn switch_to_fenced_prompt(convo: &mut [Value], pc_on: bool, prompt: impl FnOnce() -> String) {
@@ -398,11 +388,20 @@ fn unique(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// The last steps in short. What a command or a page gave back is not for the user.
 fn so_far(done: &[String]) -> String {
-    if done.is_empty() {
+    let mut lines: Vec<String> = unique(done)
+        .iter()
+        .filter_map(|d| d.lines().next().map(str::trim))
+        .filter(|l| !l.is_empty() && l.chars().count() <= 120 && !l.starts_with(['[', '{', '<']))
+        .map(|l| format!("- {}", l))
+        .collect();
+    let skip = lines.len().saturating_sub(4);
+    lines.drain(..skip);
+    if lines.is_empty() {
         String::new()
     } else {
-        format!(" Done so far:\n\n{}", unique(done).join("\n\n"))
+        format!(" Last steps:\n\n{}", lines.join("\n"))
     }
 }
 
@@ -457,15 +456,33 @@ struct Reply<'a> {
     /// The next words start a new paragraph.
     gap: bool,
     muted: bool,
+    /// Words that wait until it is clear that they are no comment on a tool call.
+    held: Option<String>,
 }
+
+/// A comment before a tool call is shorter than this, an answer mostly longer.
+const COMMENT_CHARS: usize = 200;
 
 impl<'a> Reply<'a> {
     fn new(app: &'a AppHandle, thread_id: &'a str, cancel: &'a AtomicBool) -> Self {
-        Reply { app, thread_id, cancel, raw: String::new(), shown: String::new(), actions: 0, gap: false, muted: false }
+        Reply { app, thread_id, cancel, raw: String::new(), shown: String::new(), actions: 0, gap: false, muted: false, held: None }
+    }
+
+    fn show_held(&mut self) {
+        if let Some(words) = self.held.take() {
+            self.say(&words);
+        }
     }
 
     fn say(&mut self, words: &str) {
         if self.muted || self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(held) = &mut self.held {
+            held.push_str(words);
+            if held.chars().count() > COMMENT_CHARS {
+                self.show_held();
+            }
             return;
         }
         if self.gap && !words.trim().is_empty() && !self.raw.is_empty() {
@@ -715,6 +732,21 @@ fn should_fall_through_open(
         })
 }
 
+/// Whether the message is just "open X" and X may be a part of the window in
+/// front. The model has to look then, instead of an app being started at once.
+async fn opens_something_unclear(clean: &str, going: bool) -> bool {
+    let Some(target) = crate::instant::open_request(clean) else { return false };
+    tokio::task::spawn_blocking(move || {
+        !desktop::is_known_target(&target)
+            && !desktop::looks_like_domain_url(&target)
+            // Between tasks, "open settings" means those of Windows, unless the
+            // window in front has its own.
+            && (going || !desktop::is_settings_page(&target) || desktop::front_window_has(&target))
+    })
+    .await
+    .unwrap_or(false)
+}
+
 async fn try_direct_pc_shortcut(
     app: &AppHandle,
     tid: &str,
@@ -930,17 +962,6 @@ fn try_nl_task_control(app: &AppHandle, state: &AppState, tid: &str, clean: &str
     None
 }
 
-/// How to take on any task, also ones nobody planned for. Nothing here is tied
-/// to one app or site: the screen shows what to do next.
-const ANY_TASK_PROMPT: &str = "\n\nANY TASK:\n\
-You can do whatever the user asks on this PC, also things no tool is named for. Work it out from the screen.\n\
-1. Look first: which app or page is in front, and what state it is in.\n\
-2. Make a short plan, do one step at a time, and look again after each step that changes the screen.\n\
-3. An unknown app, game or site: explore it like a person would. Read labels, hover, open menus, try the obvious control, zoom in on small text. Use search_web when you do not know how something works.\n\
-4. Games and visual tasks: study the picture closely, look around, zoom in on details, reason from what you see, and act yourself. Do not hand the task back.\n\
-5. When something did not work, say what you saw and try another way. Stop only when the task is really done or the user must decide (paying, deleting, sending, passwords).\n\
-Finish the whole task, not only the first part.\n";
-
 async fn stream_fenced_fallback(
     cfg: &Value,
     cands: &[(String, Option<String>)],
@@ -1028,6 +1049,7 @@ pub async fn send(
     }
 
     let turn_guard = TurnGuard::new_with_ticket(&tid, Added::default(), Some(&cancel_ticket));
+    let _timing = crate::timing::task();
     let cancel_flag = turn_guard.turn.cancel.clone();
     let added = turn_guard.turn.added.clone();
     if cancel_flag.load(Ordering::Relaxed) {
@@ -1039,10 +1061,17 @@ pub async fn send(
         .pointer("/computerAccess/enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    if pc_on {
+    // A message after work on the screen goes on with that work, however it is worded.
+    let going = screen_task::next_message(&tid).filter(|_| pc_on);
+    let unclear_open = pc_on && opens_something_unclear(&clean, going.is_some()).await;
+    let on_screen = going.is_some() || unclear_open;
+    if pc_on && !unclear_open {
         if let Some((success, reply)) = try_direct_pc_shortcut(&app, &tid, &clean, &turn_guard).await {
             drop(turn_guard);
             computer::calm(&app);
+            if success {
+                screen_task::used(&tid, going.as_ref().map_or(clean.as_str(), |g| g.request.as_str()));
+            }
             body::notice(&app, if success { "success" } else { "error" });
             let _ = state.db.add_message(&tid, "assistant", &reply);
             let _ = app.emit("chat:delta", json!({ "threadId": tid, "delta": reply }));
@@ -1054,10 +1083,15 @@ pub async fn send(
     if cancel_flag.load(Ordering::Relaxed) {
         return finish_stopped(&app, &state, &tid, turn_guard);
     }
-    let force_board = pc_on && tools::wants_board(&clean);
+    let force_board = pc_on && !on_screen && tools::wants_board(&clean);
     let has_connected = !crate::integrations::connected_summary(&app).is_empty();
+    // Words decide only for a small model on this PC, which a long list of tools
+    // would slow down a lot. Any other model gets the tools and picks what fits.
+    let on_this_pc = providers::select_provider(&cfg, &clean, on_screen)["id"] == "local";
     let native_ok = pc_on
-        && (force_board
+        && (on_screen
+            || !on_this_pc
+            || force_board
             || tools::needs_tools(&clean)
             || tools::wants_visual(&clean)
             || crate::skills::relevant(&clean)
@@ -1089,7 +1123,7 @@ pub async fn send(
     let build_sys = |use_native: bool| -> String {
         let tool_block = if use_native {
             tools::NATIVE_PROMPT.to_string()
-        } else if pc_on && (tools::needs_tools(&clean) || tools::wants_visual(&clean)) {
+        } else if pc_on && (on_screen || tools::needs_tools(&clean) || tools::wants_visual(&clean)) {
             format!("{}{}", tools::PC_TOOLS_PROMPT, tools::EXTRA_TOOLS)
         } else {
             String::new()
@@ -1100,11 +1134,10 @@ pub async fn send(
             cap_block,
             body::prompt_block(&cfg),
             desktop::sysinfo_prompt_block(&cfg),
-            tool_block,
+            &tool_block,
         );
-        system.push_str(ANY_TASK_PROMPT);
-        if crate::geo::is_place_game(&clean) {
-            system.push_str(crate::geo::PLAY_PROMPT);
+        if !tool_block.is_empty() {
+            system.push_str(screen_task::HOW_TO_WORK);
         }
         if use_native || crate::skills::relevant(&clean) {
             system.push_str(&crate::skills::prompt());
@@ -1157,9 +1190,19 @@ pub async fn send(
     };
 
     let mut computer_run = Run::chat(cancel_flag.clone());
+    computer_run.stay_in_front(&clean);
+    // What the screen is used for now: the older request, if this message goes on with it.
+    let screen_request = match &going {
+        Some(g) if g.request != clean => format!("{} | then: {}", g.request.chars().take(280).collect::<String>(), clean),
+        _ => clean.clone(),
+    };
 
     let asks_screen_re = regex::Regex::new(r"(?i)\b(screen|display|desktop|under (?:my |the )?(?:mouse|cursor|pointer)|hovering over|what(?:'s| is) (?:this|happening|on my screen|under my)|look at (?:my|the|this)|see (?:this|what)|explain (?:this|what(?:'s)? (?:is )?on|what's happening)|help me with this)\b").unwrap();
-    let is_screen_turn = asks_screen_re.is_match(&clean) || crate::geo::is_place_game(&clean);
+    let is_screen_turn = on_screen || asks_screen_re.is_match(&clean);
+    if let (Some(g), Some(last)) = (&going, convo.last_mut()) {
+        let words = last["content"].as_str().unwrap_or("").to_string();
+        last["content"] = json!(format!("{}{}{}", words, screen_task::going_note(g), screen_task::steps(&tid) + &screen_task::notes(&tid)));
+    }
     if is_screen_turn {
         if let Some(computer::Look { obs, layout, .. }) = computer_run.look(&app, true).await {
             let fg_title = if obs.window_title.is_empty() {
@@ -1196,6 +1239,7 @@ pub async fn send(
                 "\n\n[Ambient context: Front window: {} ({}).{} Mouse pointer at ({}, {}) as 0..1 screen fractions (marked with a red ring in the screenshot).{} Pip's own windows are excluded from this screenshot.{}{}]",
                 fg_title, obs.process, url_note, cx, cy, cursor_note, som_note, layout_note
             );
+
             if let Some(last) = convo.last_mut() {
                 let prev_txt = last
                     .get("content")
@@ -1239,7 +1283,7 @@ pub async fn send(
         return finish_stopped(&app, &state, &tid, turn_guard);
     }
 
-    let route = providers::select_provider_for_task(&cfg, &clean);
+    let route = providers::select_provider(&cfg, &clean, on_screen);
     let mut provider_name = route
         .get("name")
         .and_then(|v| v.as_str())
@@ -1285,42 +1329,50 @@ pub async fn send(
             .first()
             .cloned()
             .unwrap_or_else(|| ("local".to_string(), None));
-        let mut did_mutate = false;
-        let mut verified_once = false;
-        let mut last_round_observed = false;
-        let mut non_open_actions = 0usize;
-        let mut opened_once = false;
-        let mut premature_open_nudged = false;
-        let wants_multi_step_after_open = regex::Regex::new(
-            r"(?i)\b(?:open|launch|visit|go\s+to|start)\b[\s\S]{1,80}\b(?:find|saved|listings?|bookmarks?|favorites?|search|check|read|show|list|click|type|write|fill|play|navigate|profile|account|messages?|orders?|cart)\b"
-        )
-        .unwrap()
-        .is_match(&clean);
+        // Something was changed since the model last proved that the task is done.
+        let mut unproven = false;
+        // The answer that said the task is done, until that is proven.
+        let mut unsaid = String::new();
+        // The model was asked for that proof, and the user does not see the answer.
+        let mut checking = false;
+        let mut pushes = 0usize;
         let mut board_nudged = false;
         let mut game_observations = 0usize;
-        let mut stall_nudges = 0usize;
         let mut broken_answers = 0usize;
-        let kit = tools::Kit::new(&clean, false);
-        let mut rounds_left = if kit.hard { 80usize } else { 28usize };
-        let need = if crate::geo::is_place_game(&clean) { providers::Need::Places } else { providers::Need::Screen };
+        let kit = if on_screen { tools::Kit::whole() } else { tools::Kit::new(&clean, false) };
+        let mut rounds_left = screen_task::MAX_ROUNDS;
 
         'rounds: loop {
             let over = 'round: {
-                if rounds_left == 0 || cancel_flag.load(Ordering::Relaxed) {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    break 'round true;
+                }
+                if rounds_left == 0 {
+                    reply.muted = false;
+                    reply.gap = true;
+                    reply.say(OUT_OF_ROUNDS);
                     break 'round true;
                 }
                 rounds_left -= 1;
                 let more = added.take();
                 if !more.is_empty() {
                     computer_run.renew();
+                    checking = false;
                     convo.extend(more.iter().map(|text| added_message(text, &clean)));
                 }
+                crate::timing::end_round();
                 compact_old_tool_results(&mut convo);
                 computer::forget_old_looks(&mut convo);
-                reply.muted = board_nudged && !did_board;
+                // On the screen pip works and does not report. Only the answer that
+                // ends the task is shown.
+                let silent = !force_board && (on_screen || computer_run.acted());
+                reply.muted = checking || silent || (board_nudged && !did_board);
+                reply.held = (!force_board && !reply.muted).then(String::new);
+                let thinking = if silent && !checking && computer_run.goes_well() { llm::Thinking::Brief } else { llm::Thinking::Usual };
 
                 let needs_vision = convo.iter().any(computer::has_image);
                 let mut answer: Option<Answer> = None;
+                let mut failed: Vec<(String, String)> = Vec::new();
                 'tries: for text_only in [false, true] {
                     if text_only && !needs_vision {
                         break;
@@ -1343,7 +1395,7 @@ pub async fn send(
                                 }
                             }
                             if needs_vision {
-                                list = providers::order_for_pictures(&cfg, list, need);
+                                list = providers::order_for_pictures(&cfg, list);
                             }
                         }
                         list
@@ -1369,6 +1421,7 @@ pub async fn send(
                                 cmodel.as_deref(),
                                 Some(cid.as_str()),
                                 &kit,
+                                thinking,
                                 &cancel_flag,
                                 &mut on_delta,
                                 &mut on_call,
@@ -1398,7 +1451,10 @@ pub async fn send(
                                 break 'tries;
                             }
                             Err(e) => {
-                                let go_on = e.starts_with("NO_TOOLS:") || llm::fallback_worthy(&e) || dynamic || text_only;
+                                let go_on = e.starts_with("NO_TOOLS:") || llm::fallback_worthy(&e) || dynamic || text_only
+                                    // Not the user's own choice, only borrowed to look at pictures.
+                                    || cands.first().is_some_and(|(id, _)| *id != cid);
+                                failed.push((cid.clone(), e.clone()));
                                 native_failed_err = Some(e);
                                 if !said.lock().is_empty() {
                                     break 'tries;
@@ -1414,10 +1470,24 @@ pub async fn send(
                     }
                 }
 
+                reply.muted = false;
                 let Some(Answer { turn, ran, broke }) = answer else {
+                    reply.show_held();
                     model_gone = used_native;
                     break 'rounds;
                 };
+                if let Some(told) = providers::switch_notice(&cfg, &failed, &cur_prov, cur_model.as_deref().unwrap_or(""), needs_vision) {
+                    let held = reply.held.take();
+                    reply.gap = true;
+                    reply.say(&told);
+                    reply.gap = true;
+                    reply.held = held;
+                }
+                if turn.calls.is_empty() {
+                    reply.show_held();
+                } else if let Some(comment) = reply.held.take().filter(|c| !c.trim().is_empty()) {
+                    unsaid = comment;
+                }
                 if !turn.text.is_empty() && !board_nudged {
                     reply.gap = true;
                 }
@@ -1437,42 +1507,59 @@ pub async fn send(
                     if cancel_flag.load(Ordering::Relaxed) {
                         break 'rounds;
                     }
-                    if wants_multi_step_after_open && opened_once && non_open_actions == 0 && !premature_open_nudged {
-                        premature_open_nudged = true;
-                        convo.push(premature_open_message(&clean));
+                    if silent && !checking {
+                        let words = match computer::verdict(&turn.text) {
+                            computer::Verdict::Done(rest) => rest,
+                            _ => &turn.text,
+                        };
+                        if unproven {
+                            unsaid = words.to_string();
+                        } else {
+                            reply.say(words);
+                        }
+                    }
+                    if checking {
+                        checking = false;
+                        match computer::verdict(&turn.text) {
+                            computer::Verdict::Done(rest) | computer::Verdict::Ask(rest) => {
+                                reply.gap = true;
+                                reply.say(if rest.is_empty() { &unsaid } else { rest });
+                                unsaid.clear();
+                                break 'round true;
+                            }
+                            computer::Verdict::Unfinished if pushes < 2 => pushes += 1,
+                            computer::Verdict::Unfinished => {
+                                reply.gap = true;
+                                reply.say(&turn.text);
+                                break 'round true;
+                            }
+                        }
+                    } else if !unproven {
+                        if reply.raw.trim().is_empty() {
+                            reply.say(&unsaid);
+                        }
+                        break 'round true;
+                    }
+                    unproven = false;
+                    if let Some(look) = computer_run.look(&app, false).await {
+                        convo.push(computer::look_message(&final_check_note(&screen_request), &look));
+                        checking = true;
                         break 'round false;
                     }
-                    if did_mutate && !verified_once && !last_round_observed {
-                        verified_once = true;
-                        if let Some(look) = computer_run.look(&app, false).await {
-                            convo.push(computer::look_message(&final_check_note(&clean), &look));
-                            break 'round false;
-                        }
-                        if matches!(computer_run.ended(), Some(End::Cancelled)) {
-                            break 'rounds;
-                        }
-                        if matches!(computer_run.ended(), Some(End::StillBusy)) {
-                            computer_run.close().await;
-                            reply.gap = true;
-                            reply.say(computer::STILL_BUSY_REPLY);
-                            break 'round true;
-                        }
+                    if matches!(computer_run.ended(), Some(End::Cancelled)) {
+                        break 'rounds;
                     }
-                    if did_mutate && stall_nudges < 2 {
-                        let tl = turn.text.trim().to_lowercase();
-                        let looks_stalled = tl.ends_with('?')
-                            || ["what would you", "would you like", "let me know", "shall i", "i'll ", "i will ", "let me ", "now i", "next, i", "next i"]
-                                .iter()
-                                .any(|s| tl.contains(s));
-                        if looks_stalled {
-                            stall_nudges += 1;
-                            convo.push(stall_nudge_message(&clean));
-                            break 'round false;
-                        }
+                    reply.gap = true;
+                    if matches!(computer_run.ended(), Some(End::StillBusy)) {
+                        computer_run.close().await;
+                        reply.say(computer::STILL_BUSY_REPLY);
+                    } else {
+                        reply.say(&std::mem::take(&mut unsaid));
                     }
                     break 'round true;
                 }
 
+                checking = false;
                 let calls = &turn.calls;
                 let plan = computer::due(calls, &ran, broke.is_some(), LATE_OK);
                 let mut ran: Vec<Option<computer::Done>> = ran.into_iter().map(|r| Some(r.done)).collect();
@@ -1632,17 +1719,14 @@ pub async fn send(
                             if !left_out {
                                 if tools::is_desktop_tool(other) {
                                     acted = true;
-                                }
-                                if matches!(other, "open" | "focus") {
-                                    opened_once = true;
-                                } else if !matches!(other, "wait" | "windows") {
-                                    non_open_actions += 1;
+                                    unproven = true;
+                                    screen_task::used(&tid, &screen_request);
+                                    screen_task::step(&tid, other, &c.args, &done.receipt);
                                 }
                             }
                             if done.ok() {
                                 if tools::is_mutator(other, &c.args) {
-                                    did_mutate = true;
-                                    verified_once = false;
+                                    unproven = true;
                                 }
                                 tool_summaries.extend(summary_of(other, &done.receipt));
                             }
@@ -1706,17 +1790,14 @@ pub async fn send(
                     }
                 }
 
-                last_round_observed = false;
                 want_look |= computer_run.wants_look();
                 if !tool_images.is_empty() {
                     convo.push(crate::game::image_message(&tool_images, &tool_images_note(&clean)));
-                    last_round_observed = true;
                 }
                 if acted || computer_run.wants_look() || (want_look && tool_images.is_empty()) {
                     if let Some(look) = computer_run.look(&app, want_look && !acted).await {
-                        convo.push(computer::look_message(&after_look_note(acted, &clean), &look));
-                        last_round_observed = true;
-                    } else if matches!(computer_run.ended(), Some(End::Cancelled)) {
+                        convo.push(computer::look_message(&format!("{}{}{}", after_look_note(acted, &clean), think_note(&cur_prov, cur_model.as_deref()), screen_task::notes(&tid)), &look));
+                        } else if matches!(computer_run.ended(), Some(End::Cancelled)) {
                         break 'rounds;
                     } else if matches!(computer_run.ended(), Some(End::StillBusy)) {
                         computer_run.close().await;
@@ -1743,8 +1824,10 @@ pub async fn send(
             convo.extend(more.iter().map(|text| added_message(text, &clean)));
             blocks_end = None;
             board_nudged = false;
+            checking = false;
+            pushes = 0;
             reply.gap = true;
-            rounds_left = rounds_left.max(8);
+            rounds_left = screen_task::MAX_ROUNDS;
         }
     }
 
@@ -1759,7 +1842,7 @@ pub async fn send(
             reply.gap = true;
         }
         switch_to_fenced_prompt(&mut convo, pc_on, || build_sys(false));
-        let mut batches_left = if pc_on { 4usize } else { 0 };
+        let mut batches_left = if pc_on { screen_task::MAX_ROUNDS } else { 0 };
         let mut answered = false;
         loop {
             let more = added.take();
@@ -1820,8 +1903,13 @@ pub async fn send(
             let batch = computer_run.execute(&app, &pc_calls, Some(&tid), None).await;
             saved_files.extend(batch.artifacts.iter().filter_map(|a| a.get("name").and_then(|v| v.as_str()).map(|n| n.to_string())));
             for (call, receipt) in pc_calls.iter().zip(&batch.results) {
+                let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
                 if receipt.get("ok").and_then(Value::as_bool) == Some(true) {
-                    tool_summaries.extend(summary_of(call.get("tool").and_then(Value::as_str).unwrap_or(""), receipt));
+                    tool_summaries.extend(summary_of(tool, receipt));
+                }
+                if tools::is_desktop_tool(tool) && receipt.get("skipped").and_then(Value::as_bool) != Some(true) {
+                    screen_task::used(&tid, &screen_request);
+                    screen_task::step(&tid, tool, call, receipt);
                 }
             }
             let mut note = format!("[PC tool results]\n{}", serde_json::to_string(&batch.results).unwrap_or_default());
@@ -1868,6 +1956,9 @@ pub async fn send(
     }
 
     added.shut();
+    if computer_run.acted() || (is_screen_turn && going.is_none()) {
+        screen_task::used(&tid, &screen_request);
+    }
     drop(computer_run);
     drop(turn_guard);
     computer::calm(&app);
@@ -2226,6 +2317,8 @@ mod loop_tests {
             obs: desktop::SomObservation {
                 image_data_url: "data:image/jpeg;base64,x".into(),
                 elements_table: String::new(),
+                words: Vec::new(),
+                closeup: None,
                 window_title: String::new(),
                 process: String::new(),
                 browser_url: String::new(),
@@ -2234,6 +2327,7 @@ mod loop_tests {
             },
             layout: String::new(),
             interrupted: false,
+            news: String::new(),
         };
         let messages = [
             ("added", added_message("make it blue", "open Paint")),
@@ -2248,8 +2342,6 @@ mod loop_tests {
             ("after_act_look", computer::look_message(&after_look_note(true, "click it"), &empty_look)),
             ("current_look", computer::look_message(&after_look_note(false, "check screen"), &empty_look)),
             ("final_check", computer::look_message(&final_check_note("write a list"), &empty_look)),
-            ("premature_open", premature_open_message("open olx.ba find my saved listings")),
-            ("stall_nudge", stall_nudge_message("open Notepad and write a list")),
         ];
         for (kind, msg) in messages {
             let hint = message_hint(&msg);
@@ -2338,7 +2430,9 @@ mod loop_tests {
     fn a_lost_model_still_tells_what_was_done() {
         let done = vec!["Opened Notepad".to_string(), "Opened Notepad".to_string()];
         assert_eq!(model_gone_reply(&done).matches("Opened Notepad").count(), 1);
-        assert!(!stuck_reply(&[]).contains("Done so far"));
+        assert!(!stuck_reply(&[]).contains("Last steps"));
+        let raw = vec!["[{\"place_id\":1}]".to_string(), "x".repeat(500)];
+        assert!(!stuck_reply(&raw).contains("Last steps"));
     }
 
     #[test]

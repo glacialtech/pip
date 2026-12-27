@@ -8,9 +8,12 @@
 use crate::desktop::{self, SomObservation};
 use crate::llm::{self, ToolCall, ToolTurn};
 use crate::loop_guard::{LoopGuard, Step};
-use crate::screen_watch::{After, Seen, Watch};
+use crate::places;
+use crate::screen_watch::{After, Looked, Seen, Watch};
 use crate::takeover::{self, Waited};
+use crate::timing::{self, Part};
 use crate::tools::{self, ExecBatchResult};
+use crate::trail::Trail;
 use futures_util::future::BoxFuture;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -28,12 +31,31 @@ const BIG_CHANGE: f32 = 0.04;
 /// Actions one answer may plan without looking at the screen in between.
 const MAX_BLIND: usize = 8;
 
+async fn timed<T>(part: Part, work: impl Future<Output = T>) -> T {
+    let since = std::time::Instant::now();
+    let done = work.await;
+    timing::add(part, since);
+    done
+}
+
 const STOPPED: &str = "Stopped by the user.";
-const INTERRUPTED: &str = "The user interrupted; re-check the screen before acting.";
+const INTERRUPTED: &str = "The user interrupted; re-check the screen before acting. The step that was running may have happened in part, so see what is there before you do it again.";
+/// How long menus and previews take to open again.
+const HOVER_OPENS: Duration = Duration::from_millis(350);
 const STILL_BUSY: &str = "The user kept using the computer, so the run ended.";
 const CHANGED: &str = "Not run: the screen changed after an earlier call of this answer, so this id or position may belong to something else now. Use the new look at the screen.";
+const OUTDATED: &str = "Not run: this part of the screen changed after your screenshot, so the position may be something else now. Use the new look at the screen.";
+/// So often in a row a position may be refused before its place counts as one
+/// that changes all the time, such as a video.
+const OUTDATED_MAX: u8 = 2;
+const NO_CLOSEUP: &str = "Not run: `closeup` needs x and y from 0 to 1 in the close-up of the newest look, and it has none. Use positions on the whole screen.";
 const RENUMBERED: &str = "Not run: the controls got new numbers after an earlier call of this answer. Use the ids from the new look at the screen.";
 const OTHER_RUN: &str = "Not run: something else used the screen since you last looked, so the id, position or focus may be wrong. Look at the screen again.";
+const STILL_MOVING: &str = "\nThe screen was still changing when this picture was taken. If something is loading, `wait` and look again before you rely on it.";
+const OTHER_MONITOR: &str = "\nTHE WINDOW IN FRONT IS ON ANOTHER MONITOR and not in this picture, so positions cannot reach it. Bring it here with `key` \"win+shift+left\", then look.";
+/// How often a word is looked for before the call gives up.
+const PLACE_TRIES: usize = 3;
+const NO_OFFSET: &str = "Not run: `dx` and `dy` are parts of the screen from -1 to 1, and a drag needs its start as fromX and fromY from 0 to 1 or none at all.";
 const PAUSED_LABEL: &str = "you are using the computer";
 const FAILED_BEFORE: &str = "Not run: an earlier call of this answer did not go through. Check its result first.";
 const FOCUS_UNKNOWN: &str = "Not run: an earlier call of this answer was left out, so the focus may be somewhere else. Look at the screen first.";
@@ -90,6 +112,7 @@ async fn take_screen<'a>(screen: &'a tokio::sync::Mutex<()>, chats: &'a AtomicUs
 pub fn calm(app: &AppHandle) {
     if !ACTIVE.lock().values().any(|stop| !stop.load(Ordering::Relaxed)) {
         crate::windows::set_control_border(app, false, "", "");
+        crate::pointer::let_go(true);
     }
 }
 
@@ -121,6 +144,13 @@ fn has(args: &Value, keys: &[&str]) -> bool {
     keys.iter().any(|k| args.get(k).map(|v| !v.is_null()).unwrap_or(false))
 }
 
+/// Whether a call opens an app or site that the user did not name.
+fn leaves_unasked(request: &str, tool: &str, args: &Value) -> bool {
+    let opens = tool == "open" || (tool == "browser" && matches!(args["action"].as_str(), Some("open" | "navigate")));
+    let target = ["target", "url", "app", "path"].iter().find_map(|k| args.get(k).and_then(Value::as_str));
+    opens && target.is_some_and(|t| !crate::screen_task::clearly_asked(request, t))
+}
+
 fn uses_id(tool: &str, args: &Value) -> bool {
     match tool {
         "click" | "move" | "type" | "scroll" => has(args, &["id", "element", "elementId"]),
@@ -131,6 +161,10 @@ fn uses_id(tool: &str, args: &Value) -> bool {
 
 /// Calls that only make sense on the screen the model saw when it wrote them.
 fn uses_position(tool: &str, args: &Value) -> bool {
+    // Looked up when it runs, so an older screenshot does not matter.
+    if places::is_live(tool, args) {
+        return false;
+    }
     match tool {
         "click" | "move" | "drag" => true,
         "type" => uses_id(tool, args),
@@ -142,7 +176,7 @@ fn uses_position(tool: &str, args: &Value) -> bool {
 /// Calls that go to whatever has the keyboard or the pointer.
 fn uses_focus(tool: &str, args: &Value) -> bool {
     match tool {
-        "type" | "scroll" => !uses_position(tool, args),
+        "type" | "scroll" => !uses_position(tool, args) && !places::is_live(tool, args),
         "key" => true,
         "rewrite" => touches(tool, args),
         _ => false,
@@ -163,6 +197,61 @@ fn is_click(tool: &str) -> bool {
     matches!(tool, "click" | "ui_click" | "click_text")
 }
 
+/// A call with x and y in the close-up, as a call with x and y on the screen.
+fn on_screen(call: &Value, closeup: Option<[f64; 4]>) -> Result<Value, &'static str> {
+    let mut call = call.clone();
+    let Some(args) = call.as_object_mut() else { return Ok(call) };
+    if args.remove("closeup") != Some(json!(true)) {
+        return Ok(call);
+    }
+    let Some([left, top, width, height]) = closeup else { return Err(NO_CLOSEUP) };
+    for (axis, from, size) in [("x", left, width), ("y", top, height)] {
+        let at = args.get(axis).and_then(Value::as_f64).filter(|v| (0.0..=1.0).contains(v)).ok_or(NO_CLOSEUP)?;
+        args.insert(axis.into(), json!(from + at * size));
+    }
+    Ok(call)
+}
+
+/// A move or drag by an offset, as one with places on the screen. The pointer flies
+/// ahead of the action, so the offset has to be worked out before that.
+fn from_offset(mut call: Value, tool: &str, pointer: (f64, f64)) -> Result<Value, &'static str> {
+    if !matches!(tool, "move" | "drag") || !has(&call, &["dx", "dy"]) {
+        return Ok(call);
+    }
+    let Some(args) = call.as_object_mut() else { return Ok(call) };
+    let mut offset = |key: &str| match args.remove(key).filter(|v| !v.is_null()) {
+        None => Ok(0.0),
+        Some(v) => v.as_f64().filter(|v| (-1.0..=1.0).contains(v)).ok_or(NO_OFFSET),
+    };
+    let (dx, dy) = (offset("dx")?, offset("dy")?);
+    // A place that is given in full wins.
+    if has(&call, &["id", "x", "y", "toX", "toY", "toId", "path"]) {
+        return Ok(call);
+    }
+    if tool == "move" {
+        call["x"] = json!((pointer.0 + dx).clamp(0.0, 1.0));
+        call["y"] = json!((pointer.1 + dy).clamp(0.0, 1.0));
+        return Ok(call);
+    }
+    if has(&call, &["fromId"]) {
+        return Err(NO_OFFSET);
+    }
+    for (from, to, middle, by) in [("fromX", "toX", pointer.0, dx), ("fromY", "toY", pointer.1, dy)] {
+        let start = match call.get(from).filter(|v| !v.is_null()) {
+            None => middle,
+            Some(v) => v.as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or(NO_OFFSET)?,
+        };
+        call[from] = json!(start);
+        call[to] = json!((start + by).clamp(0.0, 1.0));
+    }
+    Ok(call)
+}
+
+/// Calls that press somewhere, so something should happen.
+fn presses(tool: &str) -> bool {
+    is_click(tool) || tool == "drag"
+}
+
 fn reaction(tool: &str) -> After {
     match tool {
         "open" | "navigate" | "focus" | "discord" => After::Page,
@@ -178,6 +267,9 @@ fn is_text_role(role: &str) -> bool {
 /// Whether a click went into a text field, where a blinking caret is all there
 /// is to see.
 async fn went_into_text(tool: &str, args: &Value) -> bool {
+    if tool == "drag" {
+        return false;
+    }
     let by_name = tool != "click";
     let args = args.clone();
     tokio::task::spawn_blocking(move || {
@@ -350,7 +442,12 @@ pub struct Look {
     pub layout: String,
     /// The user took over since the look before this one.
     pub interrupted: bool,
+    /// What is new, where the last click went, and whether the run goes in circles.
+    pub news: String,
 }
+
+/// So often may a step lead back to the same screen before the run ends.
+const CIRCLES_MAX: usize = 6;
 
 pub struct Run {
     id: u64,
@@ -362,10 +459,28 @@ pub struct Run {
     other: LoopGuard,
     batch: Batch,
     held: Option<MutexGuard<'static, ()>>,
+    /// The words of the user, to tell whether they named what is opened.
+    request: Option<String>,
     /// The last action that changed something, when more calls could still have
     /// followed it. It gets the full wait before the screen is looked at.
     unsettled: Option<(Watch, After)>,
-    /// Clicks that did nothing visible. The same one goes out with the mouse next.
+    /// The screen of the last look.
+    seen: Option<Looked>,
+    /// The last action worked and changed something.
+    smooth: bool,
+    /// The wait after the last action ended before the screen came to rest.
+    moving: bool,
+    /// No action of this run came after that look.
+    fresh: bool,
+    /// How many positions in a row were refused because of it.
+    outdated: u8,
+    /// What the steps of this run led to, to notice going round in circles.
+    trail: Trail,
+    /// The part of the screen in the close-up of the last look.
+    closeup: Option<[f64; 4]>,
+    /// The last action went to a bare position, which may need correcting.
+    aimed: bool,
+    /// Clicks and drags that did nothing visible. The same one goes out with the mouse next.
     quiet: Vec<(String, Value)>,
     /// `takeover::count()` at the last look or first action.
     taken: u64,
@@ -405,7 +520,16 @@ impl Run {
             other: LoopGuard::default(),
             batch: Batch::default(),
             held: None,
+            request: None,
             unsettled: None,
+            seen: None,
+            smooth: false,
+            moving: false,
+            fresh: false,
+            outdated: 0,
+            trail: Trail::default(),
+            closeup: None,
+            aimed: false,
             quiet: Vec::new(),
             taken: takeover::count(),
             seen_uses: USES.load(Ordering::SeqCst),
@@ -424,6 +548,23 @@ impl Run {
 
     pub fn ended(&self) -> Option<&End> {
         self.end.as_ref()
+    }
+
+    /// Keeps the run in the window in front: something that these words do not
+    /// name is opened only on the second try.
+    pub fn stay_in_front(&mut self, request: &str) {
+        self.request = Some(request.to_string());
+    }
+
+    /// Whether this run has used the mouse or keyboard.
+    pub fn acted(&self) -> bool {
+        self.acted
+    }
+
+    /// Whether the last step did what steps should do, so that the next one
+    /// needs no long thinking.
+    pub fn goes_well(&self) -> bool {
+        self.acted && self.smooth
     }
 
     /// Whether the screen has to be looked at before the model goes on.
@@ -476,9 +617,25 @@ impl Run {
             return Done::only(receipt);
         }
         let tool = name_of(call);
+        let placed = match on_screen(call, self.closeup).and_then(|call| from_offset(call, &tool, desktop::pointer_fraction())) {
+            Ok(placed) => placed,
+            Err(reason) => {
+                self.wants_look = true;
+                self.batch.halt = Some(Halt::Failed);
+                return Done::only(skipped(&tool, reason));
+            }
+        };
+        let mut call = &placed;
         if call.get("_raw").is_some() {
             self.batch.halt = Some(Halt::Failed);
             return Done::only(skipped(&tool, UNREADABLE));
+        }
+        if self.request.take_if(|request| leaves_unasked(request, &tool, call)).is_some() {
+            crate::debug_log::push("info", "computer", "held an app or site back that the user did not name");
+            self.wants_look = true;
+            let receipt = self.batch.leave_out(&tool, call, crate::screen_task::LOOK_IN_FRONT);
+            self.batch.halt = Some(Halt::Failed);
+            return Done::only(receipt);
         }
         let touch = touches(&tool, call);
         let screen = needs_screen(&tool, call);
@@ -502,8 +659,33 @@ impl Run {
             return Done::only(self.batch.leave_out(&tool, call, OTHER_RUN));
         }
 
+        let live = places::is_live(&tool, call);
+        let mut found_at = None;
+        let looked_up;
+        if live {
+            // What the steps before set in motion has to come to rest first.
+            self.rest().await;
+            self.smooth = false;
+            match self.place(call).await {
+                Ok((placed, note)) => {
+                    looked_up = placed;
+                    call = &looked_up;
+                    found_at = Some(note);
+                }
+                Err(reason) => {
+                    self.wants_look = true;
+                    let receipt = self.batch.leave_out(&tool, call, &format!("Not run: {reason}"));
+                    self.batch.halt = Some(Halt::Failed);
+                    return Done::only(receipt);
+                }
+            }
+        }
+
         let mut hint = None;
         if touch {
+            // Every way out before the action has worked is a step that did not.
+            self.smooth = false;
+            self.aimed = matches!(tool.as_str(), "click" | "move" | "scroll") && uses_position(&tool, call) && !uses_id(&tool, call);
             match self.guard.check(&tool, call) {
                 Step::Go => {}
                 Step::Warn(note) => hint = Some(note),
@@ -523,14 +705,14 @@ impl Run {
         }
 
         let mut args = call.clone();
-        if is_click(&tool) && self.quiet.contains(&(tool.clone(), without_reason(call))) {
+        if presses(&tool) && self.quiet.contains(&(tool.clone(), without_reason(call))) {
             args["mouse"] = json!(true);
         }
 
         if touch {
             self.unsettled = None;
         }
-        let mut watch = if touch && tool != "desktop_step" { Some(Watch::start().await) } else { None };
+        let mut watch = if touch && tool != "desktop_step" { Some(timed(Part::Before, Watch::start()).await) } else { None };
         // Sampling the screen takes a moment, and the user may have used it.
         if self.stopped() {
             self.end = Some(End::Cancelled);
@@ -539,6 +721,18 @@ impl Run {
         if touch && should_give_way(self.acted, self.taken, takeover::count()) {
             drop(watch);
             return Done::only(self.stepped_back(app, &tool, call).await);
+        }
+        if let Some(watch) = &watch {
+            if live {
+                self.fresh = false;
+            } else if self.is_outdated(watch, &tool, call).await {
+                self.wants_look = true;
+                // It was not tried, so the same step again is no repeat.
+                self.guard.screen_changed();
+                let receipt = self.batch.leave_out(&tool, call, OUTDATED);
+                self.batch.halt = Some(Halt::Failed);
+                return Done::only(receipt);
+            }
         }
         let taken = takeover::count();
         if touch {
@@ -551,6 +745,11 @@ impl Run {
             self.batch.actions += 1;
             self.wants_look = true;
         }
+        if touch {
+            timing::act();
+            self.trail.step(&tool, call);
+            self.moving = false;
+        }
         let out = tools::execute_calls(app, std::slice::from_ref(&args), thread_id, task_id).await;
         if screen {
             self.used_screen();
@@ -559,6 +758,9 @@ impl Run {
             .unwrap_or_else(|| tools::tool_failure(&tool, "The call gave no result.".into()));
         if let Some(note) = hint {
             receipt["repeatHint"] = json!(note);
+        }
+        if let Some(note) = found_at {
+            receipt["place"] = json!(note);
         }
         self.batch.note(&tool, call, &receipt);
         let ok = receipt.get("ok").and_then(Value::as_bool) == Some(true);
@@ -571,6 +773,10 @@ impl Run {
             self.looked = true;
             self.stale = false;
             self.wants_look = false;
+        } else if ok && tool == "wait" {
+            // Waiting is for seeing what came of it.
+            self.wants_look |= self.acted || self.looked;
+            self.moving = false;
         } else if ok && looks(&tool) {
             self.looked = true;
         } else if ok && !self.stopped() {
@@ -578,11 +784,12 @@ impl Run {
                 let after = reaction(&tool);
                 let is_last = last();
                 let (seen, cut_short) = self.settle(&mut watch, after, is_last).await;
+                self.smooth = seen.changed;
                 receipt["screenReaction"] = json!({ "changed": seen.changed, "share": seen.share,
                     "waitedMs": seen.waited_ms, "settled": seen.settled });
                 // A wait that the user cut short says nothing about the action.
-                if !seen.changed && !cut_short && (is_click(&tool) || tool == "key") {
-                    if is_click(&tool) && !self.quiet.contains(&(tool.clone(), without_reason(call))) {
+                if !seen.changed && !cut_short && (presses(&tool) || tool == "key") {
+                    if presses(&tool) && !self.quiet.contains(&(tool.clone(), without_reason(call))) {
                         self.quiet.push((tool.clone(), without_reason(call)));
                     }
                     if tool == "key" || !went_into_text(&tool, call).await {
@@ -633,13 +840,29 @@ impl Run {
                 break;
             }
         }
+        // The user's hand ended the hover, so what was open under it may be closed.
+        let slipped = tokio::task::spawn_blocking(|| {
+            let slipped = crate::pointer::slipped();
+            if slipped {
+                crate::pointer::hover_again();
+            }
+            slipped
+        });
+        if slipped.await.unwrap_or(false) {
+            tokio::time::sleep(HOVER_OPENS).await;
+        }
         // Read first, so that input during the capture still counts as new.
         let taken = takeover::count();
+        let on_top = app.clone();
         let app = app.clone();
+        let closeup = self.acted && self.aimed;
         let look = tokio::task::spawn_blocking(move || {
-            let obs = desktop::capture_som_observation(Some(&app)).ok()?;
+            let hidden = desktop::PipHidden::new();
+            let obs = desktop::capture_som_observation(Some(&app), closeup).ok()?;
+            let seen = Looked::now();
+            drop(hidden);
             let layout = if with_layout { desktop::ui_layout_summary() } else { String::new() };
-            Some((obs, layout))
+            Some((obs, layout, seen, crate::screen_watch::front_is_in_picture()))
         })
         .await
         .ok()
@@ -648,11 +871,25 @@ impl Run {
         self.held = None;
         self.wants_look = false;
         let interrupted = std::mem::take(&mut self.interrupted);
-        let (obs, layout) = look?;
+        crate::windows::keep_overlay_on_top(&on_top);
+        let (obs, layout, seen, in_picture) = look?;
+        self.seen = seen.map(|new| new.after(self.seen.as_ref()));
+        self.closeup = obs.closeup.as_ref().map(|c| c.area);
+        self.fresh = true;
         self.taken = taken;
         self.looked = true;
         self.stale = false;
-        Some(Look { obs, layout, interrupted })
+        let mut news = self.trail.look(&obs.words);
+        if std::mem::take(&mut self.moving) {
+            news.push_str(STILL_MOVING);
+        }
+        if !in_picture {
+            news.push_str(OTHER_MONITOR);
+        }
+        if self.trail.rounds() >= CIRCLES_MAX {
+            self.end = Some(End::Stuck("The same steps led back to the same screen again and again.".into()));
+        }
+        Some(Look { obs, layout, interrupted, news })
     }
 
     /// Ends a batch that needs no look.
@@ -663,6 +900,27 @@ impl Run {
     async fn release_screen(&mut self) {
         self.rest().await;
         self.held = None;
+    }
+
+    /// Reads the screen for the words a call names its place by. Labels often come a
+    /// moment after the picture, so a word that is missing is looked for again.
+    async fn place(&self, call: &Value) -> Result<(Value, String), String> {
+        let taken = takeover::count();
+        let mut tries = 0;
+        loop {
+            let asked = call.clone();
+            let placed = tokio::task::spawn_blocking(move || {
+                let words = desktop::words_now();
+                places::resolve(&asked, &words, desktop::screen_size(), desktop::pointer_fraction())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            tries += 1;
+            if placed.is_ok() || tries == PLACE_TRIES || self.stopped() || takeover::count() != taken {
+                return placed;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     async fn rest(&mut self) {
@@ -678,13 +936,45 @@ impl Run {
         let cancelled = self.cancelled.clone();
         let taken = self.taken;
         let stop = move || cancelled.load(Ordering::Relaxed) || takeover::count() != taken;
-        let seen = watch.settle(after, last, &stop).await;
+        let seen = timed(Part::Settle, watch.settle(after, last, &stop)).await;
         if seen.changed {
             self.guard.screen_changed();
             self.quiet.clear();
         }
         self.batch.note_change(after, &seen);
+        // Without a share the screen could not be watched, which says nothing.
+        self.moving = last && !seen.settled && seen.share > 0.0;
         (seen, stop())
+    }
+
+    /// Whether the place a call aims at changed by itself since the screenshot.
+    /// Controls with a number are found again, so only bare positions can be wrong.
+    async fn is_outdated(&mut self, watch: &Watch, tool: &str, call: &Value) -> bool {
+        let fresh = std::mem::take(&mut self.fresh);
+        let acts = is_click(tool) || matches!(tool, "drag" | "scroll");
+        if !acts || uses_id(tool, call) || !uses_position(tool, call) {
+            return false;
+        }
+        let slipped = tokio::task::spawn_blocking(crate::pointer::slipped).await.unwrap_or(false);
+        let Some(seen) = &mut self.seen else { return slipped };
+        // Scrolling a little beside the place does no harm, a click may. A drag
+        // that goes on where one just ended moves its own target.
+        let must_hit = is_click(tool) || tool == "drag" && fresh;
+        let spots = if must_hit { desktop::spots_of(tool, call) } else { Vec::new() };
+        let moved: Vec<(i32, i32)> = spots.into_iter().filter(|&at| watch.outdated(seen, at)).collect();
+        if moved.is_empty() && !slipped {
+            self.outdated = 0;
+            return false;
+        }
+        self.outdated += 1;
+        if self.outdated <= OUTDATED_MAX {
+            return true;
+        }
+        self.outdated = 0;
+        for at in moved {
+            seen.lively_at(at);
+        }
+        false
     }
 
     fn used_screen(&mut self) {
@@ -733,6 +1023,7 @@ impl Run {
             self.end = Some(End::Cancelled);
             return;
         }
+        crate::pointer::let_go(false);
         crate::windows::set_control_phase(app, "paused", PAUSED_LABEL);
         let cancelled = self.cancelled.clone();
         let waited = takeover::until_idle(&move || cancelled.load(Ordering::Relaxed)).await;
@@ -983,6 +1274,8 @@ pub fn answer_messages(turn: &ToolTurn, mut results: Vec<Option<String>>) -> Vec
 
 const LOOK_MARK: &str = "[Look at the screen]";
 const TABLE_MARK: &str = "[Interactive Elements on Screen (";
+const CLOSEUP: &str = "Close-up around your pointer. To hit something in it exactly, pass `closeup:true` and x and y as 0..1 fractions of this close-up.";
+const LAST_LOOK: &str = "[The look before the newest one, only to compare what changed. Its ids and positions no longer count.]";
 const OLD_LOOK: &str = "[An earlier look at the screen was here. Its ids and positions no longer count.]";
 const OLD_TABLE: &str = "[An earlier list of controls was here. Its ids no longer count.]";
 const OLD_IMAGE: &str = "[An earlier screenshot was here.]";
@@ -996,6 +1289,7 @@ pub fn look_text(intro: &str, look: &Look) -> String {
         text.push_str(&format!(" {}", INTERRUPTED));
     }
     text.push_str(&format!(" {}", intro));
+    text.push_str(&look.news);
     if !(obs.window_title.is_empty() && obs.process.is_empty()) {
         text.push_str(&format!(" Front window: \"{}\" ({}).", obs.window_title, obs.process));
     }
@@ -1020,10 +1314,15 @@ pub fn table_text(table: &str) -> String {
 }
 
 pub fn look_message(intro: &str, look: &Look) -> Value {
-    json!({ "role": "user", "content": [
-        { "type": "text", "text": look_text(intro, look) },
-        { "type": "image_url", "image_url": { "url": look.obs.image_data_url } }
-    ]})
+    let mut parts = vec![
+        json!({ "type": "text", "text": look_text(intro, look) }),
+        json!({ "type": "image_url", "image_url": { "url": look.obs.image_data_url } }),
+    ];
+    if let Some(closeup) = &look.obs.closeup {
+        parts.push(json!({ "type": "text", "text": CLOSEUP }));
+        parts.push(json!({ "type": "image_url", "image_url": { "url": closeup.image_data_url } }));
+    }
+    json!({ "role": "user", "content": parts })
 }
 
 fn is_image(part: &Value) -> bool {
@@ -1041,10 +1340,11 @@ fn cut_table(text: &mut String) {
     }
 }
 
-/// Keeps the newest screenshot and the newest list of controls. Older ones cost
-/// tokens and tempt the model to use ids that mean something else by now.
+/// Keeps the two newest screenshots, so the model can compare them, and the newest
+/// list of controls. Older ones cost tokens and tempt the model to use ids that
+/// mean something else by now.
 pub fn forget_old_looks(messages: &mut [Value]) {
-    let (mut image_seen, mut table_seen) = (false, false);
+    let (mut images_seen, mut table_seen) = (0, false);
     for message in messages.iter_mut().rev() {
         let role = message.get("role").and_then(Value::as_str).unwrap_or("");
         if role != "user" && role != "tool" {
@@ -1059,7 +1359,12 @@ pub fn forget_old_looks(messages: &mut [Value]) {
         let is_look = texts.iter().any(|t| t.starts_with(LOOK_MARK));
         let has_table = is_look || texts.iter().any(|t| t.contains(TABLE_MARK));
         if is_look && table_seen {
-            *content = json!(OLD_LOOK);
+            let picture = content.as_array().and_then(|parts| parts.iter().find(|p| is_image(p))).cloned();
+            *content = match picture.filter(|_| images_seen == 1) {
+                Some(picture) => json!([{ "type": "text", "text": LAST_LOOK }, picture]),
+                None => json!(OLD_LOOK),
+            };
+            images_seen += 1;
             continue;
         }
         if has_table && table_seen {
@@ -1078,11 +1383,11 @@ pub fn forget_old_looks(messages: &mut [Value]) {
         table_seen |= has_table;
         if let Value::Array(parts) = content {
             if parts.iter().any(is_image) {
-                if image_seen {
+                if images_seen > 1 {
                     parts.retain(|p| !is_image(p) && !p.get("text").and_then(Value::as_str).is_some_and(|t| t.starts_with("Frame ")));
                     parts.push(json!({ "type": "text", "text": OLD_IMAGE }));
                 }
-                image_seen = true;
+                images_seen += 1;
             }
         }
     }
@@ -1155,6 +1460,40 @@ pub fn last_request(messages: &[Value], end: &str) -> Vec<Value> {
         None => out.push(json!({ "role": "user", "content": ask })),
     }
     out
+}
+
+/// What the model says about its own work when it stops.
+#[derive(Debug, PartialEq)]
+pub enum Verdict<'t> {
+    /// Finished, with a better answer for the user if there is one.
+    Done(&'t str),
+    /// Only the user can go on, with the question if it was not asked yet.
+    Ask(&'t str),
+    Unfinished,
+}
+
+/// Asks for proof before a run may end. The answer starts with a fixed word, so
+/// it can be read in any language.
+pub fn check_note(request: &str) -> String {
+    format!(
+        "[System: Check before you stop. The user asked: \"{}\". Compare that with this newest screenshot and the results above, not with what you meant to do.\n\
+         - Something is missing, or not visible: make the next tool call now. A greyed-out button needs an earlier step first; find it and do it.\n\
+         - Everything is done and you can see it: answer with the word DONE. Your last message stays as the answer; add the right one after DONE only if it was wrong.\n\
+         - Only the user can go on (paying, deleting, sending, a password, a real choice): answer with the word ASK, and the question if you have not asked it yet.\n\
+         \"I cannot\" and \"please do it yourself\" are neither.]",
+        request
+    )
+}
+
+pub fn verdict(text: &str) -> Verdict<'_> {
+    let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let end = text.find(|c: char| !c.is_alphanumeric()).unwrap_or(text.len());
+    let rest = text[end..].trim_start_matches(|c: char| c.is_whitespace() || ".:*!,-\u{2013}\u{2014}]\"".contains(c)).trim_end();
+    match &text[..end] {
+        "DONE" => Verdict::Done(rest),
+        "ASK" => Verdict::Ask(rest),
+        _ => Verdict::Unfinished,
+    }
 }
 
 #[cfg(test)]
@@ -1462,14 +1801,17 @@ mod tests {
                 process: "app".into(),
                 browser_url: String::new(),
                 elements_table: table.into(),
+                words: Vec::new(),
+                closeup: None,
             },
             layout: String::new(),
             interrupted: false,
+            news: String::new(),
         }
     }
 
     #[test]
-    fn only_the_newest_look_stays_in_the_history() {
+    fn only_the_newest_looks_stay_in_the_history() {
         let mut convo = vec![
             json!({ "role": "system", "content": format!("Read {}x)", TABLE_MARK) }),
             json!({ "role": "user", "content": [
@@ -1485,7 +1827,7 @@ mod tests {
         assert_eq!(convo[1]["content"][0]["text"], format!("Click save\n{}", OLD_TABLE));
         assert_eq!(convo[1]["content"][1]["text"], OLD_IMAGE);
         assert_eq!(convo[2]["content"], format!("shot {}", OLD_TABLE));
-        assert_eq!(convo[3]["content"], OLD_LOOK);
+        assert_eq!(convo[3]["content"][0]["text"], LAST_LOOK);
         assert!(convo[4]["content"][0]["text"].as_str().unwrap().contains("#1 Two"));
         assert!(is_image(&convo[4]["content"][1]));
         let once = convo.clone();
@@ -1499,6 +1841,10 @@ mod tests {
             look_message("Now.", &look("One", "#1 One")),
             crate::game::image_message(&["zoomed".into()], "Zoom"),
         ];
+        forget_old_looks(&mut convo);
+        assert!(convo[0]["content"][0]["text"].as_str().unwrap().contains("#1 One"));
+        assert!(has_image(&convo[0]), "two pictures stay");
+        convo.push(crate::game::image_message(&["closer".into()], "Zoom"));
         forget_old_looks(&mut convo);
         assert!(convo[0]["content"][0]["text"].as_str().unwrap().contains("#1 One"));
         assert_eq!(convo[0]["content"][1]["text"], OLD_IMAGE);
@@ -1516,6 +1862,39 @@ mod tests {
         assert_eq!(roles, ["system", "user", "assistant", "user"]);
         assert!(plain.iter().all(|m| m["content"].is_string() && m.get("tool_calls").is_none()));
         assert!(plain[3]["content"].as_str().unwrap().contains("Nothing changes."));
+    }
+
+    #[test]
+    fn the_model_can_compare_two_looks() {
+        let mut convo: Vec<Value> = ["A", "B", "C"].iter().map(|n| look_message("Now.", &look(n, "#1 Go"))).collect();
+        forget_old_looks(&mut convo);
+        assert_eq!(convo[0]["content"], OLD_LOOK);
+        assert_eq!(convo[1]["content"][0]["text"], LAST_LOOK);
+        assert!(has_image(&convo[1]) && has_image(&convo[2]));
+        convo.push(look_message("Now.", &look("D", "#1 Go")));
+        forget_old_looks(&mut convo);
+        assert_eq!(convo.iter().filter(|m| has_image(m)).count(), 2);
+        assert_eq!(convo[2]["content"][0]["text"], LAST_LOOK);
+    }
+
+    #[test]
+    fn a_run_ends_only_on_a_clear_word() {
+        assert_eq!(verdict("DONE"), Verdict::Done(""));
+        assert_eq!(verdict("**DONE.** The file is saved."), Verdict::Done("The file is saved."));
+        assert_eq!(verdict("ASK: Which account?"), Verdict::Ask("Which account?"));
+        for text in ["", "The button is disabled, please press it yourself.", "Done!", "Dugme je sivo.", "ASKING"] {
+            assert_eq!(verdict(text), Verdict::Unfinished, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_an_unnamed_target_is_held_back() {
+        let ask = "open the map";
+        assert!(leaves_unasked(ask, "open", &json!({ "target": "Google Maps" })));
+        assert!(leaves_unasked(ask, "browser", &json!({ "action": "open", "url": "https://maps.google.com" })));
+        assert!(!leaves_unasked(ask, "browser", &json!({ "action": "tabs" })));
+        assert!(!leaves_unasked(ask, "click", &json!({ "x": 0.5, "y": 0.5 })));
+        assert!(!leaves_unasked("open youtube", "open", &json!({ "target": "YouTube" })));
     }
 
     #[test]
@@ -1617,5 +1996,31 @@ mod tests {
     #[test]
     fn paused_chip_label_does_not_repeat_paused() {
         assert!(!PAUSED_LABEL.to_lowercase().contains("paused"));
+    }
+
+    #[test]
+    fn an_offset_becomes_a_place() {
+        let at = (0.5, 0.4);
+        let go = |tool: &str, args: Value| from_offset(args, tool, at);
+        assert_eq!(go("move", json!({ "dx": 0.25 })), Ok(json!({ "x": 0.75, "y": 0.4 })));
+        assert_eq!(go("move", json!({ "dx": 0.9, "dy": -0.9 })), Ok(json!({ "x": 1.0, "y": 0.0 })));
+        assert_eq!(go("move", json!({ "x": 0.1, "y": 0.2, "dx": 0.25 })), Ok(json!({ "x": 0.1, "y": 0.2 })));
+        assert_eq!(go("drag", json!({ "dx": -0.25 })), Ok(json!({ "fromX": 0.5, "fromY": 0.4, "toX": 0.25, "toY": 0.4 })));
+        assert_eq!(go("drag", json!({ "fromX": 0.25, "fromY": 0.5, "dy": 0.25 })), Ok(json!({ "fromX": 0.25, "fromY": 0.5, "toX": 0.25, "toY": 0.75 })));
+        assert_eq!(go("click", json!({ "dx": 0.25 })), Ok(json!({ "dx": 0.25 })));
+        for bad in [json!({ "dx": 200 }), json!({ "dx": "left" }), json!({ "fromX": 300, "dx": 0.1 }), json!({ "fromId": 3, "dx": 0.1 })] {
+            assert_eq!(go("drag", bad), Err(NO_OFFSET));
+        }
+    }
+
+    #[test]
+    fn a_place_in_the_closeup_is_a_place_on_the_screen() {
+        let area = Some([0.5, 0.25, 0.25, 0.25]);
+        let placed = on_screen(&json!({ "tool": "click", "x": 0.5, "y": 1.0, "closeup": true }), area).unwrap();
+        assert_eq!(placed, json!({ "tool": "click", "x": 0.625, "y": 0.5 }));
+        let plain = json!({ "tool": "click", "x": 0.5, "y": 1.0 });
+        assert_eq!(on_screen(&plain, area).unwrap(), plain);
+        assert!(on_screen(&json!({ "tool": "click", "x": 0.5, "y": 0.5, "closeup": true }), None).is_err());
+        assert!(on_screen(&json!({ "tool": "click", "x": 700, "y": 0.5, "closeup": true }), area).is_err());
     }
 }

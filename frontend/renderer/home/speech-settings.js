@@ -14,7 +14,7 @@
       if (chips) {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'chip'; button.textContent = row.id;
         button.title = label || row.id; button.setAttribute('aria-pressed', String(input.value === row.id)); button.classList.toggle('on', input.value === row.id);
-        button.onclick = () => { input.value = row.id; input.dispatchEvent(new Event('input', { bubbles: true })); for (const item of chips.children) { item.classList.toggle('on', item === button); item.setAttribute('aria-pressed', String(item === button)); } };
+        button.onclick = () => { input.value = row.id; input.dispatchEvent(new Event('change', { bubbles: true })); for (const item of chips.children) { item.classList.toggle('on', item === button); item.setAttribute('aria-pressed', String(item === button)); } };
         chips.append(button);
       }
     }
@@ -22,11 +22,11 @@
   function bind(buttonId, kind, isVoice, listId, chipsId, statusId) {
     const button = el(buttonId); if (!button) return;
     button.onclick = async () => {
-      const status = el(statusId); button.disabled = true; button.textContent = 'Fetching…'; status.textContent = 'Fetching the available choices…';
+      const status = el(statusId); button.disabled = true; button.textContent = 'Fetching…'; status.textContent = 'Fetching available choices…';
       try {
         const rows = isVoice ? await api.listSpeechVoices(slot(kind)) : await api.listSpeechModels(kind, slot(kind));
         choices(rows, el(isVoice ? 'tts_voice' : kind + '_model'), listId, chipsId);
-        status.textContent = rows.length ? `Found ${rows.length} ${isVoice ? 'voices' : 'models'}. Pick one, then Save${isVoice ? ' and play a sample.' : '. The selected model downloads on first use.'}` : `This endpoint returned no ${isVoice ? 'voices' : 'models'}. Check the endpoint URL and API key, or type a ${isVoice ? 'voice' : 'model'} name.`;
+        status.textContent = rows.length ? `Found ${rows.length} ${isVoice ? 'voices' : 'models'}. Click one to select it.` : `This endpoint returned no ${isVoice ? 'voices' : 'models'}. Check the endpoint URL and API key, or type a name.`;
       } catch (error) { status.textContent = error.message || String(error); }
       finally { button.disabled = false; button.textContent = 'Fetch'; }
     };

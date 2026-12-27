@@ -39,16 +39,16 @@ macro_rules! p {
 pub static PROVIDERS: Lazy<Vec<Provider>> = Lazy::new(|| {
     vec![
         p!("local", "Ollama", "On your PC · no key", "#35c759", { keyless: true, base_url: "http://localhost:11434/v1", model: "qwen2.5vl:7b", vision_model: "qwen2.5vl:7b", models: &["qwen2.5vl:7b", "llama3.2", "qwen2.5:14b", "gemma3:12b", "deepseek-r1:8b"] }),
-        p!("anthropic", "Claude", "Anthropic", "#d97757", { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-4-5", key_hint: "sk-ant-…", models: &["claude-sonnet-4-5", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"] }),
-        p!("openai", "OpenAI", "GPT models", "#e8eaed", { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini", control_model: "gpt-4.1", key_hint: "sk-…", models: &["gpt-4o-mini", "gpt-4o", "gpt-4.1", "o4-mini"] }),
-        p!("deepseek", "DeepSeek", "Chat & reasoner", "#4c8dff", { no_vision: true, base_url: "https://api.deepseek.com/v1", model: "deepseek-chat", key_hint: "sk-…", models: &["deepseek-chat", "deepseek-reasoner"] }),
-        p!("kimi", "Kimi", "Moonshot AI", "#a78bfa", { base_url: "https://api.moonshot.ai/v1", model: "kimi-k2-0905-preview", vision_model: "moonshot-v1-8k-vision-preview", key_hint: "sk-…", models: &["kimi-k2-0905-preview", "kimi-k2-turbo-preview", "kimi-latest"] }),
-        p!("gemini", "Gemini", "Google", "#f9cc21", { base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", key_hint: "AIza…", models: &["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"] }),
-        p!("xai", "Grok", "xAI", "#c9ced6", { base_url: "https://api.x.ai/v1", model: "grok-3-mini", vision_model: "grok-2-vision-1212", key_hint: "xai-…", models: &["grok-3-mini", "grok-3", "grok-2-vision-1212"] }),
+        p!("anthropic", "Claude", "Anthropic", "#d97757", { kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-sonnet-5-6", key_hint: "sk-ant-…", models: &["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"] }),
+        p!("openai", "OpenAI", "GPT models", "#e8eaed", { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini", control_model: "gpt-6.1-terra", key_hint: "sk-…", models: &["gpt-6.1-terra", "gpt-6.2-sol", "gpt-4.1", "gpt-4o", "gpt-4o-mini"] }),
+        p!("deepseek", "DeepSeek", "Chat & reasoner", "#4c8dff", { no_vision: true, base_url: "https://api.deepseek.com/v1", model: "deepseek-flash", key_hint: "sk-…", models: &["deepseek-flash", "deepseek-v4-pro"] }),
+        p!("kimi", "Kimi", "Moonshot AI", "#a78bfa", { base_url: "https://api.moonshot.ai/v1", model: "kimi-k3.1-pro", vision_model: "kimi-k3.1-pro", key_hint: "sk-…", models: &["kimi-k3.1-pro", "kimi-k3"] }),
+        p!("gemini", "Gemini", "Google", "#f9cc21", { base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.8-flash", key_hint: "AIza…", models: &["gemini-3.8-flash", "gemini-pro-latest", "gemini-3.5-flash-lite"] }),
+        p!("xai", "Grok", "xAI", "#c9ced6", { base_url: "https://api.x.ai/v1", model: "grok-4.5", vision_model: "grok-4.5", key_hint: "xai-…", models: &["grok-4.5"] }),
         p!("qwen", "Qwen", "Alibaba Cloud", "#7c6cff", { base_url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", vision_model: "qwen-vl-max", key_hint: "sk-…", models: &["qwen-plus", "qwen-max", "qwen-turbo", "qwen-vl-max"] }),
         p!("mistral", "Mistral", "Le Chat models", "#ff8a3d", { base_url: "https://api.mistral.ai/v1", model: "mistral-large-latest", vision_model: "pixtral-large-latest", key_hint: "…", models: &["mistral-large-latest", "mistral-medium-latest", "pixtral-large-latest"] }),
-        p!("groq", "Groq", "Very fast inference", "#f55036", { no_vision: true, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", key_hint: "gsk_…", models: &["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"] }),
-        p!("openrouter", "OpenRouter", "Hundreds of models", "#38ab36", { base_url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key_hint: "sk-or-…", models: &["openrouter/auto", "deepseek/deepseek-chat", "moonshotai/kimi-k2"] }),
+        p!("groq", "Groq", "Very fast inference", "#f55036", { no_vision: true, base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", key_hint: "gsk_…", models: &["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"] }),
+        p!("openrouter", "OpenRouter", "Hundreds of models", "#38ab36", { base_url: "https://openrouter.ai/api/v1", model: "openrouter/auto", key_hint: "sk-or-…", models: &["openrouter/auto", "deepseek/deepseek-v4.1-flash", "moonshotai/kimi-k3.1-pro"] }),
         p!("custom", "Custom", "Any OpenAI-compatible API", "#8a93a6", { key_optional: true, key_hint: "(optional)" }),
     ]
 });
@@ -157,53 +157,146 @@ pub fn is_provider_cooling_down(id: &str) -> bool {
     false
 }
 
+/// Whether a model takes pictures, as far as its name tells. An unknown name of a
+/// provider that hosts all kinds of models counts as blind.
+fn sees(provider: &str, model: &str) -> bool {
+    static BLIND: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"gpt-oss|gpt-3\.5|o1-mini|o3-mini|deepseek|llama-?3|grok-(?:2|3)|kimi-k2(?:-|$)|moonshot-v1|qwen|mixtral|codestral|(?:^|/)phi").unwrap()
+    });
+    static SEEING: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"vision|vl(?:\b|[-:0-9])|deepseek-flash|llama-?4|llava|gemma-?[34]|minicpm-v|pixtral").unwrap()
+    });
+    let model = model.to_ascii_lowercase();
+    if model.is_empty() {
+        return false;
+    }
+    let mixed = provider == "local" || by_id(provider).is_some_and(|p| p.no_vision);
+    SEEING.is_match(&model) || (!mixed && !BLIND.is_match(&model))
+}
+
+/// The model of a provider that looks at pictures: the one the user set for that,
+/// else the chosen model if it sees, else the provider's own. A weaker model set
+/// for pictures only helps out a blind one, it never replaces one that sees better.
 pub fn vision_model_for(cfg: &Value, id: &str, current: &str) -> Result<String, String> {
-    let p = by_id(id);
-    let configured = cfg
-        .pointer(&format!("/api/{}/visionModel", id))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty());
-    let is_text_only = |m: &str| -> bool {
-        let low = m.to_ascii_lowercase();
-        low.starts_with("openai/gpt-oss")
-            || low.starts_with("deepseek-chat")
-            || low.starts_with("deepseek-reasoner")
-            || low.starts_with("llama-3.1-")
-            || low.starts_with("llama-3.3-")
-            || low.starts_with("grok-3-mini")
-            || (low.starts_with("qwen/qwen3") && !low.contains("vl"))
+    let slot = |key: &str| cfg.pointer(&format!("/api/{}/{}", id, key)).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    let own = by_id(id).map(|p| p.vision_model).unwrap_or("");
+    let set = slot("visionModel");
+    // The settings store the provider's own model too, so that one is no choice.
+    let chosen = if set == own { "" } else { set };
+    let mixed = id == "local";
+    let current = if current.trim().is_empty() {
+        Some(slot("model")).filter(|m| !m.is_empty()).or(by_id(id).map(|p| p.model)).unwrap_or("")
+    } else {
+        current
     };
-    if let Some(model) = configured {
-        let norm = normalize_model_id(id, model);
-        if !is_text_only(&norm) && !(id == "deepseek" && !norm.to_ascii_lowercase().contains("vl")) {
-            return Ok(norm);
+    if mixed && !chosen.is_empty() {
+        return Ok(normalize_model_id(id, chosen));
+    }
+    let weaker = sees(id, current) && eye_strength(chosen) < eye_strength(current);
+    let order = if weaker { [current, chosen, own] } else { [chosen, current, own] };
+    order
+        .into_iter()
+        .map(|m| normalize_model_id(id, m))
+        .find(|m| sees(id, m))
+        .ok_or_else(|| "This provider cannot read screenshots with this model. Select a vision model in Settings → Model → Screen vision.".to_string())
+}
+
+/// Whether a model reasons on its own before it answers, as far as its name tells.
+pub fn thinks(provider: &str, model: &str) -> bool {
+    static PLAIN: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"gpt-[34]|chat-latest|llama|gemma|mistral|pixtral|llava|minicpm|moonshot|-vl|2\.5vl|grok-2|gemini-[12]\.0").unwrap()
+    });
+    let model = if model.is_empty() { by_id(provider).map(|p| p.model).unwrap_or("") } else { model };
+    !PLAIN.is_match(&model.to_ascii_lowercase()) && !crate::llm::cannot_think(model)
+}
+
+fn is_small(model: &str) -> bool {
+    static SMALL: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"\b(?:nano|mini|lite|flash|haiku|small|tiny|luna|turbo|highspeed|\d{1,2}b|8k)\b").unwrap()
+    });
+    SMALL.is_match(&model.to_ascii_lowercase())
+}
+
+/// How well a model probably reads a screen, from what its name says about its
+/// family, size and generation. Only the order counts.
+fn eye_strength(model: &str) -> f64 {
+    static LARGE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:opus|fable|pro|max|large|ultra)\b").unwrap());
+    static GENERATION: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d{1,2})(?:[.-](\d{1,2})(?:\D|$))?").unwrap());
+    let model = model.to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|n| model.contains(n));
+    let family = if has(&["gpt-4", "gpt-3"]) {
+        // From before models learned to work on a screen.
+        15.0
+    } else if has(&["claude", "gpt-", "gemini"]) {
+        30.0
+    } else if has(&["grok", "kimi", "qwen"]) {
+        20.0
+    } else if has(&["pixtral", "mistral", "llama", "gemma", "moonshot"]) {
+        10.0
+    } else {
+        0.0
+    };
+    let size = if is_small(&model) { 0.0 } else if LARGE.is_match(&model) { 30.0 } else { 22.0 };
+    let generation = GENERATION
+        .captures(&model)
+        .map(|c| {
+            let part = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<f64>().ok()).unwrap_or(0.0);
+            (part(1) + part(2).min(9.0) / 10.0).min(9.0)
+        })
+        .unwrap_or(0.0);
+    family + size + generation * 2.0
+}
+
+/// Tells the user that accounts failed and who works instead. Every account is
+/// named once, until it works again. Errors that pass by themselves say nothing.
+pub fn switch_notice(cfg: &Value, failed: &[(String, String)], now: &str, model: &str, pictures: bool) -> Option<String> {
+    static TOLD: Lazy<Mutex<std::collections::HashSet<String>>> = Lazy::new(Default::default);
+    let name = |id: &str| by_id(id).map(|p| p.name.to_string()).unwrap_or_else(|| id.to_string());
+    let mut told = TOLD.lock();
+    told.remove(now);
+    let news: Vec<String> = failed
+        .iter()
+        .filter_map(|(id, error)| Some((id, lasting_problem(error)?)))
+        .filter(|(id, _)| id.as_str() != now && told.insert(id.to_string()))
+        .map(|(id, problem)| format!("{} {}", name(id), problem))
+        .collect();
+    if news.is_empty() {
+        return None;
+    }
+    let model = if pictures { vision_model_for(cfg, now, model).unwrap_or_else(|_| model.to_string()) } else { model.to_string() };
+    let small = if pictures && is_small(&model) { " That is a small model, so expect mistakes on the screen." } else { "" };
+    let used = if model.is_empty() { name(now) } else { format!("{} ({})", name(now), model) };
+    Some(format!("{}. I'm using {} instead.{}", news.join(", "), used, small))
+}
+
+/// What is wrong with an account, if only the user can mend it.
+fn lasting_problem(error: &str) -> Option<&'static str> {
+    let error = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| error.contains(w));
+    if has(&["out of credits"]) {
+        Some("has no credit left")
+    } else if has(&["rejected your api key"]) {
+        Some("rejected the API key")
+    } else if has(&["model_not_found", "does not exist", "no longer available", "returned 404"]) {
+        Some("no longer has the chosen model")
+    } else {
+        None
+    }
+}
+
+/// The providers of a request with pictures, the best eyes first. The first of
+/// the list is the one in use: it stays first when it sees, unless pip picks the
+/// models itself.
+pub fn order_for_pictures(cfg: &Value, mut list: Vec<(String, Option<String>)>) -> Vec<(String, Option<String>)> {
+    let in_use = list.first().map(|(id, _)| id.clone()).filter(|_| !is_dynamic_mode(cfg));
+    let rank = |(id, model): &(String, Option<String>)| -> f64 {
+        match vision_model_for(cfg, id, model.as_deref().unwrap_or("")) {
+            Err(_) => 1000.0,
+            Ok(_) if in_use.as_deref() == Some(id) => -1000.0,
+            Ok(eyes) => (if is_provider_cooling_down(id) { 500.0 } else { 0.0 }) - eye_strength(&eyes),
         }
-    }
-    if p.as_ref().map(|p| p.no_vision).unwrap_or(false) {
-        return Err("This provider cannot read screenshots. Select a vision model in Settings → Model → Screen vision before asking Pip to understand a game.".into());
-    }
-    let model = p.as_ref().map(|p| p.vision_model).filter(|m| !m.is_empty()).unwrap_or(current);
-    let norm = normalize_model_id(id, model);
-    if is_text_only(&norm) {
-        return Err("This provider cannot read screenshots with a text-only model. Select a vision model in Settings → Model → Screen vision.".into());
-    }
-    Ok(norm)
-}
-
-/// What a request with pictures is for. It decides which model looks at them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Need {
-    /// Finding and pressing things on the screen.
-    Screen,
-    /// Telling from a street view where in the world it is.
-    Places,
-}
-
-/// The providers of a request with pictures, the best eyes first. A model of
-/// None stands for the provider's own choice.
-pub fn order_for_pictures(cfg: &Value, mut list: Vec<(String, Option<String>)>, _need: Need) -> Vec<(String, Option<String>)> {
-    list.sort_by_key(|(id, model)| vision_model_for(cfg, id, model.as_deref().unwrap_or("")).is_err());
+    };
+    list.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
     list
 }
 
@@ -308,7 +401,6 @@ static MEDIUM: Lazy<Vec<Pat>> = Lazy::new(|| pats(&[
 ]));
 
 pub fn is_computer_use_task(text: &str) -> bool {
-    if crate::geo::is_place_game(text) { return true; }
     static CU_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
             r"(?i)(?:\b(?:open|launch|go\s+to|visit|navigate|browse|switch\s+to|focus)\b[\s\S]{1,80}\b(?:and|then|find|check|look|search|click|saved|listings?|bookmarks?|favorites?|profile|account|orders?|cart|messages?|inbox|notifications?|settings|tab|menu|button|type|write|fill|play|download)\b)|(?:\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}\b[\s\S]{0,60}\b(?:find|saved|listings?|check|click|login|sign\s+in|profile|account|search|open)\b)|(?:\b(?:check|find|show|read|view|saved|listings?|bookmarks?|favorites?|profile|account|orders?|cart|login|sign\s+in)\b[\s\S]{1,70}\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}\b)|(?:\b(?:click|double[- ]click|right[- ]click|hover|drag|scroll)\b[\s\S]{1,40}\b(?:on|the|button|icon|link|menu|tab|field|bar|screen)\b)"
@@ -464,8 +556,17 @@ pub fn rank_providers_for_tier(cfg: &Value, tier: &str, exclude: &[String]) -> V
 }
 
 pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
-    let complexity = evaluate_task_complexity(text, "", 0);
-    let cu_task = is_computer_use_task(text);
+    select_provider(cfg, text, false)
+}
+
+/// `on_screen` says that this goes on with a task on the screen. Its words say
+/// little then, so they do not decide.
+pub fn select_provider(cfg: &Value, text: &str, on_screen: bool) -> Value {
+    let mut complexity = evaluate_task_complexity(text, "", 0);
+    let cu_task = on_screen || is_computer_use_task(text);
+    if on_screen {
+        complexity.tier = "hard".into();
+    }
     let dynamic = is_dynamic_mode(cfg);
     let mut ranked = rank_providers_for_tier(cfg, &complexity.tier, &[]);
     if cu_task && ranked.len() > 1 {
@@ -527,7 +628,18 @@ pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
         out["tier"] = json!(complexity.tier);
         out["score"] = json!(complexity.score);
         out["reason"] = json!(complexity.reason);
-        let fallbacks: Vec<Value> = ranked.iter().filter(|p| p.get("id").and_then(|v| v.as_str()) != Some(id.as_str())).cloned().collect();
+        let fallbacks: Vec<Value> = ranked
+            .iter()
+            .filter(|p| p.get("id").and_then(|v| v.as_str()) != Some(id.as_str()))
+            .cloned()
+            .map(|mut p| {
+                // Whoever takes over works on the screen too.
+                if let Some(m) = pick_control_override(&p).filter(|m| !m.is_empty()) {
+                    p["model"] = json!(m);
+                }
+                p
+            })
+            .collect();
         out["fallbacks"] = json!(fallbacks);
         out
     };
@@ -560,7 +672,7 @@ pub fn select_provider_for_task(cfg: &Value, text: &str) -> Value {
         && (model.is_empty() || Regex::new(r"(?i)^gemini-[23]\.[058]-flash$").unwrap().is_match(&model))
         && complexity.tier == "easy"
     {
-        model = "gemini-2.5-flash-lite".to_string();
+        model = "gemini-3.5-flash-lite".to_string();
     }
     build(best.clone(), true, Some(model))
 }
@@ -732,9 +844,10 @@ mod provider_tests {
         let route = select_provider_for_task(&openai_cfg, "Open olx.ba find my saved listings");
         assert_eq!(route["id"], "openai");
         assert_eq!(route["model"], "gpt-4.1");
-        assert!(is_computer_use_task("Play a GeoGuessr game"));
-        let game_route = select_provider_for_task(&openai_cfg, "Play a GeoGuessr game");
-        assert_eq!(game_route["model"], "gpt-4.1");
+        // A message that goes on with a task on the screen gets the same model, whatever it says.
+        assert!(!is_computer_use_task("a bit further left"));
+        assert_eq!(select_provider(&openai_cfg, "a bit further left", true)["model"], "gpt-4.1");
+        assert_eq!(select_provider(&openai_cfg, "a bit further left", false)["model"], "gpt-4o-mini");
 
         let dyn_cfg = json!({
             "api": {
@@ -748,5 +861,87 @@ mod provider_tests {
         let dyn_route = select_provider_for_task(&dyn_cfg, "Open olx.ba find my saved listings");
         assert_eq!(dyn_route["id"], "openai");
         assert_eq!(dyn_route["model"], "gpt-4.1");
+    }
+
+    fn order(cfg: &Value, ids: &[&str]) -> Vec<String> {
+        let list = ids.iter().map(|id| (id.to_string(), None)).collect();
+        order_for_pictures(cfg, list).into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_blind_model_hands_pictures_to_the_strongest_one_that_sees() {
+        let cfg = json!({ "api": {
+            "provider": "deepseek",
+            "deepseek": { "apiKey": "k", "model": "deepseek-v4-pro" },
+            "openai": { "apiKey": "k", "model": "gpt-4o-mini" },
+            "gemini": { "apiKey": "k", "model": "gemini-2.5-flash" },
+            "anthropic": { "apiKey": "k", "model": "claude-sonnet-5-5" },
+            "groq": { "apiKey": "k", "model": "openai/gpt-oss-120b" },
+        }});
+        let got = order(&cfg, &["deepseek", "openai", "groq", "gemini", "anthropic"]);
+        assert_eq!(got[0], "anthropic");
+        assert!(got.iter().position(|id| id == "openai").unwrap() < got.iter().position(|id| id == "deepseek").unwrap());
+        assert_eq!(order(&cfg, &["deepseek", "groq"]), ["deepseek", "groq"]);
+    }
+
+    #[test]
+    fn a_chosen_model_that_sees_stays() {
+        let cfg = json!({ "api": {
+            "provider": "openai",
+            "openai": { "apiKey": "k", "model": "gpt-4o-mini" },
+            "anthropic": { "apiKey": "k", "model": "claude-opus-5-6" },
+            "kimi": { "apiKey": "k", "model": "kimi-k3.1-pro", "visionModel": "moonshot-v1-8k-vision-preview" },
+        }});
+        assert_eq!(order(&cfg, &["openai", "kimi", "anthropic"]), ["openai", "anthropic", "kimi"]);
+        assert_eq!(vision_model_for(&cfg, "openai", "gpt-4o-mini").unwrap(), "gpt-4o-mini");
+        // The stored default is not a choice, the model itself is.
+        assert_eq!(vision_model_for(&cfg, "kimi", "kimi-k3.1-pro").unwrap(), "kimi-k3.1-pro");
+        assert_eq!(vision_model_for(&cfg, "kimi", "kimi-k2-0905-preview").unwrap(), "moonshot-v1-8k-vision-preview");
+
+        // Without a chosen provider the strongest one looks.
+        let free = json!({ "api": { "provider": "dynamic", "routingMode": "dynamic" } });
+        assert_eq!(order(&free, &["openai", "anthropic"])[0], "anthropic");
+    }
+
+    #[test]
+    fn a_weak_vision_setting_does_not_replace_better_eyes() {
+        let cfg = json!({ "api": {
+            "openai": { "apiKey": "k", "model": "gpt-4.1", "visionModel": "gpt-4o-mini" },
+            "deepseek": { "apiKey": "k", "model": "deepseek-chat", "visionModel": "deepseek-flash" },
+        }});
+        assert_eq!(vision_model_for(&cfg, "openai", "gpt-4.1").unwrap(), "gpt-4.1");
+        assert_eq!(vision_model_for(&cfg, "openai", "").unwrap(), "gpt-4.1");
+        // A better one that was set for pictures is still used, and a blind model still gets help.
+        let better = json!({ "api": { "openai": { "model": "gpt-4o-mini", "visionModel": "gpt-4.1" } } });
+        assert_eq!(vision_model_for(&better, "openai", "gpt-4o-mini").unwrap(), "gpt-4.1");
+        assert_eq!(vision_model_for(&cfg, "deepseek", "deepseek-chat").unwrap(), "deepseek-flash");
+    }
+
+    #[test]
+    fn a_switch_of_the_model_is_told_once() {
+        let cfg = json!({ "api": { "openai": { "model": "gpt-4.1" } } });
+        let failed = |id: &str, e: &str| vec![(id.to_string(), e.to_string())];
+        let credit = "Your Grok account is out of credits. Add credits with the provider.";
+        let told = switch_notice(&cfg, &failed("xai", credit), "openai", "gpt-4.1", true).unwrap();
+        assert_eq!(told, "Grok has no credit left. I'm using OpenAI (gpt-4.1) instead.");
+        assert_eq!(switch_notice(&cfg, &failed("xai", credit), "openai", "gpt-4.1", true), None);
+        // It worked again in between, so the next failure is news.
+        switch_notice(&cfg, &[], "xai", "grok-4.5", true);
+        let small = switch_notice(&cfg, &failed("xai", credit), "openai", "gpt-4o-mini", true).unwrap();
+        assert!(small.contains("small model"), "{small}");
+        assert_eq!(switch_notice(&cfg, &failed("qwen", "Your model API returned 503. busy"), "openai", "gpt-4.1", true), None);
+    }
+
+    #[test]
+    fn strength_follows_size_and_generation() {
+        let order = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "gpt-4o", "gemini-2.5-flash", "moonshot-v1-8k-vision-preview"];
+        for pair in order.windows(2) {
+            assert!(eye_strength(pair[0]) > eye_strength(pair[1]), "{} > {}", pair[0], pair[1]);
+        }
+        assert!(eye_strength("claude-sonnet-5-5") > eye_strength("kimi-k3.1-pro"));
+        assert!(eye_strength("claude-sonnet-5-5") > eye_strength("grok-4.5"));
+        assert!(eye_strength("claude-sonnet-5-5") > eye_strength("gpt-4o-mini"));
+        assert!(eye_strength("grok-4.5") > eye_strength("gpt-4.1"));
+        assert!(eye_strength("gpt-4.1") > eye_strength("gpt-4o-mini"));
     }
 }

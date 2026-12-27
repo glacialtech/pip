@@ -51,8 +51,53 @@ fn image_model(
 }
 
 #[cfg(test)]
+mod thinking_tests {
+    use super::wants_no_thinking;
+
+    #[test]
+    fn only_the_clash_of_tools_and_thinking_turns_it_off() {
+        assert!(wants_no_thinking("On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'."));
+        assert!(!wants_no_thinking("Unknown parameter: 'reasoning_effort'."));
+        assert!(!wants_no_thinking("Invalid image."));
+    }
+}
+
+#[cfg(test)]
 mod vision_tests {
     use super::*;
+    #[test]
+    fn the_cache_ends_before_the_looks_that_still_change() {
+        let look = |n: u8| json!({ "role": "user", "content": [
+            { "type": "text", "text": format!("look {n}") },
+            { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,AAAA" } } ]});
+        let mut convo = vec![
+            json!({ "role": "system", "content": "s" }), json!({ "role": "user", "content": "play" }),
+            look(1), json!({ "role": "assistant", "content": "a" }), look(2),
+        ];
+        assert_eq!(settled_until(&convo), Some(1));
+        convo.push(json!({ "role": "assistant", "content": "b" }));
+        convo.push(look(3));
+        assert_eq!(settled_until(&convo), Some(3));
+        let sent = to_claude_messages(&convo);
+        let marked: Vec<&Value> = sent.iter().flat_map(|m| m["content"].as_array().unwrap())
+            .filter(|block| block.get("cache_control").is_some()).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0]["text"], "a");
+        assert_eq!(settled_until(&[json!({ "role": "system", "content": "s" }), look(1)]), None);
+        assert_eq!(settled_until(&[json!({ "role": "user", "content": "hi" })]), None);
+    }
+
+    #[test]
+    fn only_models_that_can_are_told_to_think_less() {
+        assert!(brief("xai", "grok-4.5").is_some());
+        assert!(brief("openai", "gpt-5").is_some());
+        for (provider, model) in [("openai", "gpt-4.1"), ("openai", "gpt-4o"), ("groq", "openai/gpt-oss-120b"), ("local", "x")] {
+            assert!(brief(provider, model).is_none(), "{model}");
+        }
+        NO_EFFORT.lock().push("grok-old".into());
+        assert!(brief("xai", "grok-old").is_none());
+    }
+
     #[test]
     fn images_select_vision_without_changing_text_only_turns() {
         let cfg = json!({"api":{"local":{"visionModel":"vision-test"}}});
@@ -295,14 +340,15 @@ async fn stream_anthropic(
         .map(|m| json!({ "role": m.get("role").and_then(|v| v.as_str()).unwrap_or("user"), "content": to_anthropic_content(m.get("content").unwrap_or(&Value::Null)) }))
         .collect();
     let use_model = if model.is_empty() {
-        "claude-sonnet-4-5"
+        "claude-sonnet-5-6"
     } else {
         model
     };
     let max_tokens = slot
         .get("maxTokens")
         .and_then(|v| v.as_i64())
-        .unwrap_or(1024);
+        .unwrap_or(1024)
+        .max(8192);
     let version = slot
         .get("version")
         .and_then(|v| v.as_str())
@@ -508,6 +554,116 @@ async fn mock_stream(
     Ok(full)
 }
 
+/// Claude counts the input when an answer starts and the output when it ends.
+fn note_claude_usage(kind: &str, event: &Value) {
+    let count = |at: &str| event.pointer(at).and_then(Value::as_u64).unwrap_or(0);
+    match kind {
+        "message_start" => crate::timing::tokens(
+            count("/message/usage/input_tokens") + count("/message/usage/cache_creation_input_tokens"),
+            count("/message/usage/cache_read_input_tokens"),
+            0,
+        ),
+        "message_delta" => crate::timing::tokens(0, 0, count("/usage/output_tokens")),
+        _ => {}
+    }
+}
+
+/// How long the model may think before it answers. It is always the same model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking {
+    /// As the provider has it.
+    Usual,
+    /// For the next small step on a screen that did what was expected.
+    Brief,
+}
+
+/// Models that refused to be told how long to think.
+static NO_EFFORT: parking_lot::Mutex<Vec<String>> = parking_lot::const_mutex(Vec::new());
+
+/// Models that only take tools here when they do not think first.
+static NO_THINKING: parking_lot::Mutex<Vec<String>> = parking_lot::const_mutex(Vec::new());
+
+pub fn cannot_think(model: &str) -> bool {
+    NO_THINKING.lock().iter().any(|known| known == model)
+}
+
+/// Whether the error says that tools need the thinking to be off.
+fn wants_no_thinking(detail: &str) -> bool {
+    detail.contains("reasoning_effort") && detail.contains("'none'") && detail.contains("tools")
+}
+
+/// The setting that makes this model think less, as a field of the request.
+fn brief(provider: &str, model: &str) -> Option<(&'static str, Value)> {
+    if NO_EFFORT.lock().iter().any(|known| known == model) {
+        return None;
+    }
+    let name = model.to_lowercase();
+    if cannot_think(model) {
+        return None;
+    }
+    match provider {
+        "anthropic" => Some(("output_config", json!({ "effort": "medium" }))),
+        "xai" => Some(("reasoning_effort", json!("low"))),
+        "openai" if regex::Regex::new(r"^(gpt-[5-9]|o\d)").unwrap().is_match(&name) && !name.contains("chat") => {
+            Some(("reasoning_effort", json!("low")))
+        }
+        _ => None,
+    }
+}
+
+/// Sends the request. A model that does not know the thinking setting gets it
+/// once more without.
+async fn send_body(
+    request: impl Fn(&Value) -> reqwest::RequestBuilder,
+    body: &mut Value,
+    setting: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<Option<reqwest::Response>, String> {
+    let model = body["model"].as_str().unwrap_or("").to_string();
+    let has_tools = body.get("tools").is_some();
+    if has_tools && cannot_think(&model) {
+        body["reasoning_effort"] = json!("none");
+    }
+    let res = send_cancellable(request(body), cancel).await?;
+    let new_openai = has_tools && model.starts_with("gpt-") && !cannot_think(&model);
+    match (res, setting) {
+        (Some(res), setting) if res.status().as_u16() == 400 && (setting.is_some() || new_openai) => {
+            let detail = res.text().await.unwrap_or_default();
+            if wants_no_thinking(&detail) {
+                NO_THINKING.lock().push(model);
+                body["reasoning_effort"] = json!("none");
+                return send_cancellable(request(body), cancel).await;
+            }
+            // Without a setting the same request once more brings the error back to read.
+            let Some(key) = setting else { return send_cancellable(request(body), cancel).await };
+            // Whatever the reason was, the same request without it gives the true answer.
+            if detail.contains("effort") || detail.contains(key) {
+                NO_EFFORT.lock().push(body["model"].as_str().unwrap_or("").to_string());
+            }
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove(key);
+            }
+            send_cancellable(request(body), cancel).await
+        }
+        (res, _) => Ok(res),
+    }
+}
+
+/// The message up to which nothing changes any more. Newer looks at the screen are
+/// shortened later, so a cache may only end before the last but one.
+fn settled_until(messages: &[Value]) -> Option<usize> {
+    let mut looks = (0..messages.len()).rev().filter(|&i| crate::computer::has_image(&messages[i]));
+    let newest = looks.next()?;
+    looks.next().unwrap_or(newest).checked_sub(1).filter(|&i| messages[i]["role"] != "system")
+}
+
+/// Names the conversation, so that a provider finds what it has cached. It says
+/// nothing about the user.
+fn cache_name() -> &'static str {
+    static NAME: once_cell::sync::Lazy<String> = once_cell::sync::Lazy::new(|| uuid::Uuid::new_v4().to_string());
+    &NAME
+}
+
 fn estimate_chars(messages: &[Value]) -> usize {
     messages
         .iter()
@@ -516,7 +672,7 @@ fn estimate_chars(messages: &[Value]) -> usize {
 }
 
 pub fn fallback_worthy(msg: &str) -> bool {
-    regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|cannot read screenshots|model_not_found|does not exist|not supported|invalid.*model|returned (5\d\d|429|400|401|402|403|404)|fetch failed|ECONN|timed out")
+    regex::Regex::new(r"(?i)out of credits|insufficient balance|exceeded.*quota|suspended|rejected your API key|can't reach|cannot reach|cannot read screenshots|model_not_found|does not exist|not supported|invalid.*model|returned (5\d\d|429|400|401|402|403|404|413)|fetch failed|ECONN|timed out")
         .unwrap()
         .is_match(msg)
 }
@@ -580,6 +736,9 @@ pub fn tool_result_message(call_id: &str, content: &str) -> Value {
         "content": clipped
     })
 }
+
+/// One client for all requests, so a step does not start with a new connection.
+static CLIENT: once_cell::sync::Lazy<reqwest::Client> = once_cell::sync::Lazy::new(reqwest::Client::new);
 
 async fn send_cancellable(
     req: reqwest::RequestBuilder,
@@ -728,7 +887,14 @@ fn to_claude_messages(messages: &[Value]) -> Vec<Value> {
         }
     };
 
-    for m in messages {
+    let settled = settled_until(messages);
+    for (index, m) in messages.iter().enumerate() {
+        if index > 0 && settled == Some(index - 1) {
+            let block = out.last_mut().and_then(|m| m["content"].as_array_mut()).and_then(|blocks| blocks.last_mut());
+            if let Some(block) = block {
+                block["cache_control"] = json!({ "type": "ephemeral" });
+            }
+        }
         let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
         if role == "system" {
             continue;
@@ -786,6 +952,41 @@ pub async fn stream_chat_tools_live(
     model: Option<&str>,
     provider_override: Option<&str>,
     kit: &crate::tools::Kit,
+    thinking: Thinking,
+    cancel: &AtomicBool,
+    on_delta: &mut (dyn FnMut(&str) + Send),
+    on_call: &mut (dyn FnMut(&ToolCall) + Send),
+) -> Result<ToolTurn, String> {
+    let since = std::time::Instant::now();
+    let first = parking_lot::Mutex::new(None);
+    let begun = || {
+        first.lock().get_or_insert_with(std::time::Instant::now);
+    };
+    crate::timing::sent(estimate_chars(messages), messages.iter().filter(|m| crate::computer::has_image(m)).count());
+    let turn = stream_tools(
+        cfg, messages, model, provider_override, kit, thinking, cancel,
+        &mut |delta| {
+            begun();
+            on_delta(delta);
+        },
+        &mut |call| {
+            begun();
+            on_call(call);
+        },
+    )
+    .await;
+    crate::timing::answered(since, first.into_inner());
+    turn
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_tools(
+    cfg: &Value,
+    messages: &[Value],
+    model: Option<&str>,
+    provider_override: Option<&str>,
+    kit: &crate::tools::Kit,
+    thinking: Thinking,
     cancel: &AtomicBool,
     on_delta: &mut (dyn FnMut(&str) + Send),
     on_call: &mut (dyn FnMut(&ToolCall) + Send),
@@ -843,17 +1044,18 @@ pub async fn stream_chat_tools_live(
             .collect::<Vec<_>>()
             .join("\n\n");
         let tools = crate::tools::anthropic_tools(kit.defs());
+        // Thinking counts too, and an answer that is cut off loses its call.
         let max_tokens = slot
             .get("maxTokens")
             .and_then(|v| v.as_i64())
             .unwrap_or(1024)
-            .max(2048);
+            .max(8192);
         let version = slot
             .get("version")
             .and_then(|v| v.as_str())
             .unwrap_or("2023-06-01");
         let mut body = json!({
-            "model": if use_model.is_empty() { "claude-sonnet-4-5" } else { &use_model },
+            "model": if use_model.is_empty() { "claude-sonnet-5-6" } else { &use_model },
             "max_tokens": max_tokens,
             "stream": true,
             "tools": tools,
@@ -862,13 +1064,16 @@ pub async fn stream_chat_tools_live(
         if !system.is_empty() {
             body["system"] = json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }]);
         }
-        let client = reqwest::Client::new();
-        let req = client
-            .post(join_url(&base_url, "/v1/messages"))
-            .header("x-api-key", &api_key)
-            .header("anthropic-version", version)
-            .json(&body);
-        let res = send_cancellable(req, cancel).await.map_err(|e| {
+        let model_id = body["model"].as_str().unwrap_or("").to_string();
+        let setting = (thinking == Thinking::Brief).then(|| brief(&provider, &model_id)).flatten();
+        if let Some((key, value)) = &setting {
+            body[*key] = value.clone();
+        }
+        let url = join_url(&base_url, "/v1/messages");
+        let request = |body: &Value| {
+            CLIENT.post(&url).header("x-api-key", &api_key).header("anthropic-version", version).json(body)
+        };
+        let res = send_body(request, &mut body, setting.map(|s| s.0), cancel).await.map_err(|e| {
             mark_provider_error(&provider, &e.to_string());
             e
         })?;
@@ -901,6 +1106,7 @@ pub async fn stream_chat_tools_live(
             std::collections::BTreeMap::new();
         let end = read_sse_events(res, cancel, |ev| {
             let et = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            note_claude_usage(et, ev);
             if et == "content_block_start"
                 && ev.pointer("/content_block/type").and_then(|v| v.as_str()) == Some("tool_use")
             {
@@ -997,14 +1203,26 @@ pub async fn stream_chat_tools_live(
     });
     if provider == "openai" {
         body["parallel_tool_calls"] = json!(true);
+        body["prompt_cache_key"] = json!(cache_name());
     }
-
-    let client = reqwest::Client::new();
-    let mut req = client.post(&endpoint).json(&body);
-    if !api_key.is_empty() {
-        req = req.bearer_auth(&api_key);
+    if matches!(provider.as_str(), "openai" | "xai") {
+        body["stream_options"] = json!({ "include_usage": true });
     }
-    let res = send_cancellable(req, cancel).await.map_err(|e| {
+    let setting = (thinking == Thinking::Brief).then(|| brief(&provider, model_name)).flatten();
+    if let Some((key, value)) = &setting {
+        body[*key] = value.clone();
+    }
+    let request = |body: &Value| {
+        let mut req = CLIENT.post(&endpoint).json(body);
+        if !api_key.is_empty() {
+            req = req.bearer_auth(&api_key);
+        }
+        if provider == "xai" {
+            req = req.header("x-grok-conv-id", cache_name());
+        }
+        req
+    };
+    let res = send_body(request, &mut body, setting.map(|s| s.0), cancel).await.map_err(|e| {
         mark_provider_error(&provider, &e.to_string());
         if provider == "local" {
             "Can't reach your local model. Is Ollama running?".to_string()
@@ -1058,7 +1276,11 @@ pub async fn stream_chat_tools_live(
     let mut notified = std::collections::HashSet::new();
     let mut token_limited = false;
     let now_ts = crate::db::now();
+    let mut usage = Value::Null;
     let end = read_sse_events(res, cancel, |j| {
+        if j["usage"].is_object() {
+            usage = j["usage"].clone();
+        }
         if let Some(d) = j
             .pointer("/choices/0/delta/content")
             .and_then(|v| v.as_str())
@@ -1143,6 +1365,10 @@ pub async fn stream_chat_tools_live(
     })
     .await?;
 
+    let count = |at: &str| usage.pointer(at).and_then(Value::as_u64).unwrap_or(0);
+    let cached = count("/prompt_tokens_details/cached_tokens");
+    let thought = if provider == "xai" { count("/completion_tokens_details/reasoning_tokens") } else { 0 };
+    crate::timing::tokens(count("/prompt_tokens").saturating_sub(cached), cached, count("/completion_tokens") + thought);
     if end != SseEnd::Cancelled && !token_limited {
         for idx in acc.keys().copied() {
             notify_complete_tool_call(idx, &acc, &mut notified, now_ts, on_call);
@@ -1352,6 +1578,7 @@ mod live_tool_stream_tests {
             None,
             Some("custom"),
             &crate::tools::Kit::new("press ctrl+l", false),
+            Thinking::Usual,
             &AtomicBool::new(false),
             &mut |_| {},
             &mut |call| {

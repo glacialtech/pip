@@ -250,6 +250,10 @@ kbd {
   cursor: pointer; transition: background .15s var(--ease), color .15s var(--ease);
 }
 .mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--mode-c, var(--accent)); flex: 0 0 6px; }
+.mode-logo { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: 0 0 14px; }
+.mode-logo svg { width: 14px; height: 14px; display: block; }
+.mode-opt-logo { width: 22px; height: 22px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; flex: 0 0 22px; }
+.mode-opt-logo svg { width: 13px; height: 13px; display: block; }
 .composer-kbd { display: inline-flex; align-items: center; gap: 3px; margin-right: 4px; opacity: .82; }
 .composer-kbd:empty { display: none; }
 .model-picker-btn:hover, .model-picker-btn[aria-expanded="true"] { background: var(--surface-3); color: var(--text); }

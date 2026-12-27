@@ -1113,28 +1113,31 @@ async function refreshSpotify() {
     spotifyState = s;
     spotifyConnected = Boolean(s.connected);
     const isAcct = spotifyConnected && (s.mode === 'account' || s.mode === 'headless');
-    const txt = $('spotifyStatusText'), btn = $('spotifyConnectBtn'), adv = $('spotifyAdv');
+    const txt = $('spotifyStatusText'), btn = $('spotifyConnectBtn'), adv = $('spotifyAdv'), dot = $('spotifyLiveDot');
     const signInBtn = $('spotifySignInBtn'), cidRow = $('spotifyCidRow'), hint = $('spotifyHint');
+    if (dot) dot.hidden = !spotifyConnected;
     if (txt) {
       txt.textContent = s.mode === 'headless' && spotifyConnected
-        ? ('Connected · pip player, no window' + (s.name ? ' · ' + s.name : ''))
+        ? ('Connected · background player' + (s.name ? ' · ' + s.name : ''))
         : isAcct
         ? ('Connected' + (s.name ? ' · ' + s.name : ' · Account'))
         : (spotifyConnected
             ? 'Connected · Spotify app'
-            : (s.headlessAvailable ? 'Plays in the background, no Spotify window (Premium)' : (s.canSignIn ? 'Ready, click Connect to sign in' : 'Play, pause & skip by voice, one click')));
+            : (s.headlessAvailable ? 'Background player with no Spotify window (Premium)' : (s.canSignIn ? 'Sign in with Spotify to control playback' : 'Play, pause, and skip by voice')));
       txt.classList.toggle('ok', spotifyConnected);
     }
     if (btn) {
       btn.textContent = spotifyConnected ? 'Disconnect' : 'Connect';
       btn.classList.toggle('ghost', spotifyConnected);
+      btn.classList.toggle('primary', !spotifyConnected);
       btn.disabled = false;
     }
     if (adv) adv.hidden = isAcct;
     if (signInBtn) {
       signInBtn.disabled = false;
-      signInBtn.textContent = s.canSignIn ? 'Sign in with Spotify' : 'Sign in with Spotify';
+      signInBtn.textContent = 'Sign in with Spotify';
       signInBtn.classList.toggle('ghost', !s.canSignIn);
+      signInBtn.classList.toggle('primary', Boolean(s.canSignIn));
     }
     if (cidRow) cidRow.hidden = Boolean(s.canSignIn && !s.hasClientId);
     if (hint && s.hasClientId) {
@@ -1142,6 +1145,7 @@ async function refreshSpotify() {
     }
     const goConn = $('npGoConnect');
     if (goConn && spotifyConnected) goConn.hidden = true;
+    renderIntgCatalog($('intgSearch')?.value || '');
   } catch (err) {
     const txt = $('spotifyStatusText');
     if (txt) { txt.textContent = `Could not read Spotify status${err?.message ? ': ' + err.message : ''}. Reopen Integrations to try again.`; txt.classList.remove('ok'); }
@@ -1539,10 +1543,8 @@ const BUILTIN_DESC = {
   powerpoint: 'Build decks, add slides and present',
   outlook: 'Read mail and calendar, draft emails and events',
 };
-const BRIEF_NAME = 'Daily brief';
-const BRIEF_PROMPT = 'Give me my daily brief. Use my connected apps (email, calendar, tasks, issues, messages) and anything open on my PC: what needs me today, meetings and times, anything urgent or waiting on me, then one line on what to do first. Keep it short and skimmable.';
 let builtinApps = [];
-let briefRoutine = null;
+let intgFilter = 'all';
 const intgChecking = new Set();
 let intgLoading = false, intgLoadError = '';
 
@@ -1558,16 +1560,14 @@ async function refreshIntegrations() {
   intgLoading = true;
   intgLoadError = '';
   renderIntgCatalog($('intgSearch')?.value || '');
-  const [st, apps, routines] = await Promise.all([
+  const [st, apps] = await Promise.all([
     g.integrationsStatus?.().catch(() => null),
     g.builtinApps?.().catch(() => []),
-    g.listRoutines?.().catch(() => []),
   ]);
   intgLoading = false;
   intgLoadError = st ? '' : 'Could not load integration status. Check your connection and retry.';
   intgState = st || { apps: {} };
   builtinApps = Array.isArray(apps) ? apps : [];
-  briefRoutine = (Array.isArray(routines) ? routines : []).find((r) => r && r.name === BRIEF_NAME) || null;
   renderIntgCatalog($('intgSearch')?.value || '');
   // First look at a freshly connected app: ask it which actions it really offers.
   for (const [slug, v] of Object.entries(intgState.apps || {})) {
@@ -1612,65 +1612,49 @@ function intgChips(list) {
   return row;
 }
 
-function intgBriefCard(connectedCount) {
-  const card = document.createElement('div');
-  card.className = 'intg-card intg-brief intg-anim';
-  const row = document.createElement('div'); row.className = 'intg-row';
-  const logo = document.createElement('span'); logo.className = 'intg-logo intg-brief-ico'; logo.setAttribute('aria-hidden', 'true');
-  logo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-  const meta = document.createElement('div'); meta.className = 'intg-meta';
-  const b = document.createElement('b'); b.textContent = 'Daily brief';
-  const sm = document.createElement('small');
-  const on = briefRoutine && briefRoutine.enabled !== false;
-  sm.textContent = on ? 'Scheduled · ' + (connectedCount ? connectedCount + ' connected app' + (connectedCount > 1 ? 's' : '') : 'from your PC')
-    : (connectedCount ? 'Summarizes mail, calendar, and tasks' : 'Connect apps below to summarize them');
-  if (on) sm.classList.add('ok');
-  meta.append(b, sm);
-  const now = document.createElement('button'); now.type = 'button'; now.className = 'intg-btn intg-brief-now'; now.textContent = 'Brief me';
-  row.append(logo, meta, now);
-  const foot = document.createElement('label'); foot.className = 'intg-brief-auto';
-  const box = document.createElement('input'); box.type = 'checkbox'; box.className = 'intg-brief-toggle'; box.checked = Boolean(on);
-  const lab = document.createElement('span'); lab.textContent = 'Every morning at 8:30';
-  foot.append(box, lab);
-  card.append(row, foot);
-  return card;
-}
-
 function intgCard(i, { slug, name, desc, conn, kind }) {
+  const isLive = Boolean(conn && (kind !== 'builtin' || conn.installed));
   const card = document.createElement('div');
-  card.className = 'intg-card intg-anim' + (conn && (kind !== 'builtin' || conn.installed) ? ' is-connected' : '') + (kind === 'builtin' ? ' is-builtin' : '');
+  card.className = 'intg-card' + (isLive ? ' is-connected' : '') + (kind === 'builtin' ? ' is-builtin' : '');
   card.dataset.slug = slug;
   card.dataset.name = name;
   if (kind === 'builtin') card.dataset.builtin = '1';
-  card.style.animationDelay = Math.min(i * 10, 220) + 'ms';
   const row = document.createElement('div'); row.className = 'intg-row';
   const logo = document.createElement('span'); logo.className = 'intg-logo brand'; logo.setAttribute('aria-hidden', 'true');
   const logoName = kind === 'builtin' && slug !== 'discord' ? 'Microsoft ' + name : name;
   if (window.PipBrandIcons) window.PipBrandIcons.apply(logo, logoName);
   else logo.textContent = name[0].toUpperCase();
   const meta = document.createElement('div'); meta.className = 'intg-meta';
+  const nameRow = document.createElement('div'); nameRow.className = 'intg-name-row';
   const b = document.createElement('b'); b.textContent = name;
+  nameRow.append(b);
+  if (isLive) {
+    const dot = document.createElement('span');
+    dot.className = 'intg-live-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    nameRow.append(dot);
+  }
   const sm = document.createElement('small');
   if (kind === 'builtin') {
     sm.textContent = conn.running ? 'Open now · pip can use it' : (conn.installed ? 'Installed · pip opens it when needed' : 'Not installed on this PC');
     if (conn.installed) sm.classList.add('ok');
   } else if (conn) {
     let health = '';
-    if (intgChecking.has(slug)) health = 'checking what pip can do…';
+    if (intgChecking.has(slug)) health = 'checking actions…';
     else if (conn.checkError) health = 'needs attention';
-    else if (typeof conn.actions === 'number') health = conn.actions + ' action' + (conn.actions === 1 ? '' : 's') + ' ready for pip';
-    else if (conn.actions) health = 'ready for pip';
+    else if (typeof conn.actions === 'number') health = conn.actions + ' action' + (conn.actions === 1 ? '' : 's') + ' ready';
+    else if (conn.actions) health = 'ready';
     sm.textContent = 'Connected' + (health ? ' · ' + health : (conn.label && conn.label !== 'Connected' ? ' · ' + conn.label : ''));
     sm.classList.add(conn.checkError ? 'warn' : 'ok');
     if (conn.checkError) sm.title = conn.checkError;
   } else {
     sm.textContent = desc;
   }
-  meta.append(b, sm);
+  meta.append(nameRow, sm);
   row.append(logo, meta);
   if (kind !== 'builtin') {
     const btn = document.createElement('button');
-    btn.className = 'intg-btn ' + (conn ? 'ghost' : 'intg-connect ghost') + ' intg-action';
+    btn.className = 'intg-btn ' + (conn ? 'ghost' : 'primary') + ' intg-action';
     btn.type = 'button';
     btn.textContent = conn ? 'Disconnect' : 'Connect';
     if (conn && conn.checkError) {
@@ -1693,8 +1677,17 @@ function renderIntgCatalog(filter = '') {
   const q = String(filter || '').trim().toLowerCase();
   const hit = (n, d) => !q || n.toLowerCase().includes(q) || String(d || '').toLowerCase().includes(q);
   const appsMap = intgState.apps || {};
+
+  const connectedTotal = Object.values(appsMap).filter((v) => v && v.connected).length + (spotifyConnected ? 1 : 0);
+  const countEl = $('intgCount');
+  if (countEl) countEl.textContent = connectedTotal ? `${connectedTotal} active` : '';
+
   const spCard = document.querySelector('.intg-card[data-intg="spotify"]');
-  if (spCard) spCard.hidden = Boolean(q && !'spotify music song play'.includes(q));
+  if (spCard) {
+    const spMatchesQuery = !q || 'spotify music song play'.includes(q);
+    const spMatchesTab = q ? true : (intgFilter === 'all' || (intgFilter === 'connected' && spotifyConnected));
+    spCard.hidden = !(spMatchesQuery && spMatchesTab);
+  }
 
   const connected = [], rest = [];
   for (const [name, desc] of INTEGRATIONS) {
@@ -1703,7 +1696,6 @@ function renderIntgCatalog(filter = '') {
     const conn = appsMap[slug] && appsMap[slug].connected ? appsMap[slug] : null;
     (conn ? connected : rest).push({ slug, name, desc, conn });
   }
-  // Apps connected outside the catalog (custom MCP URLs, synced Composio accounts).
   for (const [slug, v] of Object.entries(appsMap)) {
     if (!v || !v.connected || INTEGRATIONS.some(([n]) => intgSlug(n) === slug)) continue;
     const name = v.name || slug;
@@ -1711,19 +1703,22 @@ function renderIntgCatalog(filter = '') {
   }
   const builtins = builtinApps.filter((a) => hit(a.name, BUILTIN_DESC[a.id]));
 
+  const showConnected = q ? true : (intgFilter === 'all' || intgFilter === 'connected');
+  const showBuiltins = q ? true : (intgFilter === 'all' || intgFilter === 'pc');
+  const showRest = q ? true : (intgFilter === 'all');
+
   host.replaceChildren();
   const frag = document.createDocumentFragment();
   let i = 0;
-  if (!q) frag.append(intgBriefCard(connected.length));
-  if (connected.length) {
+  if (showConnected && connected.length) {
     frag.append(intgSection('Connected'));
     for (const c of connected) frag.append(intgCard(i++, c));
   }
-  if (builtins.length) {
-    frag.append(intgSection('On this PC · no sign-in'));
+  if (showBuiltins && builtins.length) {
+    frag.append(intgSection('On this PC'));
     for (const a of builtins) frag.append(intgCard(i++, { slug: a.id, name: a.name, desc: BUILTIN_DESC[a.id] || '', conn: a, kind: 'builtin' }));
   }
-  if (rest.length) {
+  if (showRest && rest.length) {
     frag.append(intgSection(connected.length || builtins.length ? 'Add more' : 'Apps'));
     for (const c of rest) frag.append(intgCard(i++, c));
   }
@@ -1740,32 +1735,24 @@ function renderIntgCatalog(filter = '') {
       status.append(' ', retry);
     }
   }
-  if (q && !intgLoading && !intgLoadError && !connected.length && !builtins.length && !rest.length && (!spCard || spCard.hidden)) {
+  const hasVisibleCards = (showConnected && connected.length) || (showBuiltins && builtins.length) || (showRest && rest.length) || (spCard && !spCard.hidden);
+  if (!intgLoading && !intgLoadError && !hasVisibleCards) {
     const empty = document.createElement('div');
     empty.className = 'intg-empty'; empty.setAttribute('role', 'status');
-    empty.textContent = `No integrations match “${filter.trim()}”.`;
-    const clear = document.createElement('button');
-    clear.type = 'button'; clear.className = 'intg-retry'; clear.textContent = 'Clear search';
-    clear.addEventListener('click', () => { const input = $('intgSearch'); if (input) { input.value = ''; renderIntgCatalog(''); input.focus(); } });
-    empty.append(' ', clear); frag.append(empty);
+    if (q) {
+      empty.textContent = `No integrations match “${filter.trim()}”.`;
+      const clear = document.createElement('button');
+      clear.type = 'button'; clear.className = 'intg-retry'; clear.textContent = 'Clear search';
+      clear.addEventListener('click', () => { const input = $('intgSearch'); if (input) { input.value = ''; renderIntgCatalog(''); input.focus(); } });
+      empty.append(' ', clear);
+    } else if (intgFilter === 'connected') {
+      empty.textContent = 'No connected apps yet. Switch to All to link one.';
+    } else {
+      empty.textContent = 'No supported desktop apps detected on this PC.';
+    }
+    frag.append(empty);
   }
   host.append(frag);
-}
-
-async function toggleDailyBrief(on) {
-  try {
-    if (on) {
-      const saved = await g.saveRoutine({ id: briefRoutine?.id, name: BRIEF_NAME, prompt: BRIEF_PROMPT, schedule: 'every day at 08:30', enabled: true });
-      briefRoutine = saved || briefRoutine;
-      showToast({ text: 'Daily brief every morning at 8:30' });
-    } else if (briefRoutine) {
-      await g.pauseRoutine(briefRoutine.id, true);
-      showToast({ text: 'Daily brief turned off' });
-    }
-  } catch (err) {
-    showToast({ text: `Could not change the daily brief${err?.message ? ': ' + err.message : ''}. Try the toggle again.`, kind: 'warn' });
-  }
-  refreshIntegrations();
 }
 function openConnectDrawer(card, slug, name, initialErr = '') {
   const existing = card.querySelector('.intg-drawer');
@@ -1792,7 +1779,7 @@ function openConnectDrawer(card, slug, name, initialErr = '') {
     foot.append(pick);
   }
   if (hint.url) {
-    const lnk = document.createElement('button'); lnk.type = 'button'; lnk.className = 'intg-link'; lnk.textContent = `Get ${name} token ↗`;
+    const lnk = document.createElement('button'); lnk.type = 'button'; lnk.className = 'intg-link'; lnk.textContent = `Get ${name} token`;
     lnk.onclick = () => g.openExternalUrl?.(hint.url).catch(() => {});
     foot.append(lnk);
   }
@@ -1815,13 +1802,16 @@ function openConnectDrawer(card, slug, name, initialErr = '') {
   inp.focus();
 }
 $('intgSearch')?.addEventListener('input', (e) => renderIntgCatalog(e.target.value));
-document.getElementById('intgCatalog')?.addEventListener('change', (e) => {
-  if (e.target.closest('.intg-brief-toggle')) toggleDailyBrief(e.target.checked);
-});
+for (const tab of document.querySelectorAll('#intgTabs .intg-tab')) {
+  tab.addEventListener('click', () => {
+    intgFilter = tab.dataset.filter || 'all';
+    for (const t of document.querySelectorAll('#intgTabs .intg-tab')) t.setAttribute('aria-checked', String(t === tab));
+    renderIntgCatalog($('intgSearch')?.value || '');
+  });
+}
 document.getElementById('intgCatalog')?.addEventListener('click', async (e) => {
   const chip = e.target.closest('.intg-chip');
   if (chip) { askPipFromNotch(chip.dataset.ask || chip.textContent); return; }
-  if (e.target.closest('.intg-brief-now')) { askPipFromNotch(BRIEF_PROMPT); return; }
   const re = e.target.closest('.intg-recheck');
   if (re) { const c = re.closest('.intg-card'); if (c?.dataset.slug) checkIntegration(c.dataset.slug); return; }
   const btn = e.target.closest('.intg-action');

@@ -4,6 +4,7 @@ use crate::db::{now, uid};
 use crate::desktop;
 use crate::llm;
 use crate::providers;
+use crate::screen_task;
 use crate::state::AppState;
 use crate::tools;
 use once_cell::sync::Lazy;
@@ -285,7 +286,6 @@ pub async fn start_job(
         );
 
         let kit = tools::Kit::new(&prompt_clean, true);
-        let need = if crate::geo::is_place_game(&prompt_clean) { providers::Need::Places } else { providers::Need::Screen };
         let mut active_prov = prov_id.clone();
         let mut active_model = prov_model.clone();
         let mut active_prov_name = prov_name.clone();
@@ -408,10 +408,8 @@ pub async fn start_job(
                 tools::EXTRA_TOOLS,
                 desktop::sysinfo_prompt_block(&cfg)
             );
-            if crate::geo::is_place_game(&prompt_clean) {
-                sys_native.push_str(crate::geo::PLAY_PROMPT);
-                sys_fenced.push_str(crate::geo::PLAY_PROMPT);
-            }
+            sys_native.push_str(screen_task::HOW_TO_WORK);
+            sys_fenced.push_str(screen_task::HOW_TO_WORK);
             sys_native.push_str(&crate::skills::prompt());
             sys_fenced.push_str(&crate::skills::prompt());
             let intg_block = crate::integrations::prompt_block(&app_handle);
@@ -455,10 +453,21 @@ pub async fn start_job(
                 );
             };
 
-            for _round in 0..14 {
+            let (mut checking, mut proven_at, mut pushes) = (false, 0usize, 0usize);
+            let mut round = 0usize;
+            loop {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
+                // Work on the screen takes many small steps, so it gets as many as a chat.
+                if round == if computer_run.acted() { screen_task::MAX_ROUNDS } else { 14 } {
+                    if computer_run.acted() {
+                        step_final = format!("Not finished: \"{}\" took more steps than one job step may have.", step_title);
+                        gave_up = true;
+                    }
+                    break;
+                }
+                round += 1;
                 computer::forget_old_looks(&mut step_msgs);
 
                 let mut try_cands: Vec<(String, Option<String>)> = vec![(active_prov.clone(), active_model.clone())];
@@ -472,7 +481,7 @@ pub async fn start_job(
                 if use_native {
                     let has_images = step_msgs.iter().any(computer::has_image);
                     if has_images {
-                        try_cands = providers::order_for_pictures(&cfg, try_cands, need);
+                        try_cands = providers::order_for_pictures(&cfg, try_cands);
                     }
                     let mut all_no_tools = true;
                     let mut last_err = String::new();
@@ -490,6 +499,11 @@ pub async fn start_job(
                             let queue = Queue::new(&[]);
                             let said = Mutex::new(String::new());
                             computer_run.begin();
+                            let thinking = if computer_run.acted() && computer_run.goes_well() {
+                                llm::Thinking::Brief
+                            } else {
+                                llm::Thinking::Usual
+                            };
                             let result = {
                                 let mut on_delta = |d: &str| said.lock().push_str(d);
                                 let mut on_call = |call: &llm::ToolCall| queue.offer(call);
@@ -499,6 +513,7 @@ pub async fn start_job(
                                     cmodel.as_deref(),
                                     Some(cid.as_str()),
                                     &kit,
+                                    thinking,
                                     &cancel,
                                     &mut on_delta,
                                     &mut on_call,
@@ -593,9 +608,35 @@ pub async fn start_job(
                         }));
                         continue;
                     }
-                    step_final = body::visible_text(&text, true).trim().to_string();
-                    break;
+                    let said = body::visible_text(&text, true).trim().to_string();
+                    if checking {
+                        match computer::verdict(&said) {
+                            computer::Verdict::Done(rest) | computer::Verdict::Ask(rest) => {
+                                if !rest.is_empty() {
+                                    step_final = rest.to_string();
+                                }
+                                break;
+                            }
+                            computer::Verdict::Unfinished if pushes < 2 => pushes += 1,
+                            computer::Verdict::Unfinished => {
+                                step_final = said;
+                                break;
+                            }
+                        }
+                    } else {
+                        step_final = said;
+                        if !use_native || !computer_run.acted() || proven_at == tool_count {
+                            break;
+                        }
+                    }
+                    proven_at = tool_count;
+                    let Some(look) = computer_run.look(&app_handle, false).await else { break };
+                    step_msgs.push(json!({ "role": "assistant", "content": text }));
+                    step_msgs.push(computer::look_message(&computer::check_note(step_title), &look));
+                    checking = true;
+                    continue;
                 }
+                checking = false;
 
                 let mut images: Vec<String> = Vec::new();
                 let mut broke = false;
@@ -684,7 +725,8 @@ pub async fn start_job(
                 }
                 if computer_run.wants_look() {
                     if let Some(look) = computer_run.look(&app_handle, false).await {
-                        let intro = "The screen after your actions. Check that they worked and go on with the remaining steps.";
+                        let intro = format!("The screen after your actions. Compare it with the one before, correct what went wrong and go on with the remaining steps.{}", screen_task::notes(&task_id));
+                        let intro = intro.as_str();
                         step_msgs.push(if use_native {
                             computer::look_message(intro, &look)
                         } else {
@@ -718,6 +760,7 @@ pub async fn start_job(
         }
 
         ACTIVE_TASKS.lock().remove(&task_id);
+        screen_task::forget(&task_id);
         crate::review::new_request(&task_id);
         computer::calm(&app_handle);
         let _ = app_handle.emit_to("companion", "agent:step", json!({ "taskId": task_id, "done": true, "usingComputer": false }));

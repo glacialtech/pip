@@ -426,7 +426,24 @@ pub fn show_act(app: &AppHandle, x: i32, y: i32, to: Option<(i32, i32)>, ms: u64
         act["toX"] = serde_json::json!(tx.clamp(0.0, 1.0));
         act["toY"] = serde_json::json!(ty.clamp(0.0, 1.0));
     }
+    keep_overlay_on_top(app);
+    *LAST_ACT.lock() = Some(act.clone());
     let _ = app.emit_to("companion", "control:act", act);
+}
+
+/// What the overlay was last told to show, for one that is still loading.
+static LAST_ACT: parking_lot::Mutex<Option<Value>> = parking_lot::Mutex::new(None);
+
+/// A window that stays on top itself comes in front of the glow and the pointer
+/// once it is clicked.
+pub fn keep_overlay_on_top(app: &AppHandle) {
+    for label in ["companion", "notch"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if win.is_visible().unwrap_or(false) {
+                move_top(&win);
+            }
+        }
+    }
 }
 
 /// Tells the overlay how the run is doing: "working", "paused" while the user
@@ -594,6 +611,7 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     if on {
         crate::runtime::start_esc_watch(app);
     } else {
+        *LAST_ACT.lock() = None;
         crate::runtime::stop_esc_watch();
     }
     let created_now = on && show_overlay(app);
@@ -601,9 +619,19 @@ pub fn set_control_border(app: &AppHandle, on: bool, label: &str, color: &str) {
     let _ = app.emit_to("companion", "control:state", payload.clone());
     if created_now {
         let app_c = app.clone();
+        // The page takes a second or two to load, and there may be a click by then.
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(160));
-            let _ = app_c.emit_to("companion", "control:state", payload);
+            for wait in [160, 400, 600, 900, 1500] {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                let still_on = app_c.try_state::<crate::state::AppState>().is_some_and(|s| s.runtime.lock().control_on);
+                if !still_on {
+                    return;
+                }
+                let _ = app_c.emit_to("companion", "control:state", payload.clone());
+                if let Some(act) = LAST_ACT.lock().clone() {
+                    let _ = app_c.emit_to("companion", "control:act", act);
+                }
+            }
         });
     }
 }

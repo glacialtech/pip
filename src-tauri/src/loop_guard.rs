@@ -87,7 +87,7 @@ impl LoopGuard {
 }
 
 /// Short name of a call for the messages. Typed text is never repeated there.
-fn describe(tool: &str, args: &Value) -> String {
+pub(crate) fn describe(tool: &str, args: &Value) -> String {
     if matches!(tool, "type" | "ui_type") {
         return "type [redacted]".into();
     }
@@ -136,7 +136,7 @@ fn matters(key: &str, value: &Value) -> bool {
     !empty && !matches!(key, "tool" | "why" | "reason")
 }
 
-fn same_args(a: &Value, b: &Value) -> bool {
+pub(crate) fn same_args(a: &Value, b: &Value) -> bool {
     let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return a == b };
     let count = |map: &serde_json::Map<String, Value>| map.iter().filter(|(k, v)| matters(k, v)).count();
     count(a) == count(b)

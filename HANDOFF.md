@@ -1,8 +1,8 @@
 # Pip, AI Session Handoff
 
-> **Last updated:** 2026-12-24  
-> **Repo:** `glacialtech/pip` (private) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`3f560c1`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
-> **Working tree:** uncommitted section R computer-use changes (plus leftover `src-tauri/target-codex-llm/` folder, which must not be committed). Wording across the app and docs follows the style rules in section 3.  
+> **Last updated:** 2026-12-26 (v0.1.11 prepared)  
+> **Repo:** `glacialtech/pip` (public, so keep personal details out of this file) · **Branch:** `main` · **Latest release:** **`v0.1.10`** (`3f560c1`, published 2026-12-02, https://github.com/glacialtech/pip/releases/tag/v0.1.10)  
+> **Working tree:** v0.1.11 is prepared (sections N to X). Notes in `dist/relnotes-0.1.11.md`, Discord text in `dist/discord-0.1.11.md`.  
 > **v0.1.10 verification:** `npm run check` 29/29 · `npm test` 27 Rust + 5 readiness · **0 Rust warnings** (incl. bootstrapper) · `SMOKE_EXIT:0 LINGERING:0` · assets `bootstrapper.exe` (6.7 MB), `Pip-windows-x64.zip` (7.9 MB), `install.sh`; `Pip-linux-x64.tar.gz` is attached by the Linux CI workflow on the tag push.  
 > **Prior releases:** `v0.1.9` (`5f2d88e`), `v0.1.8` (`8770ec0`).  
 > **Note:** the full commit history was reworded on 2026-12-02 (professional, single subject line, no bodies), so commit hashes differ from earlier notes; all release tags were re-pointed and the releases are intact.
@@ -179,7 +179,7 @@ References: [Freefall](https://github.com/walidboulanouar/freefall) (MIT, commit
 - **Questions instead of refusals.** Send, pay, delete, close and power actions (including `discord`, `integration`, `office`, `routine` deletes and non-recursive `run`/terminal deletes) show a small pill next to the control: 15 seconds, hovering holds the time up to the 60 second `longestMs` cap, `Esc` is no, silence is no. A yes needs a real pointer click or a whole "yes" / "da" in the chat that asked. "Allow for this task" appears from the second question of the same kind in the same app (or same site parsed from the browser title), never for payments or account/subscription loss (`every_time`). Password, PIN, CVV/card fields (excluding Bosnian item codes like `šifra artikla`) and password managers stay refused.
 - **Adding to a running request** (`chat.rs::steer`, IPC `chat_steer`): what the user types or speaks while pip works reaches the model before its next step.
 - **Direct commands without a model** (`instant.rs`): open (English and Bosnian `otvori`, stripping polite words), scroll (in wheel notches), page up and down, undo, tabs, type (yielding pip to the desktop first when pip is in front). Replies are short human sentences. If a direct `open` finds nothing, the model takes over cleanly.
-- **Companion**: the mascot flies to the control in an arc (`companion/flight.js`), the speech bubble hides while acting or asking so the action label and target control stay clear, a chip shows Working, Paused or Waiting and "Esc twice to stop", and the overlay tracks primary display bounds/scale changes. With reduced motion it jumps.
+- **Companion**: the mascot flies to the control in an arc (`companion/flight.js`), the speech bubble hides while acting or asking so the action label and target control stay clear, a glow round the screen shows that pip is working (see section S), and the overlay tracks primary display bounds/scale changes. With reduced motion it jumps.
 
 **Native helper** (`rust/pip-native`): Windows' accessibility layer auto-focus is off (`SetAutoSetFocus(false)`), and `take_focus` runs only when needed. Numbered target re-checks only ignore bracketed counters (`(3)`, `[4]`), never prices or added words unless cut at the 74-character list limit. "Open X" ranks Start menu entries by name and skips uninstallers (`shortcuts.rs`). Keys follow the active keyboard layout. A press that Windows blocks is reported as an error.
 
@@ -218,6 +218,106 @@ References: [Freefall](https://github.com/walidboulanouar/freefall) (MIT, commit
 
 **Who did what:** `llm.rs` streaming and the first `instant.rs` came from "Coordinate Claude's workload", `jpeg.rs` and `flight.js` from "Unclear request", the policy, targets and review groundwork from "Clarify the work request". Its Codex build folder `src-tauri/target-codex-llm/` is a leftover and must not be committed.
 
+### S. General computer use, pip's own pointer (2026-12-24 to 2026-12-25, unreleased)
+
+An earlier attempt hardcoded one kind of game (`geo.rs`, `geo_map.rs`, `src-tauri/data/`, a `geo_map` tool, a name check that decided about screenshots, step limit and model). All of it is gone. **Do not bring back lists of games, sites or keywords.** Rules that depend on what pip is doing live in `screen_task.rs`:
+
+- **Follow-ups.** `screen_task::used` marks a thread whenever pip used the screen. The next message goes on with that task whatever its words are: fresh screenshot, the older request and the notes in the prompt, `Kit::whole()` (all tools), the same `MAX_ROUNDS` (80, one limit for every request) and `select_provider(.., on_screen = true)`. It ends after 30 minutes or three messages without screen work. Kept in memory only.
+- **The window in front comes first.** "open X" runs without a model only when X is a known app, site, Start menu entry or address (`desktop::is_known_target`). A lone "open settings" checks the front window for a control of that name first. In a chat, the first `open` of something the user did not name (`screen_task::clearly_asked`) comes back once with `LOOK_IN_FRONT`; the same call again runs. "maps", "docs" and "drive" are no site shortcuts any more.
+- **Which model looks** (`providers.rs`): `sees` tells from the id whether a model takes pictures, `vision_model_for` keeps the chosen model if it does, `order_for_pictures` keeps the provider in use if it sees and otherwise goes by `eye_strength` (family, size, generation). In automatic mode the strongest one looks. New model families may need a line in `sees`.
+- **The loop** (`HOW_TO_WORK`, in chat and jobs): look, one step, look, compare, correct. The two newest screenshots stay in the history so the model can compare them. The `note` tool keeps up to 12 short facts per thread or job; they come back with every look.
+- **Stopping needs proof.** After screen work, an answer without tool calls gets one hidden check with a fresh screenshot (`computer::check_note`). The model answers `DONE`, `ASK` or goes on; anything else is pushed back up to twice. This replaced the English phrase lists. It costs one more model call per task.
+- **Tools for every request.** Any provider except Ollama on this PC always gets the tools, because word lists missed tasks. Ollama still uses `needs_tools`, since the long tool list is slow there.
+- **Jobs**: 14 rounds per step as before, 80 once the step uses the screen.
+- **pip's own pointer** (`pointer.rs`, `rust/pip-native`): clicks, drags, hovers and the wheel are posted to the window, the user's mouse does not move. Modifier-clicks are not possible that way, and some WinForms controls ignore a posted drag. The overlay shows `companion/pip-pointer.svg` and the glow; the chip text is for screen readers only.
+
+**Tested** (debug build, hidden desktop, nothing on the user's screen):
+- `cargo test --lib`: 223 passed, 0 failed, 3 ignored. `rust/pip-native`: see section R command. `node --test`: 29 passed. 0 warnings.
+- Scripted model: all scenarios of `drive.mjs` pass except `job_vs_chat_stop`, plus follow-up, held-back Google Maps, proof before stopping and the pointer. `job_vs_chat_stop` fails with a build from 24 Dec too: stopping a chat reply counts as a takeover for a running job, which then looks again before it goes on. The scripted model does not go on.
+- Real models: with DeepSeek chosen (cannot see), Claude Sonnet did the looking. WorldGuessr tutorial round: 6 miles off, 4,976 points. OpenGuessr random round, then "open the map and find the place, then guess" as a second message: stayed in the game, 3,040 m off. jspaint: a house with a red roof, a door and a sun, by position only.
+
+**Not tested:** geoguessr.com itself (needs the user's account; its rules forbid outside help), the visible desktop with the user's hands on the mouse, a paired browser, Linux. In the live runs `open` was switched off (`PIP_TEST_NO_OPEN`, debug builds only) so nothing could open in the user's browser.
+
+**Default model ids:** updated in section X.
+
+### T. Hover that holds, speed, new cursor, quiet runs (2026-12-25, unreleased)
+
+- **Why things closed.** After a posted `WM_MOUSEMOVE` Chromium asks Windows where the mouse is, finds the user's mouse elsewhere and sends "leave" within 100 ms. Posted messages cannot hold a hover.
+- **How it holds now** (`rust/pip-native/src/hold.rs`). In Chromium windows a synthetic pen hovers, refreshed every 60 ms, and the user's mouse stays put. In other windows the real mouse rests on the spot and goes back afterwards. Presses, drags and scrolls in Chromium borrow the real mouse for about 30 to 300 ms, because the browser asks for it right after the pen lifts. The order matters: lift, hover again, only then put the mouse back. A first posted click or drag also leaves the pen on the spot.
+- **pip's own press is not a hand.** Windows reports a pen press as a mouse button and may move the mouse to it. `OWN_PRESS` covers that. Before this, every click ended the hover.
+- **Lost hover.** `pointer::slipped` and `hover_again` go back over the last 3 spots before the next screenshot. A click, drag or scroll by position is refused when the hover was lost. A click, or the first drag of a series, is also refused when the area there changed size since the screenshot (`Computer::is_outdated`), at most twice in a row.
+- **Speed.** `timing.rs` logs `[timing]` lines per answer and per task. Changes: `opt-level = 1` for debug builds (screenshots 0.9 s to 0.1 s), shorter settle times in `screen_watch.rs`, shorter pointer flight, prompt caching for Claude and xAI, lower thinking effort for routine steps with the same model (`Thinking::Brief`, only while `goes_well()`), several safe steps per answer, and close-ups (`closeup:true`) for exact aim.
+- **Quiet.** Screen work shows no comments, only the final answer or a question (`Reply.muted`, `Reply.held` in `chat.rs`).
+- **Cursor and glow.** `pip-pointer.svg` is traced from the user's picture, tip at 6,6 of 90, no rotation. The mascot and its label are hidden while pip controls the computer. `flyMascot` stays for approval questions outside a run. `keep_overlay_on_top` raises the overlay at every step, because a clicked always-on-top window came in front of it. State and last action are sent again while the overlay page loads.
+
+**Tested:** `cargo test --lib` 230 passed, 3 ignored; `rust/pip-native` 33 passed; `node --test` 29 passed; 0 warnings. Scripted scenarios pass except `job_vs_chat_stop`, which failed before too. On the real screen, with the mouse resting in the same browser window, a strict page (closes 250 ms after the pointer leaves) stayed open through zoom, pin and guess with grok-4.5, and a nested hover menu was opened and clicked. A simulated mouse movement closed it; pip restored the hover and looked again.
+
+**Times** (WorldGuessr, grok-4.5, real screen): before 144 s; after, with close-ups, 70 s and 86 s, and a third run did not finish in 130 s because the model kept using the wrong zoom button and thought longer. Without close-ups one run took 82 s and three did not finish in 110 to 170 s. Treat "twice as fast" as not reached reliably. The last hover, flight and DONE changes have no finished WorldGuessr run.
+
+**Not tested:** geoguessr.com itself, a real hand on the mouse, Claude caching and effort. Providers without credit could not be tested.
+
+### U. The silent switch to a weak model (2026-12-25, unreleased)
+
+The next real run failed completely: the first provider had no credit left, and in automatic mode pip went on with `gpt-4o-mini` without a word. It clicked the wrong things and then claimed success. Evidence: `ai-usage.json` and the thread in `pip.db`.
+
+- **`visionModel` could downgrade.** The OpenAI slot had `model: gpt-4.1` and `visionModel: gpt-4o-mini`, and the vision setting always won. Now it wins only when the main model is blind or weaker (`vision_model_for`). `local` is unchanged.
+- **Ranking.** GPT-4 and older rank below grok-4.5 for pictures (`eye_strength`). A provider that takes over in a screen task also gets its control model.
+- **The switch is told.** `providers::switch_notice`: "Grok has no credit left. I'm using OpenAI (gpt-4.1) instead.", once per account until it works again, with a warning when the new model is a small one. Chat only: `agent_runner.rs` jobs do not say it yet.
+- **DONE is always checked.** The shortcut of section T that accepted DONE without a separate check is gone. It costs one more answer per task.
+- **Tested:** `cargo test --lib` 232 passed, 3 ignored; 0 warnings; `node --test` passed; scripted scenarios pass except `job_vs_chat_stop` (older). A scripted copy of the user's setup (Grok answers 403 without credit, OpenAI with the settings above) passes. The pointer scenarios need `E2E_WIN=testwin2.ps1` and `PIP_TEST_SCREEN=1`.
+- **Not tested:** a real game with `gpt-4.1`. It may still aim and recognise places worse than grok-4.5. Ask the user before paid runs.
+
+### V. Real rounds, exact places, newer OpenAI models (2026-12-26, unreleased)
+
+Real OpenGuessr rounds with OpenAI models. `gpt-4.1` finished one 6,277 km off and got stuck in the next. Causes and fixes, none of them specific to maps:
+
+- **Words with exact places.** Every look carries a list "Words on the screen" from `screen_words` in `rust/pip-native/src/winrt.rs`: four parts, enlarged twice, read at the same time, about 140 ms. `words_block` in `desktop.rs` leaves out what the control list has. Models read well and place badly, so they aim with these numbers.
+- **Slanted text shifted all OCR places.** Windows turns the picture (`OcrResult.TextAngle`) and measures in the turned one, up to 80 px off. `turned()` puts it back, also for `click_text` and `zoom`. Measured within 1 px.
+- **Circles.** `trail.rs` tells the model which text is new, which text is nearest to its click, and that the same step led to the same screen again. After 6 such rounds the run ends as stuck. `loop_guard` could not see it, because every pop-up or advert counted as a change.
+- **Models that do not think first** (`providers::thinks`) are asked for one or two short lines before a call. The user does not see them.
+- **GPT-5.4 and later with tools.** Chat Completions answers 400 unless `reasoning_effort` is `none`. `send_body` in `llm.rs` now sends that and remembers it. Before, such models fell back to plain text without any action. The Responses API would allow thinking; not done.
+- The catalog's control model for OpenAI is `gpt-6.1-terra`. It ranks above grok-4.5 for pictures.
+- **"Stopped"** shows at most four short last steps, no raw output.
+
+| Round | Model | Time | Off by |
+|---|---|---|---|
+| og1 | gpt-4.1 | 96 s | 6,277 km |
+| og2 | gpt-4.1, with the word list | stuck, 150 s | no guess |
+| og4 | gpt-6.1-terra | 59 s | 105 km |
+| og5 | gpt-6.1-terra | 99 s | 163 m |
+| og6 | gpt-6.1-terra | guess at 146 s, then the test limit of 150 s | 394 km |
+| og7 | gpt-6.1-terra | guess at 149 s, then the test limit | 13 m |
+
+og6 walked along the street for long; og7 lost a minute on a slow web lookup by command. The prompt now limits both, but no real round ran after the last of these prompt changes and the shorter "Stopped" text.
+
+**Tested:** `cargo test --lib` 237 passed, 3 ignored; helper 34; `node --test` 124; 0 warnings; scripted scenarios pass except `job_vs_chat_stop` (older). **Not tested:** geoguessr.com itself, jobs in the background with the new notes.
+
+### W. The Skydive guide, applied (2026-12-26, unreleased)
+
+The user gave a technical guide to Skydive and asked for the same way of working. Most of it was there already (look and act loop, stale position checks, takeover, settling, notes, close-ups, untrusted screen text, timing). Added:
+
+- **Keys that stay down.** `key` takes `hold` (seconds, up to 10) and `times` (up to 50). The helper has `key_down` and `key_up`, repeats like a real keyboard, and lets go by itself after the time, on Stop, and when it ends.
+- **Drags along a line.** `drag` takes `path` with 2 to 60 points, for drawing and sliders. `drag` and `move` also take `dx`/`dy` from the pointer. `computer::from_offset` turns these into places before anything else sees the call.
+- **Typed text is read back** (`desktop::typed_well`). When the field holds something else, Enter is held back and the model is told what the field reads. Password fields are never read.
+- **Looking again.** `wait` brings a new picture. A picture taken while the screen still changes says so.
+- **Another monitor.** When the window in front is on a monitor outside the picture, the model is told to bring it over with `win+shift+left`. Pip still sees and controls only the captured monitor.
+- **Steps carry over.** `screen_task::steps` gives the next message in the thread the last 12 steps and how each ended, without typed text.
+
+**Tested:** `cargo test --lib` 242 passed, 3 ignored; helper 35; `node --test` 124; `npm run check` 33 files; 0 warnings. Scripted scenarios with a fake model pass, including new ones for path, offset, wait and steps, except `job_vs_chat_stop` (older). With real input in test windows, helper only: held keys, and reading a field that had cut the text. **Not tested:** a second monitor, Enter being held back in the whole app, step memory for text-only models, any real model with the new tools. **Known:** apps that ask Windows for the mouse position instead of reading window messages (a Tk canvas, for example) do not see background drags.
+
+### X. Pip's own mouse, places on maps, release v0.1.11 (2026-12-26)
+
+- **Never the user's mouse.** Hovers, clicks, drags and scrolls use a synthetic pen and posted messages (`rust/pip-native/src/hold.rs`, `win.rs`). `computerAccess.borrowMouse` (Settings → Computer, "Let pip borrow my mouse", off) allows the real mouse for clicks and drags in apps that ignore the pointer.
+- **Two small exceptions in Chromium.** After any pen message Chromium drops posted mouse messages until a real mouse message arrives. A 2 px nudge there and back clears that, once before the first scroll. If the user's mouse is over another program at that moment, it is borrowed for about 12 to 25 ms.
+- **Panels stay open after a press** because the pen keeps moving by 1 px for 8 steps.
+- **`at` and `geo`** on click, move and scroll (`src-tauri/src/places.rs`). `at` finds a word on the live screen, with optional `dx`/`dy`. `geo` takes lat/lon and some known places on the screen and fits a Web Mercator map to them. Both are looked up at the moment of the step, so several steps fit in one answer.
+- **Prompt** (`HOW_TO_WORK` in `screen_task.rs`): chain steps, prefer keys, give a usable answer first when time is short.
+- **Default models** checked against the providers' own model lists: Claude `claude-sonnet-5-6`, DeepSeek `deepseek-flash`, Kimi `kimi-k3.1-pro`, Gemini `gemini-3.8-flash` (easy tasks `gemini-3.5-flash-lite`), Grok `grok-4.5` (from real runs, the list was not reachable). Saved settings are not changed. Plain Claude chat now allows 8192 tokens, because newer models think inside that limit.
+- **`scripts/build.cjs` stops every running pip.** To build while pip is open, use a copy without that step.
+- **Linux check from Windows:** `cargo check --target x86_64-unknown-linux-gnu` works with stand-ins for `pkg-config` and the C compiler. It passes. It does not link or run anything.
+
+**Tested:** `cargo test --lib` 246 passed, 3 ignored; helper 35; `node --test` 124; `npm run check` 33 files; 0 warnings on Windows. Scripted scenarios pass except `job_vs_chat_stop` (older). On the real screen with a scripted model and a test map: map opened, zoomed twice, pin 22 km from the target, guess sent, 7.1 s, the user's mouse did not move. **Not tested:** `at`/`geo` with a real model, the borrow setting, scrolling while the user's mouse is over another program, a second monitor, new defaults for Gemini, Kimi and Groq in a real chat.
+
 ## 2. Next AI Playbook (What's Pending)
 
 1. **Not yet verified on real accounts (do these first if the user reports problems):**
@@ -228,7 +328,7 @@ References: [Freefall](https://github.com/walidboulanouar/freefall) (MIT, commit
    - `node scripts/third-party-notices.cjs` if dependencies changed.
    - Bump the version in **all 5 places** (`VERSION`, `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and the `.sv-version` label in `frontend/renderer/home/index.html`), plus the `VERSION-x.y.z` badge in `README.md`.
    - `npm run check`, `npm test` (**0 Rust warnings**), `node scripts/build.cjs`, `cargo build --release --manifest-path rust/bootstrapper/Cargo.toml`, then `PIP_SMOKE=1` (`SMOKE_EXIT:0 LINGERING:0`).
-   - Package: zip `dist/pip-win32-x64` → `dist/Pip-windows-x64.zip`, copy `rust/bootstrapper/target/release/bootstrapper.exe` → `dist/`. (`npm run release` does build+zip but only commits the version files and uses short notes, doing it by hand keeps the full commit and template notes.)
+   - Package: zip the **contents** of `dist/pip-win32-x64` (with `pip.exe` at the top, no folder around it, or the installer fails) → `dist/Pip-windows-x64.zip`, copy `rust/bootstrapper/target/release/bootstrapper.exe` → `dist/`. (`npm run release` does build+zip but only commits the version files and uses short notes, doing it by hand keeps the full commit and template notes.)
    - Commit everything (no `Co-Authored-By` trailer, see rules), tag, push `main` + tag, then `gh release create vX.Y.Z dist/bootstrapper.exe dist/Pip-windows-x64.zip install.sh --repo glacialtech/pip --latest --title "pip X.Y.Z" --notes-file <notes>`.
    - **Release notes template** (match v0.1.7/v0.1.8): `## pip X.Y.Z` → `_say it, pip does it._` → `### What's new` (bold lead + plain explanation per bullet) → `### Bug fixes` → `### Install` (Windows bootstrapper paragraph + Linux `curl … install.sh | bash` + "Or grab the archive…").
 3. **Optional future follow-ups:**
@@ -263,6 +363,7 @@ References: [Freefall](https://github.com/walidboulanouar/freefall) (MIT, commit
 | App control (running apps, Discord, Office) | `src-tauri/src/{apps.rs,office.rs}`, hooked from `desktop::open_target` and `tools.rs` |
 | Release & legal | `scripts/{build.cjs,release.cjs,third-party-notices.cjs}`, `THIRD_PARTY_NOTICES.md`, `frontend/renderer/board/fonts/OFL.txt` |
 | AI chat, tools & jobs | `src-tauri/src/{chat.rs,llm.rs,tools.rs,agent_runner.rs,presence.rs}` |
+| Computer use | `src-tauri/src/{computer.rs,screen_task.rs,screen_watch.rs,loop_guard.rs,takeover.rs,pointer.rs,targets.rs,policy.rs,review.rs,instant.rs}` |
 | Voice & desktop daemon | `src-tauri/src/{audio.rs,tts.rs,desktop.rs,voice_input.rs,runtime.rs}`, `rust/pip-native/`, `scripts/audio/tts_server.py` |
 | Notch & Home/Settings UI | `frontend/renderer/notch/{index.html,notch.js,notch.css,pet.js}`, `frontend/renderer/home/{index.html,home.js,settings.css,feature-settings.js,voice.js}` |
 

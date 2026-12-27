@@ -56,6 +56,42 @@ fn process_aliases(target: &str) -> Vec<&'static str> {
     }
 }
 
+/// Whether this is the name of an app pip knows.
+pub fn is_known(target: &str) -> bool {
+    !process_aliases(target).is_empty()
+}
+
+/// Whether the Start menu has a shortcut with this name, also with a version behind it.
+pub fn in_start_menu(target: &str) -> bool {
+    let wanted = target.trim().to_lowercase();
+    if wanted.is_empty() {
+        return false;
+    }
+    let mut folders: Vec<std::path::PathBuf> = ["ProgramData", "APPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|base| std::path::Path::new(&base).join("Microsoft\\Windows\\Start Menu\\Programs"))
+        .collect();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"))
+                && path.file_stem().is_some_and(|s| is_shortcut_name(&s.to_string_lossy().to_lowercase(), &wanted))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_shortcut_name(name: &str, wanted: &str) -> bool {
+    name.strip_prefix(wanted)
+        .is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit() || c == '(')))
+}
+
 /// Apps where "open" must keep its own launch behavior (always running, or have
 /// special new-document logic) and must never be short-circuited by a focus.
 fn never_shortcut(target: &str) -> bool {

@@ -1,5 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
-  <!-- Mirror image of itself about the line from the tip through the notch. -->
-  <path d="M8 8L92 44L54 54L44 92Z" fill="#2f6fe0" stroke="#2f6fe0" stroke-width="14" stroke-linejoin="round"/>
-  <path d="M8 8L92 44L54 54L44 92Z" fill="#4c8dff" stroke="#f8fbff" stroke-width="5" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90">
+  <!-- The tip, which is the spot pip clicks, is at 6 6. -->
+  <path fill="#4c8dff" d="M17.73 9.48L63.74 38.08C65.96 39.46 68.57 40.57 70.52 42.35C72.04 43.74 72.53 45.78 72.39 47.76C71.89 54.48 64.24 54.05 59.23 54.46L47.50 55.40C37.47 56.21 35.54 56.40 30.02 64.91L21.81 77.54C19.14 81.65 15.75 88.44 9.61 84.37C8.46 83.61 7.19 82.52 6.76 81.15C5.91 78.42 6.09 74.98 5.92 72.12L2.73 19.80C2.57 17.15 2.15 14.32 2.24 11.68C2.41 7.01 7.34 4.56 11.41 5.80C13.56 6.46 15.82 8.29 17.73 9.48Z"/>
 </svg>

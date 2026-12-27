@@ -40,6 +40,8 @@ const ALONE: u8 = 40;
 const SMALL: usize = 12;
 /// A block that moved in this many samples belongs to something that keeps moving.
 const STEADY: u8 = 5;
+/// From this many blocks on, a changed area is more than a button that lights up.
+const RESIZED: usize = 12;
 /// Movement in more than a quarter of the screen is never "a small area".
 const LARGE: usize = BLOCKS / 4;
 
@@ -80,6 +82,65 @@ impl Frame {
     #[cfg(not(windows))]
     fn grab() -> Option<Self> {
         None
+    }
+}
+
+/// The screen as the model saw it, to tell whether a position still means the
+/// same thing when it is used.
+pub struct Looked {
+    frame: Frame,
+    /// Blocks that keep changing without anybody doing anything.
+    lively: Vec<bool>,
+}
+
+impl Looked {
+    pub fn now() -> Option<Self> {
+        if SHOWN_IN_RECORDINGS.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(Self { frame: Frame::grab()?, lively: vec![false; BLOCKS] })
+    }
+
+    /// The blocks around a pixel, at most three by three.
+    fn around(&self, (x, y): (i32, i32)) -> Vec<usize> {
+        let (ox, oy, w, h) = self.frame.place;
+        if x < ox || y < oy || x >= ox + w || y >= oy + h {
+            return Vec::new();
+        }
+        let block = (y - oy) as usize * (BLOCKS / BLOCK_COLS) / h as usize * BLOCK_COLS
+            + (x - ox) as usize * BLOCK_COLS / w as usize;
+        neighbours(block, BLOCK_COLS, BLOCKS / BLOCK_COLS).collect()
+    }
+
+    /// Whether something opened, closed or changed its size over this pixel since.
+    fn outdated(&self, now: &Frame, ignored: &[bool], at: (i32, i32)) -> bool {
+        if self.frame.place != now.place {
+            return true;
+        }
+        let near = self.around(at);
+        areas(&self.frame, now, ignored).iter().filter(|area| !area.small).any(|area| {
+            let mut blocks = vec![false; BLOCKS];
+            for &cell in &area.cells {
+                blocks[block_of(cell)] = true;
+            }
+            blocks.iter().filter(|b| **b).count() >= RESIZED
+                && near.iter().filter(|b| blocks[**b] && !self.lively[**b]).count() * 2 > near.len()
+        })
+    }
+
+    /// This place changes all the time, so a change there says nothing.
+    pub fn lively_at(&mut self, at: (i32, i32)) {
+        for block in self.around(at) {
+            self.lively[block] = true;
+        }
+    }
+
+    /// The places that were found to change all the time stay known.
+    pub fn after(mut self, older: Option<&Looked>) -> Self {
+        if let Some(older) = older {
+            self.lively.clone_from(&older.lively);
+        }
+        self
     }
 }
 
@@ -341,9 +402,9 @@ struct Pace {
 fn pace(after: After, last: bool, browser: bool) -> Pace {
     // The next action only needs the reaction to be on the screen, not finished.
     let (quiet, min, max) = match (after, last) {
-        (After::Page, true) => (500, 700, 4000),
+        (After::Page, true) => (300, 400, 4000),
         (After::Page, false) => (250, 300, 4000),
-        (_, true) => (if browser { 300 } else { 140 }, 250, 2500),
+        (_, true) => (if browser { 200 } else { 120 }, 180, 2500),
         (_, false) => (if browser { 100 } else { 60 }, 0, 1500),
     };
     let first = match after {
@@ -449,6 +510,11 @@ impl Watch {
         seen
     }
 
+    /// Whether the place of this pixel looked different when the model saw it.
+    pub fn outdated(&self, seen: &Looked, at: (i32, i32)) -> bool {
+        self.judge.as_ref().is_some_and(|judge| seen.outdated(&judge.first, &judge.ignored, at))
+    }
+
     /// Share of the screen that differs from `start()` in the newest sample.
     pub fn since_start(&self) -> f32 {
         self.judge.as_ref().map_or(0.0, Judge::share)
@@ -520,6 +586,11 @@ fn cover(ignored: &mut [bool], (ox, oy, w, h): (i32, i32, i32, i32), (x0, y0, x1
             ignored[y * COLS + x] = true;
         }
     }
+}
+
+/// False when the window in front is on a monitor that screenshots do not show.
+pub fn front_is_in_picture() -> bool {
+    front::on_primary()
 }
 
 #[cfg(windows)]
@@ -717,7 +788,7 @@ mod tests {
         for after in [menu, text] {
             let mut judge = judge(&empty);
             let after = after.frame();
-            assert_eq!(play(&mut judge, press(), |_| after.clone()), (true, 250, true));
+            assert_eq!(play(&mut judge, press(), |_| after.clone()), (true, 200, true));
             assert!(judge.share() > 0.0 && judge.share() < 0.1);
         }
     }
@@ -794,12 +865,27 @@ mod tests {
             play(&mut Judge::new(empty.clone(), vec![false; COLS * ROWS]), pace(after, last, browser), at(change))
         };
         assert_eq!(run(After::Press, true, false, 1000), (true, 1150, true));
-        assert_eq!(run(After::Press, true, true, 1000), (true, 1300, true));
+        assert_eq!(run(After::Press, true, true, 1000), (true, 1200, true));
         assert_eq!(run(After::Press, false, false, 100), (true, 200, true));
         assert_eq!(run(After::Press, true, false, 9999), (false, 1500, true));
         assert_eq!(run(After::Nudge, true, false, 9999), (false, 400, true));
-        assert_eq!(run(After::Page, true, true, 50), (true, 700, true));
-        assert_eq!(run(After::Page, true, true, 2000), (true, 2500, true));
+        assert_eq!(run(After::Page, true, true, 50), (true, 400, true));
+        assert_eq!(run(After::Page, true, true, 2000), (true, 2300, true));
+    }
+
+    #[test]
+    fn a_position_is_outdated_when_its_surroundings_changed_size() {
+        let none = vec![false; COLS * ROWS];
+        let small = Screen::new().paint(1500, 700, 300, 200, 60);
+        let large = Screen::new().paint(900, 300, 900, 600, 60);
+        let mut seen = Looked { frame: large.frame(), lively: vec![false; BLOCKS] };
+        assert!(seen.outdated(&small.frame(), &none, (1000, 400)), "the panel closed");
+        assert!(!seen.outdated(&large.frame(), &none, (1000, 400)));
+        assert!(!seen.outdated(&small.frame(), &none, (200, 200)), "far away");
+        let lit = large.clone().paint(1000, 400, 80, 40, 120);
+        assert!(!seen.outdated(&lit.frame(), &none, (1040, 420)), "only a button that lit up");
+        seen.lively_at((1000, 400));
+        assert!(!seen.outdated(&small.frame(), &none, (1000, 400)), "it changes all the time");
     }
 
     #[test]

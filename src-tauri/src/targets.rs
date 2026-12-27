@@ -246,11 +246,16 @@ fn word_target(v: &Value, read_words: impl FnOnce(i32, i32) -> Option<String>) -
 }
 
 /// Finds words that are visible on screen.
-pub fn find_words(wanted: &str, nth: i64) -> Result<Found, String> {
+pub fn find_words(wanted: &str, nth: i64, near: Option<(i32, i32)>) -> Result<Found, String> {
     let mut last = String::from("error: provide text to click");
     let _hidden = PipHidden::new();
     for query in spellings(wanted, 4) {
-        match desktop::native_call("text_find", json!({ "text": query, "nth": nth.max(1) }), 25000) {
+        let mut ask = json!({ "text": query, "nth": nth.max(1) });
+        if let Some((x, y)) = near {
+            ask["nearX"] = json!(x);
+            ask["nearY"] = json!(y);
+        }
+        match desktop::native_call("text_find", ask, 25000) {
             Ok(v) => return Ok(word_target(&v, words_at)),
             Err(e) => {
                 last = plain(e);
@@ -263,15 +268,15 @@ pub fn find_words(wanted: &str, nth: i64) -> Result<Found, String> {
 
 /// `click_text`: the exact label from the window's own list when there is one,
 /// which is quicker and hits the control itself, otherwise the words on screen.
-pub fn find_text(wanted: &str, nth: i64, plain_click: bool) -> Result<Found, String> {
-    if nth <= 1 && plain_click {
+pub fn find_text(wanted: &str, nth: i64, near: Option<(i32, i32)>, plain_click: bool) -> Result<Found, String> {
+    if nth <= 1 && near.is_none() && plain_click {
         match find_control(wanted, "", "", false) {
             Ok(found) if found.target.name.eq_ignore_ascii_case(wanted.trim()) => return Ok(found),
             Err(e) if !not_found(&e) => return Err(e),
             _ => {}
         }
     }
-    let by_words = find_words(wanted, nth);
+    let by_words = find_words(wanted, nth, near);
     if by_words.as_ref().err().is_some_and(|e| not_found(e)) && nth <= 1 && plain_click {
         return find_control(wanted, "", "", false).or(by_words);
     }
@@ -282,7 +287,7 @@ pub fn find_text(wanted: &str, nth: i64, plain_click: bool) -> Result<Found, Str
 pub fn find_named(name: &str, kind: &str, app: &str) -> Result<Found, String> {
     find_control(name, kind, app, false).or_else(|e| {
         if app.is_empty() && kind.is_empty() && not_found(&e) {
-            find_words(name, 1)
+            find_words(name, 1, None)
         } else { Err(e) }
     })
 }
@@ -387,7 +392,9 @@ pub fn fill(found: &Found, words: &str, clear: bool, submit: bool) -> Result<Str
                     desktop::tap_key("ctrl+end")?;
                 }
                 desktop::type_text(words)?;
-                format!("typed {} chars into [{}] \"{}\"", words.chars().count(), found.target.role, found.target.name)
+                let mut said = format!("typed {} chars into [{}] \"{}\"", words.chars().count(), found.target.role, found.target.name);
+                desktop::typed_well(words, &mut said);
+                said
             }
         }
         How::Words { note } => {
@@ -397,7 +404,9 @@ pub fn fill(found: &Found, words: &str, clear: bool, submit: bool) -> Result<Str
                 desktop::clear_focused_field()?;
             }
             desktop::type_text(words)?;
-            format!("clicked {} and typed {} chars", note, words.chars().count())
+            let mut said = format!("clicked {} and typed {} chars", note, words.chars().count());
+            desktop::typed_well(words, &mut said);
+            said
         }
     };
     if submit {

@@ -57,11 +57,9 @@
         <nav class="sv-nav" aria-label="Settings categories">
           <button class="sv-nav-btn active" data-cat="model"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><span>Model</span><span id="navModel" class="sv-nav-meta"></span></button>
           <button class="sv-nav-btn" data-cat="computer"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span>Computer</span></button>
-          <button class="sv-nav-btn" data-cat="memory"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4.5L5 20V5a1 1 0 0 1 1-1z"/></svg></span><span>Memory</span><span id="navMemoryCount" class="sv-nav-count"></span></button>
 
-          <div class="sv-group">Voice</div>
-          <button class="sv-nav-btn" data-cat="voice"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></span><span>Voice</span></button>
-          <button class="sv-nav-btn" data-cat="transcription"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-3 0h6"/></svg></span><span>Microphone</span></button>
+          <div class="sv-group">Audio</div>
+          <button class="sv-nav-btn" data-cat="voice"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 5-5 4H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></span><span>Voice &amp; Audio</span></button>
 
           <div class="sv-group">Desktop</div>
           <button class="sv-nav-btn" data-cat="presence"><span class="sv-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4"/></svg></span><span>Notch &amp; cursor</span></button>
@@ -72,23 +70,82 @@
 
           <div class="sv-nav-foot">
             <button id="settingsBack" class="sv-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg><span>Back to chat</span></button>
-            <span class="sv-version">pip 0.1.10</span>
+            <span class="sv-version">pip 0.1.11</span>
           </div>
         </nav>
 
         <div class="sv-main">
           <header class="sv-top">
             <div><div class="sv-title-row"><h2 id="svCatTitle" class="sv-cat-title">Model</h2><span id="svCatSub" class="sv-cat-sub"></span></div><p id="svCatDesc" class="sv-cat-desc"></p></div>
-            <div class="sv-top-right"><span id="settingsStatus" class="sv-status" role="status"></span><button id="settingsSave" class="gel">Save</button></div>
+            <div class="sv-top-right"><span id="settingsStatus" class="sv-status" role="status" aria-live="polite"></span></div>
           </header>
           <div class="sv-scroll">
             <section class="sv-panel" data-cat="model">
               <div class="sv-label">Routing</div>
               <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Dynamic model selection</b><small>Uses lighter models for simple requests and stronger models for harder tasks. Turn off to always use the provider selected below in chat.</small></span><input id="api_dynamicMode" type="checkbox" class="switch" /></label>
+                <div class="seg-row">
+                  <div class="set-text">
+                    <b>Model routing</b>
+                    <small id="routingDesc">Uses lighter models for simple requests and stronger models for harder tasks</small>
+                  </div>
+                  <div class="seg" role="radiogroup" aria-label="Model routing" data-seg="routing">
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="dynamic">Dynamic</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="single">Single</button>
+                  </div>
+                </div>
+                <input id="api_dynamicMode" type="checkbox" hidden />
               </div>
+
               <div class="sv-label">Provider</div>
               <div class="card flush"><div id="providerGrid" class="prov-list" role="radiogroup" aria-label="Model provider"></div></div>
+
+              <div class="sv-label">Configuration</div>
+              <div class="card prov-card">
+                <div class="prov-head">
+                  <span id="pvLogo" class="prov-logo-box lg" aria-hidden="true"></span>
+                  <div class="prov-head-text"><b id="pvName">Ollama</b><small id="pvTag">On your PC</small></div>
+                  <span id="pvBadge" class="badge"></span>
+                </div>
+                <label id="pvKeyRow" class="fld">API key <input id="pv_key" type="password" autocomplete="off" /></label>
+                <label class="fld">Model
+                  <span class="with-btn"><input id="pv_model" list="pvModels" autocomplete="off" /><button id="pvFetch" class="btn small" type="button">Fetch</button></span>
+                </label>
+                <datalist id="pvModels"></datalist>
+                <div id="pvChips" class="chips" aria-label="Suggested models"></div>
+                <details class="adv">
+                  <summary>Advanced overrides</summary>
+                  <div class="fld-grid">
+                    <label class="fld">Vision model <em>sees your screen</em><input id="pv_vision" list="pvModels" autocomplete="off" placeholder="Same as model" /></label>
+                    <label class="fld">PC control model <em>drives apps</em><input id="pv_control" list="pvModels" autocomplete="off" placeholder="Same as model" /></label>
+                  </div>
+                  <label class="fld">Base URL <input id="pv_base" autocomplete="off" /></label>
+                </details>
+              </div>
+
+              <div id="ollamaRow" class="card">
+                <label class="set-row first"><span class="set-text"><b>Run Ollama only while pip is open</b><small>Starts with pip and frees the model when you quit or switch provider</small></span><input id="manageOllama" type="checkbox" class="switch" /></label>
+              </div>
+
+              <div class="sv-label">Reliability</div>
+              <div class="card">
+                <div class="set-row first"><span class="set-text"><b>Connection</b><small id="pvHealth">Check whether this model answers, has credit, and can see your screen</small></span><button id="pvCheck" class="btn small" type="button">Check</button></div>
+                <div class="set-row">
+                  <span class="set-text"><b>Screen vision</b><small>How pip inspects your screen when this model runs</small></span>
+                  <div class="seg" role="radiogroup" aria-label="Screen vision" data-seg="vision_mode">
+                    <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="auto">Auto</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="local">Local eyes</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="model">Model only</button>
+                  </div>
+                  <select id="vision_mode" hidden>
+                    <option value="auto">Automatic</option>
+                    <option value="local">Local eyes</option>
+                    <option value="model">This model only</option>
+                  </select>
+                </div>
+                <label class="fld">Fallback provider
+                  <select id="api_fallback"><option value="">No fallback</option></select>
+                </label>
+              </div>
 
               <div class="sv-label">Usage</div>
               <div id="usageCard" class="card usage-card">
@@ -104,159 +161,186 @@
                 <div id="usageBar" class="usage-stack-bar" aria-hidden="true"></div>
                 <div id="usageList" class="usage-list"></div>
               </div>
-
-              <div class="sv-label">Model</div>
-              <div class="card prov-card">
-                <div class="prov-head">
-                  <div class="prov-head-text"><b id="pvName">Ollama</b><small id="pvTag">On your PC</small></div>
-                  <span id="pvBadge" class="badge"></span>
-                </div>
-                <label id="pvKeyRow" class="fld">API key <input id="pv_key" type="password" autocomplete="off" /></label>
-                <div class="fld-grid">
-                  <label class="fld">Model
-                    <span class="with-btn"><input id="pv_model" list="pvModels" autocomplete="off" /><button id="pvFetch" class="btn small" type="button">Fetch</button></span>
-                  </label>
-                  <label class="fld">Vision model <em>sees your screen</em><input id="pv_vision" list="pvModels" autocomplete="off" placeholder="same as model" /></label>
-                  <label class="fld">PC control model <em>drives apps step by step</em><input id="pv_control" list="pvModels" autocomplete="off" placeholder="same as model" /></label>
-                </div>
-                <datalist id="pvModels"></datalist>
-                <div id="pvChips" class="chips" aria-label="Suggested models"></div>
-                <details class="adv"><summary>Advanced</summary><label class="fld">Base URL <input id="pv_base" autocomplete="off" /></label></details>
-              </div>
-              <div class="sv-label">Reliability</div>
-              <div class="card">
-                <div class="set-row first"><span class="set-text"><b>Connection</b><small id="pvHealth">Check whether this model answers, has credit, and can see your screen.</small></span><button id="pvCheck" class="btn small" type="button">Check</button></div>
-                <label class="fld">Screen vision
-                  <select id="vision_mode">
-                    <option value="auto">Automatic, local eyes when this model can’t see</option>
-                    <option value="local">Always local eyes (Qwen on this PC describes the screen)</option>
-                    <option value="model">This model only</option>
-                  </select>
-                </label>
-                <label class="fld">If this model fails, answer with
-                  <select id="api_fallback"><option value="">No fallback</option></select>
-                </label>
-              </div>
-              <div id="ollamaRow" class="card">
-                <label class="set-row first"><span class="set-text"><b>Run Ollama only while pip is open</b><small>Starts it with pip; frees the model when you quit or switch provider.</small></span><input id="manageOllama" type="checkbox" class="switch" /></label>
-              </div>
             </section>
 
             <section class="sv-panel hidden" data-cat="computer">
-              <div class="sv-label">Access</div>
+              <div class="sv-label">Desktop control</div>
               <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Let pip use my computer</b><small>Read files, run commands, move the mouse, type, see your screen, and shut down or restart the PC, with your own privileges.</small></span><input id="computerAccess_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Let pip run anything</b><small>Removes the safety gate: pip stops asking before it sends, pays, deletes, publishes or closes a window, and stops refusing destructive shell commands (format, diskpart, rm -rf), writes into system folders and clicks or typing in password managers. It protects you from the AI's mistakes, not from yourself. Off is recommended.</small></span><input id="computerAccess_allowDangerous" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Ask before background tasks drive my desktop</b><small>Pauses in the notch with Allow / Skip before a background task clicks, types, runs a risky command, or overwrites existing files.</small></span><input id="agents_confirmDesktop" type="checkbox" class="switch" /></label>
+                <div class="seg-stack">
+                  <div class="set-text">
+                    <b>Access level</b>
+                    <small id="computerAccessDesc">pip can read files, run commands, and drive apps with your confirmation before risky actions</small>
+                  </div>
+                  <div class="seg full" role="radiogroup" aria-label="Computer access level" data-seg="computer_access">
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="off">Off</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="safe">Ask before risky actions</button>
+                    <button type="button" class="seg-btn danger-opt" role="radio" aria-checked="false" data-val="full">Full access</button>
+                  </div>
+                </div>
+                <input id="computerAccess_enabled" type="checkbox" hidden />
+                <input id="computerAccess_allowDangerous" type="checkbox" hidden />
+                <div id="computerSubGroup" class="dep-group">
+                  <label class="set-row"><span class="set-text"><b>Confirm background task actions</b><small>Pauses in the notch with Allow or Skip before a background job clicks, types, or overwrites files</small></span><input id="agents_confirmDesktop" type="checkbox" class="switch" /></label>
+                  <label class="set-row"><span class="set-text"><b>Let pip borrow my mouse</b><small>pip works with a pointer of its own. Some games and drawing apps only react to the real mouse, and pip then takes yours for a moment</small></span><input id="computerAccess_borrowMouse" type="checkbox" class="switch" /></label>
+                </div>
               </div>
+
               <div class="sv-label">Screen awareness</div>
               <div class="card">
-                <label class="fld first">pip sees your screen
-                  <select id="awareness_mode">
-                    <option value="voice">When I talk, one frame as I start speaking</option>
-                    <option value="always">Every message, also when I type</option>
-                    <option value="off">Only when I ask it to look</option>
-                  </select>
-                </label>
-                <p class="fld-note">Nothing is recorded continuously. pip grabs a single frame at that moment, sends it with your words along with the app in front and where your mouse is, and keeps only a short text note.</p>
-                <label class="set-row"><span class="set-text"><b>Show pip in screenshots</b><small>Off keeps the notch, chat and mascot out of frames, so they never cover what you’re pointing at. Turn on if you want to capture pip yourself.</small></span><input id="awareness_show" type="checkbox" class="switch" /></label>
+                <div class="seg-stack">
+                  <div class="set-text">
+                    <b>When pip looks at your screen</b>
+                    <small>Grabs a single frame at that moment with the active app and cursor position. Nothing is recorded continuously.</small>
+                  </div>
+                  <div class="seg full" role="radiogroup" aria-label="Screen awareness" data-seg="awareness_mode">
+                    <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="voice">When I talk</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="always">Every message</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="off">Only when asked</button>
+                  </div>
+                </div>
+                <select id="awareness_mode" hidden>
+                  <option value="voice">When I talk</option>
+                  <option value="always">Every message</option>
+                  <option value="off">Only when asked</option>
+                </select>
+                <label class="set-row"><span class="set-text"><b>Include pip in screenshots</b><small>Off keeps the notch, chat, and mascot out of frames so they never cover what you point at</small></span><input id="awareness_show" type="checkbox" class="switch" /></label>
               </div>
-              <div class="sv-label">What it can do</div>
-              <div class="card">
-                <div class="info-row first"><b>Files &amp; folders</b><small>Reads and lists anything you can.</small></div>
-                <div class="info-row"><b>Commands</b><small>Runs PowerShell in the background, no windows.</small></div>
-                <div class="info-row"><b>Mouse &amp; keyboard</b><small>Clicks, types, scrolls and opens apps or sites.</small></div>
-                <div class="info-row"><b>Screen</b><small>Looks at your screen when a vision model is set.</small></div>
-              </div>
-            </section>
-
-            <section class="sv-panel hidden" data-cat="memory">
-              <div class="sv-label">Add</div>
-              <div class="card"><div class="mem-add"><input id="memoryInput" aria-label="New memory" placeholder="Add a memory" /><button id="memoryAdd" class="btn">Add</button></div></div>
-              <div class="sv-label">Saved</div>
-              <div class="card"><div id="memoryList" class="mem-list"></div></div>
             </section>
 
             <section class="sv-panel hidden" data-cat="voice">
-              <div class="sv-label">Replies</div>
+              <div class="sv-label">Speaking</div>
               <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Speak replies aloud</b><small>pip reads its answers with a natural neural voice.</small></span><input id="voice_enabled" type="checkbox" class="switch" /></label>
-                <div class="set-row"><span class="set-text"><b>Preview</b><small id="ttsStatus" role="status">Checking voice…</small></span><button id="previewVoice" class="btn small">Play sample</button></div>
-              </div>
-              <div class="sv-label">Engine</div>
-              <div class="card">
-                <label class="fld first">Engine
-                  <select id="tts_mode">
-                    <option value="api">Local neural voice / custom API</option>
-                    <option value="webspeech">System voice</option>
-                    <option value="off">Off</option>
-                  </select>
-                </label>
-                <div id="tts_api_fields" class="fld-grid">
-                  <label class="fld">Voice <span class="with-btn"><input id="tts_voice" list="speechVoices" placeholder="af_heart" autocomplete="off" /><button id="fetchVoices" class="btn small" type="button">Fetch</button></span><datalist id="speechVoices"></datalist></label>
-                  <label class="fld">Model <span class="with-btn"><input id="tts_model" list="speechModels" placeholder="kokoro" autocomplete="off" /><button id="fetchSpeechModels" class="btn small" type="button">Fetch</button></span><datalist id="speechModels"></datalist></label>
-                  <label class="fld">Endpoint <input id="tts_base" placeholder="http://127.0.0.1:8124" /></label>
-                  <label class="fld">Key <em>optional</em><input id="tts_key" type="password" placeholder="local needs none" /></label>
-                </div>
-                <div id="voiceChoices" class="chips" aria-label="Available speaking voices"></div>
-                <small id="voiceCatalogueStatus" class="audio-detail" role="status">Fetch to choose from the voices installed with your speech engine.</small>
-                <div id="systemVoiceFields"><label class="fld">System voice <select id="voice_name"></select></label></div>
-                <label class="fld">Speaking rate <input id="voice_rate" type="range" min="0.5" max="1.5" step="0.05" /></label>
-              </div>
-            </section>
+                <label class="set-row first"><span class="set-text"><b>Speak replies aloud</b><small id="ttsStatus" role="status">Checking voice…</small></span><div class="row-actions"><button id="previewVoice" class="btn small" type="button">Play sample</button><input id="voice_enabled" type="checkbox" class="switch" /></div></label>
+                <div id="voiceSubGroup" class="dep-group">
+                  <div class="set-row">
+                    <span class="set-text"><b>Voice engine</b><small>Local neural voice or built-in OS speech</small></span>
+                    <div class="seg" role="radiogroup" aria-label="Voice engine" data-seg="tts_mode">
+                      <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="api">Neural</button>
+                      <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="webspeech">System</button>
+                      <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="off">Off</button>
+                    </div>
+                    <select id="tts_mode" hidden>
+                      <option value="api">Local neural voice / custom API</option>
+                      <option value="webspeech">System voice</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
 
-            <section class="sv-panel hidden" data-cat="transcription">
-              <div class="sv-label">Status</div>
-              <div class="card"><div class="info-row first"><b>Transcription</b><small id="sttStatus" class="audio-detail" role="status">Checking transcription…</small></div></div>
-              <div class="sv-label">Engine</div>
+                  <div id="tts_api_fields">
+                    <label class="fld">Voice <span class="with-btn"><input id="tts_voice" list="speechVoices" placeholder="af_heart" autocomplete="off" /><button id="fetchVoices" class="btn small" type="button">Fetch</button></span><datalist id="speechVoices"></datalist></label>
+                    <div id="voiceChoices" class="chips" aria-label="Available speaking voices"></div>
+                    <small id="voiceCatalogueStatus" class="audio-detail" role="status"></small>
+                    <details class="adv">
+                      <summary>Custom speech endpoint</summary>
+                      <div class="fld-grid">
+                        <label class="fld">Model <span class="with-btn"><input id="tts_model" list="speechModels" placeholder="kokoro" autocomplete="off" /><button id="fetchSpeechModels" class="btn small" type="button">Fetch</button></span><datalist id="speechModels"></datalist></label>
+                        <label class="fld">Endpoint <input id="tts_base" placeholder="http://127.0.0.1:8124" /></label>
+                        <label class="fld">API key <em>optional</em><input id="tts_key" type="password" placeholder="Local needs none" /></label>
+                      </div>
+                    </details>
+                  </div>
+
+                  <div id="systemVoiceFields"><label class="fld">System voice <select id="voice_name"></select></label></div>
+                  <label class="fld range-fld"><span class="fld-head"><span>Speaking rate</span><span id="voiceRateVal" class="range-val">1.00×</span></span><input id="voice_rate" type="range" min="0.5" max="1.5" step="0.05" /></label>
+                </div>
+              </div>
+
+              <div class="sv-label">Listening</div>
               <div class="card">
-                <label class="fld first">Mode
-                  <select id="stt_mode">
+                <div class="set-row first">
+                  <span class="set-text"><b>Transcription engine</b><small id="sttStatus" class="audio-detail-inline" role="status">Checking transcription…</small></span>
+                  <div class="seg" role="radiogroup" aria-label="Transcription engine" data-seg="stt_mode">
+                    <button type="button" class="seg-btn" role="radio" aria-checked="true" data-val="api">Whisper</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="webspeech">Browser</button>
+                    <button type="button" class="seg-btn" role="radio" aria-checked="false" data-val="off">Off</button>
+                  </div>
+                  <select id="stt_mode" hidden>
                     <option value="api">Local Whisper / your API</option>
                     <option value="webspeech">Browser recognition</option>
                     <option value="off">Off</option>
                   </select>
-                </label>
-                <label class="fld">Microphone <select id="voice_input" aria-label="Microphone input"><option value="">Default microphone</option></select></label>
-                <div class="fld-grid">
-                  <label class="fld">Endpoint <input id="stt_base" placeholder="http://127.0.0.1:8123" /></label>
-                  <label class="fld">Model <span class="with-btn"><input id="stt_model" list="whisperModels" placeholder="small.en" autocomplete="off" /><button id="fetchWhisperModels" class="btn small" type="button">Fetch</button></span><datalist id="whisperModels"></datalist></label>
-                  <label class="fld">Key <em>optional</em><input id="stt_key" type="password" placeholder="local needs none" /></label>
                 </div>
-                <div id="whisperChoices" class="chips" aria-label="Available Whisper models"></div>
-                <small id="whisperCatalogueStatus" class="audio-detail" role="status">Fetch lists available models. Your chosen model downloads on first use; larger models need more memory.</small>
+                <label class="fld">Microphone <select id="voice_input" aria-label="Microphone input"><option value="">Default microphone</option></select></label>
+                <div id="stt_api_fields">
+                  <label class="fld">Whisper model <span class="with-btn"><input id="stt_model" list="whisperModels" placeholder="small.en" autocomplete="off" /><button id="fetchWhisperModels" class="btn small" type="button">Fetch</button></span><datalist id="whisperModels"></datalist></label>
+                  <div id="whisperChoices" class="chips" aria-label="Available Whisper models"></div>
+                  <small id="whisperCatalogueStatus" class="audio-detail" role="status"></small>
+                  <details class="adv">
+                    <summary>Custom transcription endpoint</summary>
+                    <div class="fld-grid">
+                      <label class="fld">Endpoint <input id="stt_base" placeholder="http://127.0.0.1:8123" /></label>
+                      <label class="fld">API key <em>optional</em><input id="stt_key" type="password" placeholder="Local needs none" /></label>
+                    </div>
+                  </details>
+                </div>
               </div>
             </section>
 
             <section class="sv-panel hidden" data-cat="presence">
-              <div class="sv-label">On screen</div>
-              <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Show the notch</b><small>The black island at the top of your screen. Conversations grow out of it.</small></span><input id="overlay_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Cursor companion</b><small>Follows your mouse, answers in a bubble and can draw on screen</small></span><input id="companion_enabled" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Dock cursor into notch when idle</b><small>After a few quiet seconds the companion tucks into the notch so it stays out of your way</small></span><input id="companion_dock" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Shake mouse to wake cursor</b><small>A quick wiggle brings the companion back to your pointer</small></span><input id="companion_shake" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Subtle companion sounds</b><small>Quiet tones for listening, task completion and approvals</small></span><input id="companion_sounds" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Hide during fullscreen games &amp; videos</b><small>Hides the notch and cursor overlay while a fullscreen game or video is active</small></span><input id="overlay_fullscreenGuard" type="checkbox" class="switch" /></label>
+              <div class="sv-label">Overlay</div>
+              <div class="feature-stack">
+                <div class="card feature-card" id="notchFeatureCard">
+                  <label class="set-row first feature-head">
+                    <span class="set-text"><b>Top-edge notch</b><small>Compact island at the top of your screen that expands into chat</small></span>
+                    <input id="overlay_enabled" type="checkbox" class="switch" />
+                  </label>
+                  <div class="dep-group" id="notchSubGroup">
+                    <label class="set-row"><span class="set-text"><b>Hide during fullscreen</b><small>Automatically hides while a fullscreen game or video plays</small></span><input id="overlay_fullscreenGuard" type="checkbox" class="switch" /></label>
+                  </div>
+                </div>
+
+                <div class="card feature-card" id="companionFeatureCard">
+                  <label class="set-row first feature-head">
+                    <span class="set-text"><b>Cursor companion</b><small>Follows your pointer, replies in a bubble, and annotates on screen</small></span>
+                    <input id="companion_enabled" type="checkbox" class="switch" />
+                  </label>
+                  <div class="dep-group" id="companionSubGroup">
+                    <label class="set-row"><span class="set-text"><b>Dock into notch when idle</b><small>Tucks back into the notch after a few quiet seconds</small></span><input id="companion_dock" type="checkbox" class="switch" /></label>
+                    <label class="set-row"><span class="set-text"><b>Shake mouse to wake</b><small>A quick wiggle brings the companion back to your pointer</small></span><input id="companion_shake" type="checkbox" class="switch" /></label>
+                    <label class="set-row"><span class="set-text"><b>Subtle companion sounds</b><small>Quiet tones for listening, task completion, and approvals</small></span><input id="companion_sounds" type="checkbox" class="switch" /></label>
+                  </div>
+                </div>
               </div>
+
               <div class="sv-label">Startup</div>
               <div class="card">
-                <label class="set-row first"><span class="set-text"><b>Start when I log in</b><small>pip waits quietly in the notch</small></span><input id="launchAtLogin" type="checkbox" class="switch" /></label>
-                <label class="set-row"><span class="set-text"><b>Greet me on launch</b><small>A short hello in the notch</small></span><input id="greetOnLaunch" type="checkbox" class="switch" /></label>
+                <div class="toggle-grid">
+                  <label class="toggle-tile"><span class="set-text"><b>Start at login</b><small>Wait quietly in the notch</small></span><input id="launchAtLogin" type="checkbox" class="switch" /></label>
+                  <label class="toggle-tile"><span class="set-text"><b>Greet on launch</b><small>Short hello when pip opens</small></span><input id="greetOnLaunch" type="checkbox" class="switch" /></label>
+                </div>
               </div>
             </section>
 
             <section class="sv-panel hidden" data-cat="behavior">
-              <div class="sv-label">Shortcuts</div>
-              <div class="card">
-                <div class="fld-grid">
-                  <label class="fld first"><span class="fld-head"><span>Push-to-talk</span><span class="kbd-group" data-kbd-for="hotkey" aria-hidden="true"></span></span><input id="hotkey" placeholder="CommandOrControl+Shift+Space" /></label>
-                  <label class="fld first"><span class="fld-head"><span>Ask about clipboard</span><span class="kbd-group" data-kbd-for="askHotkey" aria-hidden="true"></span></span><input id="askHotkey" placeholder="CommandOrControl+Shift+A" /></label>
-                  <label class="fld"><span class="fld-head"><span>Dictate into app</span><span class="kbd-group" data-kbd-for="dictationHotkey" aria-hidden="true"></span></span><input id="dictationHotkey" placeholder="Control+Shift+D" /></label>
-                  <label class="fld"><span class="fld-head"><span>Quick ask in notch</span><span class="kbd-group" data-kbd-for="textHotkey" aria-hidden="true"></span></span><input id="textHotkey" placeholder="CommandOrControl+Shift+K" /></label>
+              <div class="sv-label">Global shortcuts</div>
+              <div class="card flush">
+                <div class="shortcut-list">
+                  <div class="shortcut-row" data-shortcut-id="hotkey">
+                    <div class="set-text"><b>Push-to-talk</b><small>Hold or press to speak to pip from any app</small></div>
+                    <button type="button" class="shortcut-rec" data-rec-for="hotkey" aria-label="Record Push-to-talk shortcut"><span class="kbd-group" data-kbd-for="hotkey"></span></button>
+                    <input id="hotkey" type="hidden" placeholder="CommandOrControl+Shift+Space" />
+                  </div>
+                  <div class="shortcut-row" data-shortcut-id="askHotkey">
+                    <div class="set-text"><b>Ask about clipboard</b><small>Send your copied text straight to pip</small></div>
+                    <button type="button" class="shortcut-rec" data-rec-for="askHotkey" aria-label="Record Ask about clipboard shortcut"><span class="kbd-group" data-kbd-for="askHotkey"></span></button>
+                    <input id="askHotkey" type="hidden" placeholder="CommandOrControl+Shift+A" />
+                  </div>
+                  <div class="shortcut-row" data-shortcut-id="dictationHotkey">
+                    <div class="set-text"><b>Dictate into app</b><small>Transcribe speech directly into the active text field</small></div>
+                    <button type="button" class="shortcut-rec" data-rec-for="dictationHotkey" aria-label="Record Dictate into app shortcut"><span class="kbd-group" data-kbd-for="dictationHotkey"></span></button>
+                    <input id="dictationHotkey" type="hidden" placeholder="Control+Shift+D" />
+                  </div>
+                  <div class="shortcut-row" data-shortcut-id="textHotkey">
+                    <div class="set-text"><b>Quick ask in notch</b><small>Open the inline prompt bar without leaving your window</small></div>
+                    <button type="button" class="shortcut-rec" data-rec-for="textHotkey" aria-label="Record Quick ask in notch shortcut"><span class="kbd-group" data-kbd-for="textHotkey"></span></button>
+                    <input id="textHotkey" type="hidden" placeholder="CommandOrControl+Shift+K" />
+                  </div>
                 </div>
               </div>
+              <p class="fld-note">Click any shortcut and press a new key combination. Press Esc to cancel.</p>
+
               <div class="sv-label">Personality</div>
-              <div class="card"><label class="fld first">System prompt<textarea id="persona" rows="7"></textarea></label></div>
+              <div class="card"><label class="fld first">System prompt<textarea id="persona" rows="6" placeholder="Describe how pip should respond"></textarea></label></div>
             </section>
 
             <section class="sv-panel hidden" data-cat="developer">
@@ -326,6 +410,7 @@
   <script src="../shared/pixel-pet.js"></script>
   <script src="../shared/cards.js"></script>
   <script src="../shared/brand-icons.js"></script>
+  <script src="../shared/provider-icons.js"></script>
   <script src="voice.js"></script>
   <script src="home.js"></script>
   <script src="speech-settings.js"></script>

@@ -584,21 +584,31 @@ function updateModeBadge() {
   const ready = readyProviderList();
   const btn = $('modeBadge');
   renderKbdInto($('pttHint'), settings.hotkey || 'CommandOrControl+Shift+Space');
-  const setBadgeContent = (labelText, dotHue) => {
+  const setBadgeContent = (labelText, iconId, dotHue) => {
     btn.replaceChildren();
-    const dot = document.createElement('span');
-    dot.className = 'mode-dot';
-    dot.setAttribute('aria-hidden', 'true');
-    dot.style.setProperty('--mode-c', dotHue || '#4c8dff');
+    if (window.PipProviderIcons) {
+      const logo = document.createElement('span');
+      logo.className = 'mode-logo';
+      logo.setAttribute('aria-hidden', 'true');
+      logo.style.color = window.PipProviderIcons.getColor(iconId, dotHue || '#4c8dff');
+      logo.innerHTML = window.PipProviderIcons.getSvg(iconId);
+      btn.append(logo);
+    } else {
+      const dot = document.createElement('span');
+      dot.className = 'mode-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.style.setProperty('--mode-c', dotHue || '#4c8dff');
+      btn.append(dot);
+    }
     const span = document.createElement('span');
     span.textContent = labelText;
-    btn.append(dot, span);
+    btn.append(span);
     btn.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
   };
   if (dyn) {
     const count = ready.filter((pr) => !pr.keyless).length || ready.length;
     const lastPart = lastRoutedInfo?.dynamic && lastRoutedInfo?.name ? ` · ${lastRoutedInfo.name}` : ` · ${count} model${count === 1 ? '' : 's'}`;
-    setBadgeContent(`Dynamic${lastPart}`, '#4c8dff');
+    setBadgeContent(`Dynamic${lastPart}`, 'dynamic', '#4c8dff');
     btn.title = 'Dynamic mode: picks lighter models for easy tasks and stronger models for hard tasks';
     $('navModel').textContent = 'Dynamic';
     updateVoiceToggle();
@@ -606,7 +616,7 @@ function updateModeBadge() {
     return;
   }
   if (id === 'local' && !isOllamaInstalled()) {
-    setBadgeContent('Ollama (not installed)', '#848ca2');
+    setBadgeContent('Ollama (not installed)', 'local', '#848ca2');
     $('modeBadge').title = 'Ollama is not installed, pick another provider in Settings';
     $('navModel').textContent = 'Choose model';
     updateVoiceToggle();
@@ -615,7 +625,7 @@ function updateModeBadge() {
   }
   const live = id === 'local' || Boolean(cfg.hasApiKey || (p.keyOptional && cfg.baseUrl));
   const model = cfg.model || p.model || '';
-  setBadgeContent(!live ? `Demo · add a ${p.name} key` : id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model} · ${p.name}`, live ? p.hue : '#f0b44c');
+  setBadgeContent(!live ? `Demo · add a ${p.name} key` : id === 'local' ? `${model || 'Ollama'} · on your PC` : `${model} · ${p.name}`, id, live ? p.hue : '#f0b44c');
   $('modeBadge').title = id === 'local' ? 'Your local Ollama model' : `${p.name} model`;
   $('navModel').textContent = p.name;
   updateVoiceToggle();
@@ -671,6 +681,14 @@ function toggleModeMenu(e) {
   const dynBtn = document.createElement('button');
   dynBtn.type = 'button';
   dynBtn.className = 'mode-opt' + (dyn ? ' active' : '');
+  if (window.PipProviderIcons) {
+    const dLogo = document.createElement('span');
+    dLogo.className = 'mode-opt-logo';
+    dLogo.setAttribute('aria-hidden', 'true');
+    dLogo.style.color = window.PipProviderIcons.getColor('dynamic');
+    dLogo.innerHTML = window.PipProviderIcons.getSvg('dynamic');
+    dynBtn.appendChild(dLogo);
+  }
   const dynMain = document.createElement('span');
   dynMain.className = 'mode-opt-main';
   const dynTitle = document.createElement('b');
@@ -700,6 +718,14 @@ function toggleModeMenu(e) {
       opt.disabled = true;
       opt.setAttribute('aria-disabled', 'true');
       opt.title = 'Ollama (ollama not installed)';
+    }
+    if (window.PipProviderIcons) {
+      const pLogo = document.createElement('span');
+      pLogo.className = 'mode-opt-logo';
+      pLogo.setAttribute('aria-hidden', 'true');
+      pLogo.style.color = disabled ? '#525866' : window.PipProviderIcons.getColor(p.id, p.hue);
+      pLogo.innerHTML = window.PipProviderIcons.getSvg(p.id);
+      opt.appendChild(pLogo);
     }
     const main = document.createElement('span');
     main.className = 'mode-opt-main';
@@ -800,9 +826,9 @@ function svRenderUsage() {
     const share = denom > 0 ? Math.round((valNum / denom) * 100) : 0;
     const row = document.createElement('div');
     row.className = 'usage-row';
-    const dot = document.createElement('span');
-    dot.className = 'usage-dot';
-    dot.style.setProperty('--dot-c', p.hue || '#848ca2');
+    const iconEl = window.PipProviderIcons
+      ? window.PipProviderIcons.create(p.id, { size: 16, color: window.PipProviderIcons.getColor(p.id, p.hue) })
+      : (() => { const d = document.createElement('span'); d.className = 'usage-dot'; d.style.setProperty('--dot-c', p.hue || '#848ca2'); return d; })();
     const name = document.createElement('span');
     name.className = 'usage-name';
     name.textContent = p.name;
@@ -821,7 +847,7 @@ function svRenderUsage() {
     const val = document.createElement('span');
     val.className = 'usage-val';
     val.textContent = u.requests > 0 ? `${u.requests} req · ${fmtTokens(u.totalTokens)}` : '0 req';
-    row.append(dot, name, track, pct, val);
+    row.append(iconEl, name, track, pct, val);
     list.appendChild(row);
   }
 }
@@ -841,11 +867,9 @@ function showUsageInChat() {
   addMsg('assistant', lines.join('\n'));
 }
 const SV_META = {
-  model: ['Model', 'Choose where pip runs; Ollama starts only while selected'],
+  model: ['Model', 'Choose where pip runs; changes save automatically'],
   computer: ['Computer', 'Control what pip can see and do on this PC'],
-  memory: ['Memory', 'Facts pip keeps across conversations'],
-  voice: ['Voice', 'Spoken reply engine and speaking rate'],
-  transcription: ['Microphone', 'Speech input engine and device'],
+  voice: ['Voice & Audio', 'Spoken replies, speech recognition, and microphone'],
   presence: ['Notch & cursor', 'Desktop notch, cursor companion, and startup'],
   behavior: ['Shortcuts', 'Global hotkeys and system prompt'],
   developer: ['Developer', 'Tour replay, mascot preview, live logs, and diagnostics']
@@ -859,9 +883,6 @@ function updateSvCatSub(cat) {
   } else if (activeCat === 'connections') {
     const n = $('navCount_connections')?.textContent;
     sub.textContent = n ? `${n} active` : '';
-  } else if (activeCat === 'memory') {
-    const n = $('navMemoryCount')?.textContent;
-    sub.textContent = n ? `${n} saved` : '';
   } else if (activeCat === 'tasks') {
     const n = $('navCount_tasks')?.textContent;
     sub.textContent = n ? `${n} active` : '';
@@ -890,7 +911,7 @@ function svMoveNavPill() {
 // `opts.cat` opens a specific category (e.g. after Developer → Reload UI brings the island back).
 function openSettingsView(opts) {
   if (!settings) return;
-  svFill(); renderMemories();
+  svFill();
   const sv = $('settingsView');
   sv.classList.remove('hidden');
   sv.classList.remove('sv-opening'); void sv.offsetWidth; sv.classList.add('sv-opening');
@@ -902,6 +923,8 @@ function openSettingsView(opts) {
   document.querySelector('.sv-nav-btn.active')?.focus();
 }
 function closeSettingsView() {
+  svCancelShortcutRecord();
+  if (svSaveTimer) { clearTimeout(svSaveTimer); svSaveTimer = null; svSave({ refreshProviders: false }); }
   window.FeatureSettings?.hideBrowserPairing();
   $('settingsView').classList.add('hidden');
   $('settingsView').classList.remove('sv-opening');
@@ -932,6 +955,54 @@ function svSelectCat(cat) {
 }
 window.addEventListener('resize', () => { if (settingsOpen()) svMoveNavPill(); });
 function svToggleTtsFields() { $('tts_api_fields').classList.toggle('hidden', $('tts_mode').value !== 'api'); $('systemVoiceFields').hidden = $('tts_mode').value !== 'webspeech'; }
+function svToggleSttFields() { $('stt_api_fields')?.classList.toggle('hidden', $('stt_mode').value !== 'api'); }
+function svSetSeg(name, val) {
+  const group = document.querySelector(`.seg[data-seg="${name}"]`);
+  if (!group) return;
+  for (const b of group.querySelectorAll('.seg-btn')) {
+    b.setAttribute('aria-checked', String(b.dataset.val === val));
+  }
+}
+function svSyncDeps() {
+  const compEnabled = Boolean($('computerAccess_enabled')?.checked);
+  const compDanger = Boolean($('computerAccess_allowDangerous')?.checked);
+  const compLevel = !compEnabled ? 'off' : compDanger ? 'full' : 'safe';
+  svSetSeg('computer_access', compLevel);
+  const compDesc = $('computerAccessDesc');
+  if (compDesc) {
+    compDesc.textContent = compLevel === 'off'
+      ? 'pip can only chat and will not read files, run commands, or control apps'
+      : compLevel === 'full'
+      ? 'Safety gate removed: pip acts immediately without asking before sending, deleting, or running shell commands'
+      : 'pip can read files, run commands, and drive apps, pausing to ask before risky actions';
+  }
+  $('computerSubGroup')?.classList.toggle('is-collapsed', !compEnabled);
+
+  const dyn = Boolean($('api_dynamicMode')?.checked);
+  svSetSeg('routing', dyn ? 'dynamic' : 'single');
+  const rDesc = $('routingDesc');
+  if (rDesc) {
+    rDesc.textContent = dyn
+      ? 'Uses lighter models for simple requests and stronger models for harder tasks'
+      : 'Always uses the selected provider below for chat';
+  }
+
+  svSetSeg('vision_mode', $('vision_mode')?.value || 'auto');
+  const localSegBtn = document.querySelector('.seg[data-seg="vision_mode"] .seg-btn[data-val="local"]');
+  if (localSegBtn) localSegBtn.disabled = !isOllamaInstalled();
+
+  svSetSeg('awareness_mode', $('awareness_mode')?.value || 'voice');
+  svSetSeg('tts_mode', $('tts_mode')?.value || 'api');
+  svSetSeg('stt_mode', $('stt_mode')?.value || 'api');
+  svToggleTtsFields();
+  svToggleSttFields();
+
+  $('voiceSubGroup')?.classList.toggle('is-off', !$('voice_enabled')?.checked);
+  $('notchSubGroup')?.classList.toggle('is-off', !$('overlay_enabled')?.checked);
+  $('companionSubGroup')?.classList.toggle('is-off', !$('companion_enabled')?.checked);
+  const rateVal = $('voiceRateVal');
+  if (rateVal && $('voice_rate')) rateVal.textContent = `${Number($('voice_rate').value || 1).toFixed(2)}×`;
+}
 
 const provInfo = (id) => providers.find((v) => v.id === id) || { id, name: id, tag: '', hue: '#4c8dff', models: [], baseUrl: '', model: '' };
 const provSlot = (id) => ({ ...(settings?.api?.[id] || {}), ...(svDrafts[id] || {}) });
@@ -958,8 +1029,9 @@ function svRenderProviders() {
       b.setAttribute('aria-checked', 'false');
       b.title = 'Ollama (ollama not installed)';
     }
-    const dot = document.createElement('span'); dot.className = 'prov-dot'; dot.setAttribute('aria-hidden', 'true');
-    dot.style.setProperty('--prov-c', disabled ? '#525866' : (p.hue || '#4c8dff'));
+    const logo = window.PipProviderIcons
+      ? window.PipProviderIcons.create(p.id, { box: true, color: disabled ? '#525866' : window.PipProviderIcons.getColor(p.id, p.hue) })
+      : (() => { const d = document.createElement('span'); d.className = 'prov-dot'; d.style.setProperty('--prov-c', disabled ? '#525866' : (p.hue || '#4c8dff')); return d; })();
     const txt = document.createElement('span'); txt.className = 'txt';
     const name = document.createElement('b'); name.textContent = p.name;
     const tag = document.createElement('small');
@@ -967,8 +1039,8 @@ function svRenderProviders() {
     txt.append(name, tag);
     const st = document.createElement('span'); st.className = 'state' + (!disabled && provReady(p) ? ' ok' : '');
     st.textContent = disabled ? '' : p.keyless ? 'Local' : provReady(p) ? 'Ready' : p.keyOptional ? 'Set up' : 'Add key';
-    b.append(dot, txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
-    if (!disabled) b.onclick = () => svSelectProvider(p.id);
+    b.append(logo, txt, st); b.insertAdjacentHTML('beforeend', '<svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>');
+    if (!disabled) b.onclick = () => { svSelectProvider(p.id); svSave({ refreshProviders: false }); };
     grid.append(b);
   }
 }
@@ -983,6 +1055,11 @@ function svSelectProvider(id, { stash = true } = {}) {
   const p = provInfo(id), s = provSlot(id), saved = settings.api[id] || {};
   for (const t of document.querySelectorAll('.prov-tile')) t.setAttribute('aria-checked', String(t.dataset.id === id && !t.disabled));
   document.querySelector('.prov-card').style.setProperty('--h', p.hue);
+  const pvLogo = $('pvLogo');
+  if (pvLogo && window.PipProviderIcons) {
+    pvLogo.style.color = window.PipProviderIcons.getColor(id, p.hue);
+    pvLogo.innerHTML = window.PipProviderIcons.getSvg(id);
+  }
   $('pvName').textContent = p.name; $('pvTag').textContent = p.tag;
   const badge = $('pvBadge');
   const [text, cls] = p.keyless ? ['Runs on this PC', 'ok'] : saved.hasApiKey ? ['Key saved', 'ok'] : p.keyOptional ? ['Key optional', ''] : ['Needs an API key', 'warn'];
@@ -1024,7 +1101,7 @@ function svRenderModels(list) {
   const chips = $('pvChips'); chips.replaceChildren();
   for (const m of list.slice(0, 10)) {
     const c = document.createElement('button'); c.type = 'button'; c.className = 'chip'; c.textContent = m;
-    c.onclick = () => { $('pv_model').value = m; svMarkChips(); };
+    c.onclick = () => { $('pv_model').value = m; svMarkChips(); svSave({ refreshProviders: false }); };
     chips.append(c);
   }
   svMarkChips();
@@ -1068,6 +1145,7 @@ function svFill() {
   svRenderFallbacks();
   $('computerAccess_enabled').checked = !!(s.computerAccess && s.computerAccess.enabled);
   $('computerAccess_allowDangerous').checked = !!(s.computerAccess && s.computerAccess.allowDangerous);
+  $('computerAccess_borrowMouse').checked = !!(s.computerAccess && s.computerAccess.borrowMouse);
   if ($('agents_confirmDesktop')) $('agents_confirmDesktop').checked = s.agents?.confirmDesktop !== false;
   $('awareness_mode').value = s.awareness?.mode || 'voice'; $('awareness_show').checked = s.awareness?.hideFromCapture === false;
   $('stt_mode').value = s.stt.mode || 'api'; $('stt_base').value = s.stt.baseUrl || ''; $('stt_model').value = s.stt.model || '';
@@ -1086,8 +1164,25 @@ function svFill() {
   $('hotkey').value = s.hotkey || ''; $('askHotkey').value = s.askHotkey || ''; if ($('dictationHotkey')) $('dictationHotkey').value = s.dictationHotkey || 'Control+Shift+D'; if ($('textHotkey')) $('textHotkey').value = s.textHotkey || 'CommandOrControl+Shift+K'; renderAllShortcutCaps(); voice.devices();
   $('persona').value = s.systemPrompt || '';
   svPopulateVoices();
+  svSyncDeps();
 }
-async function svSave() {
+let svSaveTimer = null, svSaving = false, svSaveQueued = false, svStatusTimer = null;
+function svShowStatus(text, tone = 'ok') {
+  const st = $('settingsStatus');
+  if (!st) return;
+  st.textContent = text;
+  st.dataset.tone = tone;
+  clearTimeout(svStatusTimer);
+  if (text) svStatusTimer = setTimeout(() => { st.textContent = ''; }, tone === 'error' ? 4500 : 1800);
+}
+function svScheduleSave(delay = 500, opts = {}) {
+  clearTimeout(svSaveTimer);
+  svSaveTimer = setTimeout(() => { svSaveTimer = null; svSave(opts); }, delay);
+}
+async function svSave({ refreshProviders = false, clearKeys = false } = {}) {
+  if (!settings) return;
+  if (svSaving) { svSaveQueued = true; return; }
+  svSaving = true;
   svStash();
   const ollamaOk = isOllamaInstalled();
   const safeProvider = isProviderDisabled(svProvider) ? firstAvailableProviderId() : svProvider;
@@ -1104,7 +1199,7 @@ async function svSave() {
     api,
     manageOllama: ollamaOk && $('manageOllama').checked,
     vision: { mode: visionMode },
-    computerAccess: { enabled: $('computerAccess_enabled').checked, allowDangerous: $('computerAccess_allowDangerous').checked },
+    computerAccess: { enabled: $('computerAccess_enabled').checked, allowDangerous: $('computerAccess_allowDangerous').checked, borrowMouse: $('computerAccess_borrowMouse').checked },
     agents: { confirmDesktop: $('agents_confirmDesktop') ? $('agents_confirmDesktop').checked : true },
     awareness: { mode: $('awareness_mode').value, hideFromCapture: !$('awareness_show').checked },
     stt: { mode: $('stt_mode').value, baseUrl: $('stt_base').value.trim() || 'http://127.0.0.1:8123', model: $('stt_model').value.trim() || 'whisper-1' },
@@ -1123,15 +1218,161 @@ async function svSave() {
   };
   if ($('stt_key').value) patch.stt.apiKey = $('stt_key').value;
   if ($('tts_key').value) patch.tts.apiKey = $('tts_key').value;
-  const st = $('settingsStatus');
   try {
-    settings = await g.setSettings(patch); updateModeBadge();
-    svDrafts = {}; svRenderProviders(); svSelectProvider(svProvider, { stash: false });
-    $('stt_key').value = ''; $('tts_key').value = '';
+    settings = await g.setSettings(patch);
+    updateModeBadge();
+    svDrafts = {};
+    if (clearKeys) {
+      $('pv_key').value = '';
+      $('stt_key').value = '';
+      $('tts_key').value = '';
+    }
+    if (refreshProviders || clearKeys) {
+      svRenderProviders();
+      svSelectProvider(svProvider, { stash: false });
+    }
     const p = provInfo(svProvider);
-    st.textContent = provReady(p) ? 'Saved' : `Saved, add a ${p.name} key to use it`;
-    st.style.color = provReady(p) ? 'var(--good)' : 'var(--warn)'; setTimeout(() => { st.textContent = ''; }, 2600);
-  } catch (e) { st.textContent = e.message || String(e); st.style.color = 'var(--bad)'; }
+    const activeCat = $('settingsView')?.dataset.activeCat;
+    if (activeCat === 'model' && !provReady(p)) {
+      svShowStatus(`Add a ${p.name} key to use it`, 'warn');
+    } else {
+      svShowStatus('Saved', 'ok');
+    }
+  } catch (e) {
+    svShowStatus(e.message || String(e), 'error');
+  } finally {
+    svSaving = false;
+    if (svSaveQueued) {
+      svSaveQueued = false;
+      svSave({ refreshProviders: false });
+    }
+  }
+}
+
+let activeRecorder = null;
+function svCancelShortcutRecord() {
+  if (!activeRecorder) return;
+  const { btn, id } = activeRecorder;
+  activeRecorder = null;
+  btn.classList.remove('recording');
+  const kbd = document.createElement('span');
+  kbd.className = 'kbd-group';
+  kbd.dataset.kbdFor = id;
+  btn.replaceChildren(kbd);
+  renderAllShortcutCaps();
+}
+function eventToAccelerator(e) {
+  const mods = [];
+  if (e.ctrlKey || e.metaKey) mods.push('CommandOrControl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  const k = e.key;
+  if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(k)) return null;
+  let main = '';
+  if (k === ' ') main = 'Space';
+  else if (k.length === 1) main = k.toUpperCase();
+  else if (/^F([1-9]|1[0-2])$/i.test(k)) main = k.toUpperCase();
+  else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) main = k.replace('Arrow', '');
+  else if (['Enter', 'Tab', 'Home', 'End', 'PageUp', 'PageDown', 'Insert'].includes(k)) main = k;
+  else return null;
+  if (!mods.length && !/^F\d+$/.test(main)) return null;
+  return [...mods, main].join('+');
+}
+function svInitShortcutRecorders() {
+  for (const btn of document.querySelectorAll('.shortcut-rec[data-rec-for]')) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.recFor;
+      if (activeRecorder && activeRecorder.id === id) { svCancelShortcutRecord(); return; }
+      svCancelShortcutRecord();
+      activeRecorder = { btn, id };
+      btn.classList.add('recording');
+      btn.textContent = 'Press keys…';
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!activeRecorder) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') { svCancelShortcutRecord(); return; }
+    const { id } = activeRecorder;
+    const inp = $(id);
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (inp) inp.value = inp.placeholder || '';
+      svCancelShortcutRecord();
+      svSave({ refreshProviders: false });
+      return;
+    }
+    const accel = eventToAccelerator(e);
+    if (!accel) return;
+    if (inp) inp.value = accel;
+    svCancelShortcutRecord();
+    svSave({ refreshProviders: false });
+  }, true);
+  document.addEventListener('pointerdown', (e) => {
+    if (activeRecorder && !e.target.closest('.shortcut-rec')) svCancelShortcutRecord();
+  });
+}
+function svBindAutoSave() {
+  for (const group of document.querySelectorAll('.seg[data-seg]')) {
+    const name = group.dataset.seg;
+    for (const btn of group.querySelectorAll('.seg-btn')) {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        const val = btn.dataset.val;
+        if (name === 'routing') {
+          if ($('api_dynamicMode')) $('api_dynamicMode').checked = val === 'dynamic';
+        } else if (name === 'computer_access') {
+          if ($('computerAccess_enabled')) $('computerAccess_enabled').checked = val !== 'off';
+          if ($('computerAccess_allowDangerous')) $('computerAccess_allowDangerous').checked = val === 'full';
+        } else if (name === 'vision_mode' && $('vision_mode')) {
+          $('vision_mode').value = val;
+        } else if (name === 'awareness_mode' && $('awareness_mode')) {
+          $('awareness_mode').value = val;
+        } else if (name === 'tts_mode' && $('tts_mode')) {
+          $('tts_mode').value = val;
+        } else if (name === 'stt_mode' && $('stt_mode')) {
+          $('stt_mode').value = val;
+        }
+        svSyncDeps();
+        svSave({ refreshProviders: false });
+      });
+    }
+  }
+
+  const instantIds = [
+    'manageOllama', 'api_fallback', 'agents_confirmDesktop', 'awareness_show',
+    'voice_enabled', 'voice_name', 'voice_input',
+    'overlay_enabled', 'overlay_fullscreenGuard',
+    'companion_enabled', 'companion_dock', 'companion_shake', 'companion_sounds',
+    'launchAtLogin', 'greetOnLaunch'
+  ];
+  for (const id of instantIds) {
+    $(id)?.addEventListener('change', () => { svSyncDeps(); svSave({ refreshProviders: false }); });
+  }
+
+  $('voice_rate')?.addEventListener('input', () => {
+    const rateVal = $('voiceRateVal');
+    if (rateVal) rateVal.textContent = `${Number($('voice_rate').value || 1).toFixed(2)}×`;
+  });
+  $('voice_rate')?.addEventListener('change', () => svSave({ refreshProviders: false }));
+
+  const debouncedTextIds = ['pv_model', 'pv_vision', 'pv_control', 'pv_base', 'tts_voice', 'tts_model', 'tts_base', 'stt_model', 'stt_base', 'persona'];
+  for (const id of debouncedTextIds) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener('input', () => svScheduleSave(500, { refreshProviders: false }));
+    el.addEventListener('change', () => { clearTimeout(svSaveTimer); svSave({ refreshProviders: false }); });
+    el.addEventListener('blur', () => { if (svSaveTimer) { clearTimeout(svSaveTimer); svSaveTimer = null; svSave({ refreshProviders: false }); } });
+  }
+
+  const keyIds = ['pv_key', 'tts_key', 'stt_key'];
+  for (const id of keyIds) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener('change', () => { if (el.value.trim()) svSave({ refreshProviders: id === 'pv_key', clearKeys: true }); });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && el.value.trim()) { e.preventDefault(); el.blur(); } });
+  }
 }
 
 async function renderMemories() { if (window.Features?.renderMemories) return window.Features.renderMemories();
@@ -1315,25 +1556,23 @@ async function init() {
       updateModeBadge();
     } catch {}
   };
-  $('openSettings').onclick = () => (settingsOpen() ? closeSettingsView() : openSettingsView()); $('settingsBack').onclick = closeSettingsView; $('settingsSave').onclick = svSave;
+  $('openSettings').onclick = () => (settingsOpen() ? closeSettingsView() : openSettingsView()); $('settingsBack').onclick = closeSettingsView;
+  svBindAutoSave();
+  svInitShortcutRecorders();
   $('threadSearch').addEventListener('input', drawThreads);
   $('toggleSidebar').onclick = () => { if (settingsOpen()) { closeSettingsView(); toggleHistory(true); $('threadSearch').focus(); return; } toggleHistory(); };
   $('voiceToggle').onclick = async () => { const enabled = settings.voice.enabled === false; if (!enabled) stopSpeak(); try { settings = await g.setSettings({ voice: { enabled } }); updateVoiceToggle(); } catch (error) { announce(error.message, true); } };
   $('scrollLatest').onclick = () => scrollBottom(true); transcript.addEventListener('scroll', () => { $('scrollLatest').hidden = nearBottom() || transcript.classList.contains('is-empty'); }, { passive: true });
   $('pvFetch').onclick = svFetchModels; $('pvCheck').onclick = svCheckProvider; $('pv_model').addEventListener('input', svMarkChips);
-  for (const id of ['hotkey', 'askHotkey', 'dictationHotkey', 'textHotkey']) $(id)?.addEventListener('input', renderAllShortcutCaps);
   for (const b of document.querySelectorAll('.sv-nav-btn')) b.onclick = () => svSelectCat(b.dataset.cat);
-  $('tts_mode').addEventListener('change', svToggleTtsFields);
-  $('memoryAdd').onclick = addMemoryFromInput; $('memoryInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemoryFromInput(); } });
   if ('speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = svPopulateVoices;
   $('previewVoice').onclick = async () => {
-    const tts = settings.tts || {}, mode = $('tts_mode').value;
-    if (mode === 'off') return announce('Choose a voice engine and save it before previewing.');
-    const changed = mode !== tts.mode || (mode === 'api' && ($('tts_base').value.trim() !== (tts.baseUrl || '') || $('tts_model').value.trim() !== (tts.model || '') || $('tts_voice').value.trim() !== (tts.voice || '') || $('tts_key').value)) || (mode === 'webspeech' && $('voice_name').value !== (settings.voice.voiceName || '')) || Number($('voice_rate').value) !== Number(settings.voice.rate);
-    if (changed) return announce('Save your voice changes, then preview them.');
+    const mode = $('tts_mode').value;
+    if (mode === 'off') return announce('Choose a voice engine above before playing a sample.');
+    if (svSaveTimer) { clearTimeout(svSaveTimer); svSaveTimer = null; await svSave({ refreshProviders: false }); }
     const button = $('previewVoice'); button.disabled = true; button.textContent = 'Preparing…';
     try { await speak('Hey, I’m pip. This is my voice. I’m here whenever you need a hand.', true); }
-    finally { button.disabled = false; button.textContent = 'Preview voice'; }
+    finally { button.disabled = false; button.textContent = 'Play sample'; }
   };
   const input = $('input'); input.addEventListener('input', () => { composerVersion++; discardCapture(); autoGrow(input); updateComposer(); updateSlashMenu(); });
   input.addEventListener('keydown', (e) => {

@@ -1,6 +1,6 @@
 [package]
 name = "pip"
-version = "0.1.10"
+version = "0.1.11"
 description = "pip — a voice-first AI desktop companion (your own backend, your own data)."
 authors = ["pip"]
 edition = "2021"
@@ -80,6 +80,10 @@ windows = { version = "0.58", features = [
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
+
+# Without this every screenshot takes most of a second in a debug build.
+[profile.dev]
+opt-level = 1
 
 [profile.release]
 opt-level = "s"

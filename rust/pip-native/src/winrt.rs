@@ -339,6 +339,11 @@ struct OcrLine {
 }
 
 fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
+    read_lines(cap, false)
+}
+
+/// `quick` reads with one language, which is enough to find places.
+fn read_lines(cap: &Capture, quick: bool) -> Option<Vec<OcrLine>> {
     ensure_com();
     let buffer = CryptographicBuffer::CreateFromByteArray(&cap.px).ok()?;
     let bmp = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, cap.w, cap.h).ok()?;
@@ -351,12 +356,12 @@ fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
                 .ok()
                 .and_then(|l| OcrEngine::TryCreateFromLanguage(&l).ok())
         });
-    let prof_engine = OcrEngine::TryCreateFromUserProfileLanguages().ok();
+    let prof_engine = if quick && en_engine.is_some() { None } else { OcrEngine::TryCreateFromUserProfileLanguages().ok() };
 
     let mut lines: Vec<OcrLine> = Vec::new();
     if let Some(ref eng) = en_engine {
         if let Some(res) = eng.RecognizeAsync(&bmp).ok().and_then(|op| op.get().ok()) {
-            lines = extract_lines(&res);
+            lines = extract_lines(&res, cap.w, cap.h);
         }
     }
     if let Some(ref peng) = prof_engine {
@@ -368,7 +373,7 @@ fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
             .unwrap_or(false);
         if lines.is_empty() || !same_as_en {
             if let Some(res) = peng.RecognizeAsync(&bmp).ok().and_then(|op| op.get().ok()) {
-                for pl in extract_lines(&res) {
+                for pl in extract_lines(&res, cap.w, cap.h) {
                     let (px, py) = box_center(&pl.words);
                     let dup = lines.iter().any(|el| {
                         let (ex, ey) = box_center(&el.words);
@@ -388,8 +393,18 @@ fn run_ocr(cap: &Capture) -> Option<Vec<OcrLine>> {
     }
 }
 
-fn extract_lines(result: &OcrResult) -> Vec<OcrLine> {
+/// Slanted text makes OCR turn the picture and measure in the turned one. This is
+/// the way back: a point turned clockwise around the middle of the picture.
+fn turned((x, y): (f64, f64), degrees: f64, w: i32, h: i32) -> (f64, f64) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (mx, my) = (w as f64 / 2.0, h as f64 / 2.0);
+    let (dx, dy) = (x - mx, y - my);
+    (mx + dx * cos - dy * sin, my + dx * sin + dy * cos)
+}
+
+fn extract_lines(result: &OcrResult, w: i32, h: i32) -> Vec<OcrLine> {
     let mut out = Vec::new();
+    let angle = result.TextAngle().ok().and_then(|a| a.Value().ok()).unwrap_or(0.0);
     let lines = match result.Lines() {
         Ok(l) => l,
         Err(_) => return out,
@@ -413,11 +428,13 @@ fn extract_lines(result: &OcrResult) -> Vec<OcrLine> {
                         Height: 0.0,
                     });
                     let t = word.Text().map(|t| t.to_string()).unwrap_or_default();
+                    let (bw, bh) = (r.Width as f64, r.Height as f64);
+                    let (x, y) = turned((r.X as f64 + bw / 2.0, r.Y as f64 + bh / 2.0), angle, w, h);
                     words.push(OcrWord {
-                        x: r.X as f64,
-                        y: r.Y as f64,
-                        w: r.Width as f64,
-                        h: r.Height as f64,
+                        x: x - bw / 2.0,
+                        y: y - bh / 2.0,
+                        w: bw,
+                        h: bh,
                         text: t,
                     });
                 }
@@ -643,6 +660,89 @@ pub fn ocr_region(x1: f64, y1: f64, x2: f64, y2: f64) -> Option<String> {
     }
 }
 
+/// Neighbouring parts of the screen share this many pixels, so that a word on
+/// the border is whole in one of them.
+const SHARED: i32 = 160;
+
+/// Every piece of text on the main screen as "x y text" lines, with its middle in
+/// 0..1. The screen is read in enlarged parts at the same time, because OCR misses
+/// small letters.
+pub fn screen_words() -> Option<String> {
+    let (ox, oy, w, h) = primary_monitor_rect();
+    let cap = capture_area(ox, oy, w, h)?;
+    let scale = if w > 2600 { 1 } else { 2 };
+    let (cols, rows) = (2, 2);
+    let mut found: Vec<(f64, f64, String)> = std::thread::scope(|threads| {
+        let parts: Vec<_> = (0..cols * rows)
+            .map(|n| {
+                let cap = &cap;
+                threads.spawn(move || {
+                    let (x0, x1) = (w * (n % cols) / cols, w * (n % cols + 1) / cols);
+                    let (y0, y1) = (h * (n / cols) / rows, h * (n / cols + 1) / rows);
+                    let (cx, cy) = ((x0 - SHARED).max(0), (y0 - SHARED).max(0));
+                    let (cw, ch) = ((x1 + SHARED).min(w) - cx, (y1 + SHARED).min(h) - cy);
+                    let lines = read_lines(&cut_smooth(cap, cx, cy, cw, ch, scale), true).unwrap_or_default();
+                    let mut own = Vec::new();
+                    for run in lines.iter().flat_map(runs_of) {
+                        let left = run.iter().map(|w| w.x).fold(f64::MAX, f64::min);
+                        let right = run.iter().map(|w| w.x + w.w).fold(f64::MIN, f64::max);
+                        let top = run.iter().map(|w| w.y).fold(f64::MAX, f64::min);
+                        let bottom = run.iter().map(|w| w.y + w.h).fold(f64::MIN, f64::max);
+                        let x = cx as f64 + (left + right) / 2.0 / scale as f64;
+                        let y = cy as f64 + (top + bottom) / 2.0 / scale as f64;
+                        // The part in whose middle it lies reports it, the others do not.
+                        if (x0 as f64..x1 as f64).contains(&x) && (y0 as f64..y1 as f64).contains(&y) {
+                            own.push((x, y, run.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")));
+                        }
+                    }
+                    own
+                })
+            })
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+    });
+    found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    Some(
+        found
+            .into_iter()
+            .map(|(x, y, text)| format!("{:.3} {:.3} {}", x / w as f64, y / h as f64, text))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Like `cut_out`, with soft edges. OCR reads small letters much better that way.
+fn cut_smooth(cap: &Capture, x0: i32, y0: i32, w: i32, h: i32, scale: i32) -> Capture {
+    if scale == 1 {
+        return cut_out(cap, x0, y0, w, h, 1);
+    }
+    let (ow, oh) = (w * scale, h * scale);
+    let mut px = vec![255u8; ow as usize * oh as usize * 4];
+    // Where a pixel of the result lies: the source pixel, the next one, and its share in 1/256.
+    let spots = |out: i32, from: i32, size: i32| -> Vec<(usize, usize, u32)> {
+        (0..out)
+            .map(|i| {
+                let at = ((i as f64 + 0.5) / scale as f64 - 0.5).clamp(0.0, (size - 1) as f64);
+                let first = at.floor();
+                let next = (first as i32 + 1).min(size - 1);
+                ((from + first as i32) as usize, (from + next) as usize, ((at - first) * 256.0) as u32)
+            })
+            .collect()
+    };
+    let (xs, ys) = (spots(ow, x0, w), spots(oh, y0, h));
+    let stride = cap.w as usize * 4;
+    for (row, &(ya, yb, fy)) in px.chunks_exact_mut(ow as usize * 4).zip(&ys) {
+        let (above, below) = (&cap.px[ya * stride..(ya + 1) * stride], &cap.px[yb * stride..(yb + 1) * stride]);
+        for (dot, &(xa, xb, fx)) in row.chunks_exact_mut(4).zip(&xs) {
+            for c in 0..3 {
+                let mix = |line: &[u8]| line[xa * 4 + c] as u32 * (256 - fx) + line[xb * 4 + c] as u32 * fx;
+                dot[c] = ((mix(above) * (256 - fy) + mix(below) * fy) >> 16) as u8;
+            }
+        }
+    }
+    Capture { px, w: ow, h: oh, origin_x: cap.origin_x + x0, origin_y: cap.origin_y + y0 }
+}
+
 /// Part of a capture, enlarged, because OCR misses small letters.
 fn cut_out(cap: &Capture, x0: i32, y0: i32, w: i32, h: i32, scale: i32) -> Capture {
     let (ow, oh) = (w * scale, h * scale);
@@ -670,20 +770,25 @@ pub fn text_at(x: i32, y: i32) -> Option<String> {
     words_at(&lines, (x - ox) as f64 * 2.0, (y - oy) as f64 * 2.0)
 }
 
-/// The run of words under a point. A wide gap separates two buttons that OCR
-/// read as one line.
+/// The words of a line that belong together. A wide gap separates two buttons
+/// that OCR read as one line.
+fn runs_of(line: &OcrLine) -> Vec<Vec<&OcrWord>> {
+    let mut runs: Vec<Vec<&OcrWord>> = Vec::new();
+    for word in &line.words {
+        match runs.last_mut() {
+            Some(run) if run.last().map(|w| word.x - (w.x + w.w) <= word.h.max(w.h) * 1.1).unwrap_or(false) => {
+                run.push(word)
+            }
+            _ => runs.push(vec![word]),
+        }
+    }
+    runs
+}
+
+/// The run of words under a point.
 fn words_at(lines: &[OcrLine], px: f64, py: f64) -> Option<String> {
     for line in lines {
-        let mut runs: Vec<Vec<&OcrWord>> = Vec::new();
-        for word in &line.words {
-            match runs.last_mut() {
-                Some(run) if run.last().map(|w| word.x - (w.x + w.w) <= word.h.max(w.h) * 1.1).unwrap_or(false) => {
-                    run.push(word)
-                }
-                _ => runs.push(vec![word]),
-            }
-        }
-        for run in runs {
+        for run in runs_of(line) {
             let tall = run.iter().map(|w| w.h).fold(0.0, f64::max);
             let left = run.iter().map(|w| w.x).fold(f64::MAX, f64::min) - tall * 1.5;
             let right = run.iter().map(|w| w.x + w.w).fold(f64::MIN, f64::max) + tall * 1.5;
@@ -722,7 +827,20 @@ struct FoundText {
     line: String,
 }
 
-fn find_text(text: &str, nth: i64) -> Result<FoundText, String> {
+/// Which of equally good matches is meant: the one nearest to a spot, else the
+/// `nth`, else the first that is written with the same capital letters.
+fn choose(places: &[(f64, f64, &str)], text: &str, nth: i64, near: Option<(f64, f64)>) -> usize {
+    if let Some((x, y)) = near {
+        let far = |i: &usize| (places[*i].0 - x).powi(2) + (places[*i].1 - y).powi(2);
+        return (0..places.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
+    }
+    if nth > 1 {
+        return (nth as usize).min(places.len()) - 1;
+    }
+    places.iter().position(|(_, _, line)| line.contains(text.trim())).unwrap_or(0)
+}
+
+fn find_text(text: &str, nth: i64, near: Option<(i64, i64)>) -> Result<FoundText, String> {
     let q = text.trim().to_lowercase();
     let (cap, lines) = capture_screen()
         .and_then(|cap| run_ocr(&cap).map(|lines| (cap, lines)))
@@ -737,8 +855,10 @@ fn find_text(text: &str, nth: i64) -> Result<FoundText, String> {
     sort_hits(&mut hits);
     let best = hits[0].s;
     let pool: Vec<&Hit> = hits.iter().filter(|h| h.s == best).collect();
-    let n = (nth.max(1) as usize).min(pool.len());
-    let h = pool[n - 1];
+    let places: Vec<(f64, f64, &str)> = pool.iter().map(|h| (h.x, h.y, h.t.as_str())).collect();
+    let near = near.map(|(x, y)| ((x - cap.origin_x as i64) as f64, (y - cap.origin_y as i64) as f64));
+    let used = choose(&places, text, nth, near);
+    let h = pool[used];
     let kind = ["exact", "starts with", "contains"][h.s.min(2) as usize];
     let fx = h.x / cap.w as f64;
     let fy = h.y / cap.h as f64;
@@ -747,8 +867,11 @@ fn find_text(text: &str, nth: i64) -> Result<FoundText, String> {
         note.push_str(&format!(
             " - {} equally good matches, used #{} (top to bottom)",
             pool.len(),
-            n
+            used + 1
         ));
+        let others: Vec<String> = pool.iter().enumerate().filter(|(i, _)| *i != used).take(4)
+            .map(|(_, h)| format!("'{}' ({:.3}, {:.3})", h.t, h.x / cap.w as f64, h.y / cap.h as f64)).collect();
+        note.push_str(&format!(", the others: {}", others.join(", ")));
     }
     Ok(FoundText {
         absx: cap.origin_x + h.x.round() as i32,
@@ -760,8 +883,8 @@ fn find_text(text: &str, nth: i64) -> Result<FoundText, String> {
 
 /// Where a piece of visible text is and which control it belongs to, without
 /// clicking it, so the app can judge the real control before it is pressed.
-pub fn text_find(text: &str, nth: i64) -> Result<String, String> {
-    let hit = find_text(text, nth)?;
+pub fn text_find(text: &str, nth: i64, near: Option<(i64, i64)>) -> Result<String, String> {
+    let hit = find_text(text, nth, near)?;
     let control = ui_at_point(hit.absx, hit.absy).unwrap_or_else(|| "null".to_string());
     Ok(format!(
         "{{\"x\":{},\"y\":{},\"text\":\"{}\",\"note\":\"{}\",\"control\":{}}}",
@@ -774,7 +897,7 @@ pub fn text_find(text: &str, nth: i64) -> Result<String, String> {
 }
 
 pub fn click_text(text: &str, nth: i64, button: &str, double: bool) -> Option<String> {
-    let hit = match find_text(text, nth) {
+    let hit = match find_text(text, nth, None) {
         Ok(hit) => hit,
         Err(e) if e.starts_with("error:") => return Some(e),
         Err(_) => return None,
@@ -1316,18 +1439,26 @@ unsafe fn describe_control(el: &IUIAutomationElement) -> String {
     };
     let r = el.CurrentBoundingRectangle().unwrap_or_default();
     let field = matches!(role, "Edit" | "ComboBox" | "Document");
+    let value = if field { current_value(el) } else { None };
+    // What a short field holds, to check typed text. Never that of a password.
+    let reads = value
+        .as_deref()
+        .filter(|v| !secure && role != "Document" && v.chars().count() <= 2000)
+        .map(|v| format!(",\"reads\":\"{}\"", json_esc(v)))
+        .unwrap_or_default();
     format!(
-        "{{\"role\":\"{}\",\"name\":\"{}\",\"secure\":{},\"web\":{},\"multiline\":{},\"filled\":{},\"process\":\"{}\",\"window\":\"{}\",\"x\":{},\"y\":{}}}",
+        "{{\"role\":\"{}\",\"name\":\"{}\",\"secure\":{},\"web\":{},\"multiline\":{},\"filled\":{},\"process\":\"{}\",\"window\":\"{}\",\"x\":{},\"y\":{}{}}}",
         role,
         json_esc(&name),
         secure,
         is_web_content(el),
         field && is_multiline(el, role),
-        field && current_value(el).map(|v| !v.trim().is_empty()).unwrap_or(false),
+        value.is_some_and(|v| !v.trim().is_empty()),
         json_esc(&process_name_of(pid)),
         json_esc(&window),
         r.left + (r.right - r.left) / 2,
-        r.top + (r.bottom - r.top) / 2
+        r.top + (r.bottom - r.top) / 2,
+        reads
     )
 }
 
@@ -2736,7 +2867,7 @@ pub fn ui_click(name: &str, want_type: &str, set_text: Option<(&str, bool)>, app
         let (x, y) = unsafe { reachable_point(&uia, &el) }
             .map_err(|what| format!("error: \"{}\" is covered by \"{}\". Close or move that first.", elname, what))?;
         if background {
-            crate::win::background_click_point(x, y, "left")
+            crate::win::background_click_point(x, y, "left", false)
                 .map(|_| ())
                 .map_err(|code| format!("error: {}", code))
         } else {
@@ -3160,5 +3291,33 @@ mod tests {
         assert!(same_text("a\rb\r", "a\nb"));
         assert!(!same_text("a", "ab"));
         assert!(!same_text("", "a"));
+    }
+}
+
+#[cfg(test)]
+mod choose_tests {
+    use super::choose;
+
+    #[test]
+    fn the_word_that_is_meant_wins() {
+        let places = [(100.0, 100.0, "NEW YORK"), (300.0, 300.0, "New York"), (900.0, 500.0, "New York")];
+        assert_eq!(choose(&places, "New York", 1, None), 1);
+        assert_eq!(choose(&places, "new york", 1, None), 0);
+        assert_eq!(choose(&places, "New York", 3, None), 2);
+        assert_eq!(choose(&places, "New York", 9, None), 2);
+        assert_eq!(choose(&places, "New York", 1, Some((850.0, 450.0))), 2);
+        assert_eq!(choose(&places, "New York", 1, Some((90.0, 120.0))), 0);
+    }
+}
+
+#[cfg(test)]
+mod turned_tests {
+    use super::turned;
+
+    #[test]
+    fn a_quarter_turn_goes_clockwise_around_the_middle() {
+        let (x, y) = turned((200.0, 50.0), 90.0, 200, 100);
+        assert!((x - 100.0).abs() < 0.01 && (y - 150.0).abs() < 0.01, "{x} {y}");
+        assert_eq!(turned((7.0, 9.0), 0.0, 200, 100), (7.0, 9.0));
     }
 }

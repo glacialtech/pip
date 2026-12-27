@@ -56,7 +56,7 @@ static DEFAULTS: Lazy<Value> = Lazy::new(|| {
         "mascot": { "enabled": true, "squadPack": "classicClouds" },
         "squad_pack_id": "classicClouds",
         "agents": { "confirmDesktop": true },
-        "computerAccess": { "enabled": true, "allowDangerous": false },
+        "computerAccess": { "enabled": true, "allowDangerous": false, "borrowMouse": false },
         "manageOllama": false,
         "ollamaIncluded": null,
         "manageWhisper": true,

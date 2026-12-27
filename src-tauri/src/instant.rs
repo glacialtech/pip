@@ -197,6 +197,13 @@ fn extract_open_target(input: &str) -> Option<&str> {
     }
 }
 
+/// The target of a message that is nothing but "open X".
+pub fn open_request(text: &str) -> Option<String> {
+    let matched = match_command(text, None, Instant::now(), "")?;
+    let call = matched.calls.first()?;
+    (call["tool"] == "open").then(|| call["target"].as_str().map(str::to_string))?
+}
+
 fn is_bare_placeholder(target: &str) -> bool {
     matches!(
         target.to_lowercase().as_str(),

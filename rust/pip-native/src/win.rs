@@ -225,6 +225,8 @@ extern "system" {
 extern "system" {
     fn OpenProcess(dwDesiredAccess: DWORD, bInheritHandle: BOOL, dwProcessId: DWORD) -> HANDLE;
     fn CloseHandle(hObject: HANDLE) -> BOOL;
+    fn GetModuleHandleW(lpModuleName: *const u16) -> isize;
+    fn GetProcAddress(hModule: isize, lpProcName: *const u8) -> Option<unsafe extern "system" fn() -> isize>;
     fn QueryFullProcessImageNameW(hProcess: HANDLE, dwFlags: DWORD, lpExeName: *mut u16, lpdwSize: *mut DWORD) -> BOOL;
     fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> BOOL;
 }
@@ -1117,6 +1119,67 @@ pub(crate) fn send_key_chord(key_str: &str) -> Result<(), InputError> {
     press_chord(&send_input, &vks, &|vk| scan_code(vk, layout))
 }
 
+/// Keys that stay down between two requests, and which hold they belong to.
+struct DownKeys {
+    id: u64,
+    ups: Vec<INPUT>,
+}
+
+static DOWN_KEYS: std::sync::Mutex<DownKeys> = std::sync::Mutex::new(DownKeys { id: 0, ups: Vec::new() });
+/// A keyboard repeats a key that stays down. Text fields and lists count on it.
+const REPEAT_AFTER: Duration = Duration::from_millis(450);
+const REPEAT_EVERY: Duration = Duration::from_millis(33);
+
+fn down_keys() -> std::sync::MutexGuard<'static, DownKeys> {
+    DOWN_KEYS.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// Presses keys and leaves them down. They come up with `release_keys`, and by
+/// themselves after `most`, so a pip that crashed leaves nothing pressed.
+fn hold_keys(key_str: &str, most: Duration) -> Result<(), InputError> {
+    release_keys(None)?;
+    let layout = layout_in_front();
+    let vks = parse_key_chord(key_str, &|symbol| layout_key(symbol, layout))?;
+    let mut held = Held::new(&send_input, 12);
+    for &vk in &vks {
+        held.press(key_pair(vk as u16, scan_code(vk, layout)))?;
+    }
+    let again = vks.last().filter(|vk| !is_modifier_vk(**vk)).map(|&vk| key_pair(vk as u16, scan_code(vk, layout))[0]);
+    let id = {
+        let mut down = down_keys();
+        down.id += 1;
+        down.ups = std::mem::take(&mut held.ups);
+        down.id
+    };
+    thread::spawn(move || {
+        let since = std::time::Instant::now();
+        while since.elapsed() < most {
+            thread::sleep(REPEAT_EVERY.min(most.saturating_sub(since.elapsed())));
+            // Locked while it repeats, so no key goes down after it was let go.
+            let down = down_keys();
+            if down.id != id || down.ups.is_empty() {
+                return;
+            }
+            if let Some(key) = again.filter(|_| since.elapsed() >= REPEAT_AFTER) {
+                send_input(&[key]);
+            }
+        }
+        let _ = release_keys(Some(id));
+    });
+    Ok(())
+}
+
+/// Lets go of the keys that are down. With an id only if they still belong to it.
+fn release_keys(only: Option<u64>) -> Result<(), InputError> {
+    let mut down = down_keys();
+    if only.is_some_and(|id| id != down.id) {
+        return Ok(());
+    }
+    let mut held = Held::new(&send_input, 0);
+    held.ups = std::mem::take(&mut down.ups);
+    held.let_go()
+}
+
 fn press_chord(send: Sender, vks: &[u8], scan: &dyn Fn(u8) -> u16) -> Result<(), InputError> {
     let mut held = Held::new(send, 12);
     for &vk in vks {
@@ -1179,7 +1242,90 @@ fn press_messages(clicks: usize, down: UINT, double_click: Option<UINT>) -> Vec<
     (0..clicks).map(|n| if n % 2 == 1 { double_click.unwrap_or(down) } else { down }).collect()
 }
 
-pub(crate) fn background_click_point(x: i32, y: i32, button: &str) -> Result<String, &'static str> {
+/// The process of a window that Chromium draws, which takes a pen as a pointer of
+/// its own.
+fn chromium_process(hwnd: HWND) -> Option<u32> {
+    let mut name = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    if !String::from_utf16_lossy(&name[..len]).starts_with("Chrome_") {
+        return None;
+    }
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut process) };
+    Some(process)
+}
+
+pub(crate) fn user32_function(name: &'static [u8]) -> Option<unsafe extern "system" fn() -> isize> {
+    let library: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+    unsafe { GetProcAddress(GetModuleHandleW(library.as_ptr()), name.as_ptr()) }
+}
+
+pub(crate) fn cursor() -> (i32, i32) {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at) };
+    (at.x, at.y)
+}
+
+pub(crate) fn put_cursor((x, y): (i32, i32)) -> bool {
+    move_cursor_with_event(x, y)
+}
+
+pub(crate) fn mouse_button_down() -> bool {
+    [1, 2, 4].iter().any(|&button| unsafe { GetAsyncKeyState(button) as u16 & 0x8000 != 0 })
+}
+
+/// Does something with the user's mouse and puts it back.
+pub(crate) fn with_mouse(action: impl FnOnce() -> bool) -> bool {
+    let before = cursor();
+    let done = action();
+    thread::sleep(Duration::from_millis(12));
+    put_cursor(before);
+    done
+}
+
+/// Two pixels aside and back, so that the window under the mouse gets a real
+/// mouse message. Mouse acceleration may round the way back.
+pub(crate) fn nudge_mouse() {
+    let before = cursor();
+    send_input(&[mouse_input(MOUSEEVENTF_MOVE, 2, 0, 0), mouse_input(MOUSEEVENTF_MOVE, -2, 0, 0)]);
+    let now = cursor();
+    if now != before && (now.0 - before.0).abs() <= 4 && now.1 == before.1 {
+        put_cursor(before);
+    }
+}
+
+/// The Chromium program under a pixel.
+pub(crate) fn process_at((x, y): (i32, i32)) -> Option<u32> {
+    chromium_process(unsafe { WindowFromPoint(POINT { x, y }) })
+}
+
+pub(crate) fn posted_wheel((x, y): (i32, i32), notches: i32) -> bool {
+    let hwnd = unsafe { WindowFromPoint(POINT { x, y }) };
+    post_mouse_move(hwnd, x, y, 0).is_ok() && post_wheel(hwnd, x, y, notches)
+}
+
+fn post_wheel(hwnd: HWND, x: i32, y: i32, notches: i32) -> bool {
+    let turn = wheel_amount(notches as i64) as i16 as u16;
+    unsafe { PostMessageW(hwnd, WM_MOUSEWHEEL, (turn as WPARAM) << 16, point_lparam(x, y)) != 0 }
+}
+
+pub(crate) fn real_click((x, y): (i32, i32), button: &str) -> bool {
+    hardware_click(x, y, button, &[]).is_ok()
+}
+
+pub(crate) fn real_drag(way: &[(i32, i32)]) -> bool {
+    hardware_drag(&send_input, &move_cursor_with_event, way).is_ok()
+}
+
+pub(crate) fn real_wheel((x, y): (i32, i32), notches: i32) -> bool {
+    hardware_scroll(x, y, notches as i64).is_ok()
+}
+
+fn sent(done: bool, message: &str) -> Result<String, &'static str> {
+    if done { Ok(message.to_string()) } else { Err("POST_FAILED") }
+}
+
+pub(crate) fn background_click_point(x: i32, y: i32, button: &str, borrow: bool) -> Result<String, &'static str> {
     let screen = POINT { x, y };
     let hwnd = unsafe { WindowFromPoint(screen) };
     if hwnd == 0 {
@@ -1188,6 +1334,9 @@ pub(crate) fn background_click_point(x: i32, y: i32, button: &str) -> Result<Str
     let proc_name = window_process_name(hwnd);
     if proc_name.eq_ignore_ascii_case("pip") {
         return Err("OFF_TARGET_WINDOW");
+    }
+    if let Some(done) = crate::hold::click((x, y), chromium_process(hwnd), button, borrow) {
+        return sent(done, "click with the resting pointer");
     }
     let mut client = screen;
     unsafe {
@@ -1212,7 +1361,19 @@ pub(crate) fn background_click_point(x: i32, y: i32, button: &str) -> Result<Str
             }
         }
     }
+    if stay_there(hwnd, (x, y)) {
+        return Ok("background click posted, and the pointer rests there".to_string());
+    }
     Ok(format!("background click posted to {} ({})", proc_name, hwnd))
+}
+
+/// After a posted click or drag the pointer stays, as a mouse would, so what
+/// opens under it does not close. Only where that leaves the user's mouse alone.
+fn stay_there(hwnd: HWND, at: (i32, i32)) -> bool {
+    let Some(process) = chromium_process(hwnd) else { return false };
+    // The posted messages first: the browser drops them once it sees the pen.
+    thread::sleep(Duration::from_millis(30));
+    crate::hold::rest(at, process)
 }
 
 fn background_target(x: i32, y: i32) -> Result<HWND, &'static str> {
@@ -1236,14 +1397,39 @@ fn post_mouse_move(hwnd: HWND, x: i32, y: i32, held: WPARAM) -> Result<(), &'sta
 
 pub(crate) fn background_hover_point(x: i32, y: i32) -> Result<String, &'static str> {
     let hwnd = background_target(x, y)?;
+    if chromium_process(hwnd).is_some_and(|process| crate::hold::rest((x, y), process)) {
+        return Ok("the pointer rests there".to_string());
+    }
     post_mouse_move(hwnd, x, y, 0)?;
     Ok("background hover posted".to_string())
 }
 
-pub(crate) fn background_drag_points(from: (i32, i32), to: (i32, i32), ms: u64) -> Result<String, &'static str> {
+/// The points a drag passes after its first one, spread evenly over the way. At
+/// least `steps` of them, and more on a long way, so curves stay round.
+pub(crate) fn along(way: &[(i32, i32)], steps: usize) -> Vec<(i32, i32)> {
+    let length = |a: (i32, i32), b: (i32, i32)| ((b.0 - a.0) as f64).hypot((b.1 - a.1) as f64);
+    let total: f64 = way.windows(2).map(|leg| length(leg[0], leg[1])).sum();
+    let steps = if way.len() > 2 { steps.max((total / 12.0) as usize).min(240) } else { steps };
+    let mut points = Vec::new();
+    for leg in way.windows(2) {
+        let (a, b) = (leg[0], leg[1]);
+        let part = if total > 0.0 { length(a, b) / total } else { 1.0 };
+        let n = ((steps as f64 * part).round() as i32).max(1);
+        points.extend((1..=n).map(|i| (a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n)));
+    }
+    points
+}
+
+pub(crate) fn background_drag_points(way: &[(i32, i32)], ms: u64, mouse: bool, borrow: bool) -> Result<String, &'static str> {
+    let (Some(&from), Some(&to)) = (way.first(), way.last()) else { return Err("BAD_PATH") };
     let hwnd = background_target(from.0, from.1)?;
-    if background_target(to.0, to.1)? != hwnd {
-        return Err("OFF_TARGET_WINDOW");
+    for &(x, y) in &way[1..] {
+        if background_target(x, y)? != hwnd {
+            return Err("OFF_TARGET_WINDOW");
+        }
+    }
+    if let Some(done) = crate::hold::drag(way, ms, chromium_process(hwnd), mouse, borrow) {
+        return sent(done, "drag with the resting pointer");
     }
     let mut start = POINT { x: from.0, y: from.1 };
     if unsafe { ScreenToClient(hwnd, &mut start) } == 0 {
@@ -1253,12 +1439,10 @@ pub(crate) fn background_drag_points(from: (i32, i32), to: (i32, i32), ms: u64) 
     if unsafe { PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point_lparam(start.x, start.y)) } == 0 {
         return Err("POST_FAILED");
     }
-    let steps = 12;
-    let pause = Duration::from_millis((ms / steps).clamp(4, 35));
+    let points = along(way, 12);
+    let pause = Duration::from_millis((ms / points.len().max(1) as u64).clamp(4, 35));
     let result = (|| {
-        for step in 1..=steps {
-            let x = from.0 + (to.0 - from.0) * step as i32 / steps as i32;
-            let y = from.1 + (to.1 - from.1) * step as i32 / steps as i32;
+        for &(x, y) in &points {
             post_mouse_move(hwnd, x, y, MK_LBUTTON)?;
             thread::sleep(pause);
         }
@@ -1268,6 +1452,9 @@ pub(crate) fn background_drag_points(from: (i32, i32), to: (i32, i32), ms: u64) 
     unsafe { ScreenToClient(hwnd, &mut end); }
     unsafe { PostMessageW(hwnd, WM_LBUTTONUP, 0, point_lparam(end.x, end.y)); }
     result?;
+    if stay_there(hwnd, from) {
+        return Ok("background drag posted, and the pointer rests where it began".to_string());
+    }
     Ok("background drag posted".to_string())
 }
 
@@ -1283,10 +1470,10 @@ pub(crate) fn background_scroll_point(x: i32, y: i32, delta_notches: i32) -> Res
     if hwnd == 0 || window_process_name(hwnd).eq_ignore_ascii_case("pip") {
         return Err("OFF_TARGET_WINDOW");
     }
-    let wheel_delta = wheel_amount(delta_notches as i64) as i16;
-    let wparam = ((wheel_delta as u16) as WPARAM) << 16;
-    let lparam = point_lparam(screen.x, screen.y);
-    if unsafe { PostMessageW(hwnd, WM_MOUSEWHEEL, wparam, lparam) } == 0 {
+    if let Some(done) = crate::hold::scroll((x, y), delta_notches, chromium_process(hwnd)) {
+        return sent(done, "scroll with the resting pointer");
+    }
+    if !post_wheel(hwnd, x, y, delta_notches) {
         return Err("POST_FAILED");
     }
     Ok("background scroll posted".to_string())
@@ -1341,17 +1528,17 @@ fn hardware_scroll(x: i32, y: i32, notches: i64) -> Result<(), InputError> {
 fn hardware_drag(
     send: Sender,
     move_to: &dyn Fn(i32, i32) -> bool,
-    from: (i32, i32),
-    to: (i32, i32),
+    way: &[(i32, i32)],
 ) -> Result<(), InputError> {
+    let Some(&from) = way.first() else { return Err(InputError::new("BAD_PATH", "A drag needs a way.")) };
     let go = |x: i32, y: i32| if move_to(x, y) { Ok(()) } else { Err(InputError::blocked()) };
     go(from.0, from.1)?;
     thread::sleep(Duration::from_millis(30));
     let mut held = Held::new(send, 0);
     held.press([mouse_input(MOUSEEVENTF_LEFTDOWN, 0, 0, 0), mouse_input(MOUSEEVENTF_LEFTUP, 0, 0, 0)])?;
     thread::sleep(Duration::from_millis(25));
-    for step in 1..=14 {
-        go(from.0 + ((to.0 - from.0) * step) / 14, from.1 + ((to.1 - from.1) * step) / 14)?;
+    for (x, y) in along(way, 14) {
+        go(x, y)?;
         thread::sleep(Duration::from_millis(12));
     }
     thread::sleep(Duration::from_millis(25));
@@ -1372,6 +1559,18 @@ fn parse_click_modifiers(raw: &str) -> Result<Vec<u8>, InputError> {
     }
 }
 
+/// The way of a drag: "x,y x,y x,y" in pixels.
+fn read_way(path: &str) -> Result<Vec<(i32, i32)>, InputError> {
+    let way: Option<Vec<(i32, i32)>> = path
+        .split_whitespace()
+        .map(|point| {
+            let (x, y) = point.split_once(',')?;
+            Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect();
+    way.filter(|way| way.len() > 1).ok_or_else(|| InputError::new("BAD_PATH", "The way of the drag could not be read."))
+}
+
 fn posted(message: &str) -> String {
     format!("{{\"ok\":true,\"via\":\"pid-events\",\"message\":\"{}\"}}", json_escape(message))
 }
@@ -1388,6 +1587,7 @@ fn execute_input_json(raw: &str) -> String {
 fn run_input(raw: &str) -> Result<String, InputError> {
     let action = extract_json_string(raw, "action").unwrap_or_default();
     let background = raw.contains("\"background\":true");
+    let borrow = raw.contains("\"borrow\":true");
     let number = |key: &str, or: i32| extract_json_i64(raw, key).map_or(or, |v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
     let (x, y) = (number("x", 0), number("y", 0));
     match action.as_str() {
@@ -1401,6 +1601,11 @@ fn run_input(raw: &str) -> Result<String, InputError> {
                 return Err(InputError::blocked());
             }
         }
+        "release" => {
+            crate::hold::release();
+            return Ok(posted("released"));
+        }
+        "resting" => return Ok(posted(if crate::hold::resting() { "resting" } else { "gone" })),
         "click" => {
             let button = extract_json_string(raw, "button").unwrap_or_else(|| "left".to_string());
             let mods = parse_click_modifiers(&extract_json_string(raw, "modifiers").unwrap_or_default())?;
@@ -1408,7 +1613,7 @@ fn run_input(raw: &str) -> Result<String, InputError> {
                 return Err(InputError::new("UNSUPPORTED", "background clicks cannot hold modifiers"));
             }
             if background {
-                return background_click_point(x, y, &button)
+                return background_click_point(x, y, &button, borrow)
                     .map(|message| posted(&message))
                     .map_err(|code| InputError::new(code, code));
             }
@@ -1418,22 +1623,31 @@ fn run_input(raw: &str) -> Result<String, InputError> {
             let notches = extract_json_i64(raw, "delta").unwrap_or(-3);
             if background {
                 // No real wheel instead: that would move the user's pointer.
-                return background_scroll_point(x, y, notches.clamp(-120, 120) as i32)
+                let done = background_scroll_point(x, y, notches.clamp(-120, 120) as i32);
+                if done.is_ok() && raw.contains("\"rest\":true") {
+                    // Only where that leaves the user's mouse alone.
+                    if let Some(process) = background_target(x, y).ok().and_then(chromium_process) {
+                        crate::hold::rest((x, y), process);
+                    }
+                }
+                return done
                     .map(|message| posted(&message))
                     .map_err(|code| InputError::new(code, code));
             }
             hardware_scroll(x, y, notches)?;
         }
         "drag" => {
-            let from = (number("fromX", x), number("fromY", y));
-            let to = (number("toX", x), number("toY", y));
+            let way = match extract_json_string(raw, "path") {
+                Some(path) => read_way(&path)?,
+                None => vec![(number("fromX", x), number("fromY", y)), (number("toX", x), number("toY", y))],
+            };
             if background {
-                let ms = extract_json_i64(raw, "ms").unwrap_or(180).clamp(48, 1000) as u64;
-                return background_drag_points(from, to, ms)
+                let ms = extract_json_i64(raw, "ms").unwrap_or(180).clamp(48, 4000) as u64;
+                return background_drag_points(&way, ms, raw.contains("\"mouse\":true"), borrow)
                     .map(|message| posted(&message))
                     .map_err(|code| InputError::new(code, code));
             }
-            hardware_drag(&send_input, &move_cursor_with_event, from, to)?;
+            hardware_drag(&send_input, &move_cursor_with_event, &way)?;
         }
         "type" => {
             modifier_guard(&[])?;
@@ -1450,6 +1664,12 @@ fn run_input(raw: &str) -> Result<String, InputError> {
             modifier_guard(&[])?;
             send_key_chord(&extract_json_string(raw, "key").unwrap_or_default())?;
         }
+        "key_down" => {
+            modifier_guard(&[])?;
+            let ms = extract_json_i64(raw, "ms").unwrap_or(1000).clamp(20, 12_000) as u64;
+            hold_keys(&extract_json_string(raw, "key").unwrap_or_default(), Duration::from_millis(ms))?;
+        }
+        "key_up" => release_keys(None)?,
         other => return Err(InputError::new("BAD_ACTION", format!("\"{}\" is not an input action", other))),
     }
     Ok("{\"ok\":true,\"via\":\"hid-events\"}".to_string())
@@ -2050,7 +2270,8 @@ fn run_daemon() {
             "text_find" => {
                 let text = extract_json_string(trimmed, "text").unwrap_or_default();
                 let nth = extract_json_i64(trimmed, "nth").unwrap_or(1);
-                match crate::winrt::text_find(&text, nth) {
+                let near = extract_json_i64(trimmed, "nearX").zip(extract_json_i64(trimmed, "nearY"));
+                match crate::winrt::text_find(&text, nth, near) {
                     Ok(s) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, s),
                     Err(e) => format!("{{\"id\":{},\"ok\":false,\"error\":\"{}\"}}", id, json_escape(&e)),
                 }
@@ -2075,6 +2296,10 @@ fn run_daemon() {
                     Some(raw_json) => format!("{{\"id\":{},\"ok\":true,\"data\":{}}}", id, raw_json),
                     None => format!("{{\"id\":{},\"ok\":true,\"data\":{{\"window\":\"\",\"process\":\"\",\"url\":\"\",\"elements\":[]}}}}", id),
                 }
+            }
+            "screen_words" => {
+                let words = crate::winrt::screen_words().unwrap_or_default();
+                format!("{{\"id\":{},\"ok\":true,\"data\":\"{}\"}}", id, json_escape(&words))
             }
             "ocr_region" => {
                 let x1 = extract_json_f64(trimmed, "x1").unwrap_or(0.0);
@@ -2114,6 +2339,8 @@ fn run_daemon() {
         let _ = writeln!(stdout, "{}", response);
         let _ = stdout.flush();
     }
+    // pip is gone, so nobody would let go of these.
+    let _ = release_keys(None);
 }
 
 pub fn run() {
@@ -2582,7 +2809,7 @@ mod tests {
         };
         let keys = |send: Sender| press_chord(send, &[0x11, 0x10, b'T'], &|_| 0);
         let click = |send: Sender| press_button(send, "double", &[0x11], &|_| 0);
-        let drag = |send: Sender| hardware_drag(send, &|_, _| true, (0, 0), (140, 70));
+        let drag = |send: Sender| hardware_drag(send, &|_, _| true, &[(0, 0), (140, 70)]);
         let emoji = |send: Sender| type_piece(send, &TypedPiece::Units([0xD83D, 0xDE00], 2)).map(|_| ());
         let enter = |send: Sender| type_piece(send, &TypedPiece::Key(0x0D)).map(|_| ());
         let all: [(&dyn Fn(Sender) -> Result<(), InputError>, usize); 5] =
@@ -2603,7 +2830,7 @@ mod tests {
             moves.set(moves.get() + 1);
             moves.get() < 5
         };
-        let result = hardware_drag(&|e: &[INPUT]| windows.take(e), &move_to, (0, 0), (140, 70));
+        let result = hardware_drag(&|e: &[INPUT]| windows.take(e), &move_to, &[(0, 0), (140, 70)]);
         assert_eq!(result, Err(InputError::blocked()));
         let button = MOUSEEVENTF_LEFTDOWN as u16;
         assert_eq!(*windows.seen.borrow(), vec![(INPUT_MOUSE, button, false), (INPUT_MOUSE, button, true)]);
@@ -2613,6 +2840,20 @@ mod tests {
     fn a_release_that_never_works_is_reported() {
         let only_down = |e: &[INPUT]| usize::from(!FakeWindows::read(&e[0]).2);
         assert_eq!(press_chord(&only_down, &[b'A'], &|_| 0), Err(InputError::blocked()));
+    }
+
+    #[test]
+    fn a_drag_follows_its_way_and_ends_where_it_should() {
+        assert_eq!(along(&[(0, 0), (140, 70)], 14)[..2], [(10, 5), (20, 10)]);
+        assert_eq!(along(&[(5, 5), (5, 5)], 14).last(), Some(&(5, 5)));
+        let corner = along(&[(0, 0), (120, 0), (120, 240)], 12);
+        assert!(corner.contains(&(120, 0)), "a corner must not be cut");
+        assert_eq!(corner.last(), Some(&(120, 240)));
+        assert!(corner.len() >= 29 && corner.len() <= 240);
+        assert_eq!(read_way("1,2 -30,4").unwrap(), [(1, 2), (-30, 4)]);
+        for bad in ["", "1,2", "1,2 x,4", "1 2"] {
+            assert_eq!(read_way(bad).map_err(|e| e.code), Err("BAD_PATH"), "{bad}");
+        }
     }
 
     #[test]
